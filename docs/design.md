@@ -1,0 +1,413 @@
+# AIエージェント向けペイントツール 詳細設計書
+
+`docs/spec.md` を基に、以下の設計判断を確定した上で詳細化したもの。
+`docs/adviser/extend.md`(追加機能仕様)の内容は §8 の方針で取り込み済み。
+
+| 論点 | 決定 |
+|---|---|
+| インターフェース | CLI先行で実装し、MCPサーバは後続フェーズで同一コア上に構築 |
+| 状態管理 | プロジェクトファイル方式(各コマンドが読み込み→操作→保存)。MCP時はメモリ保持+都度保存 |
+| 色モデル | ピクセルはRGBA8888直接保持。パレットは命名・制約チェック用の補助機能 |
+| 履歴 | 完全スナップショット方式。プロジェクトファイル内に上限付きで永続化 |
+| ファイル形式 | JSON単一ファイル(ピクセルはdeflate圧縮+base64) |
+| CLI出力 | 全コマンドstdoutへJSON固定 |
+
+---
+
+## 1. アーキテクチャ
+
+### 1.1 クレート構成
+
+Cargoワークスペースとして構成し、エンジンとCLIを分離する。MCPサーバ追加時は `paint-core` を再利用する。
+
+```
+paint-tool/
+├ Cargo.toml            # workspace定義
+├ crates/
+│ ├ paint-core/         # エンジン(状態・描画・履歴・入出力)
+│ │ └ src/
+│ │   ├ lib.rs
+│ │   ├ canvas.rs       # Canvas, Layer
+│ │   ├ color.rs        # Color, パース処理
+│ │   ├ palette.rs
+│ │   ├ draw.rs         # 描画アルゴリズム
+│ │   ├ region.rs       # 領域操作
+│ │   ├ analyze.rs      # 状態分析(bbox, 色分布)
+│ │   ├ diff.rs         # スナップショット間差分
+│ │   ├ history.rs      # スナップショット履歴
+│ │   ├ render.rs       # 合成・拡大・PNG出力
+│ │   └ project.rs      # .paintファイルI/O
+│ └ paint-cli/          # clapベースCLI
+│   └ src/
+│     ├ main.rs
+│     ├ commands/       # サブコマンド実装
+│     └ output.rs       # JSON出力整形
+└ docs/
+```
+
+### 1.2 主要依存クレート
+
+| クレート | 用途 |
+|---|---|
+| clap (derive) | CLI引数解析 |
+| serde / serde_json | プロジェクトファイル・JSON出力 |
+| flate2 | ピクセルバッファのdeflate圧縮 |
+| base64 | 圧縮バッファのテキスト化 |
+| png | PNG書き出し |
+| thiserror | エラー型定義 |
+| assert_cmd / tempfile (dev) | CLI統合テスト |
+
+### 1.3 コマンド実行フロー
+
+```
+CLI引数解析
+  → プロジェクトファイル読み込み(project.rs)
+  → 変更系のみ: 現在状態をundoスタックへpush
+  → 操作実行(paint-core)
+  → プロジェクトファイル保存(アトミック書き込み: temp + rename)
+  → 結果JSONをstdoutへ出力
+```
+
+書き込みは一時ファイルに保存してからrenameし、中断時の破損を防ぐ。
+
+---
+
+## 2. データモデル
+
+### 2.1 座標系・色
+
+* 原点は左上、xは右方向、yは下方向。範囲は `0 <= x < width`。
+* 色は `Color { r: u8, g: u8, b: u8, a: u8 }`。
+* CLIでの色指定は次のいずれか:
+  * `#RRGGBB` / `#RRGGBBAA`(`#`省略可)
+  * パレット色名(例: `black`)。パレット未登録名はエラー。
+* 描画の既定モードは**置換**(アルファ合成しない)。ピクセルアート用途では透明ピクセルの上書き・消去が基本操作のため。`--blend` 指定時のみalpha over合成。
+* 消去は `a=0` の透明色を描画することで表現する(`--color transparent` を予約語とする)。
+
+### 2.2 構造体
+
+```rust
+struct Project {
+    width: u32,
+    height: u32,
+    layers: Vec<Layer>,        // index 0 が最下層
+    active_layer: LayerId,
+    palette: Vec<PaletteEntry>,
+    history: History,
+    metadata: Metadata,
+}
+
+struct Layer {
+    id: LayerId,               // 連番u32。名前変更に影響されない参照用
+    name: String,              // 一意。CLIからは名前で指定
+    visible: bool,
+    opacity: u8,               // 0-255。MVPでは合成時に乗算のみ
+    semantic_tag: Option<String>,   // VLM向け意味タグ(例: "character_head")
+    description: Option<String>,    // VLM向け自由記述
+    pixels: Vec<Color>,        // width * height 固定長
+}
+
+struct PaletteEntry {
+    name: String,
+    color: Color,
+}
+
+struct History {
+    undo: Vec<Snapshot>,       // 上限 history_limit(既定50)
+    redo: Vec<Snapshot>,
+    checkpoints: BTreeMap<String, Snapshot>,
+    history_limit: usize,
+}
+
+struct Snapshot {
+    layers: Vec<Layer>,
+    active_layer: LayerId,
+    palette: Vec<PaletteEntry>,
+}
+```
+
+`semantic_tag` / `description` はエージェント(または人間)が明示的に登録するもので、自動認識は行わない。`layer list` / `info` / `analyze` の出力に含め、VLMが「頭部レイヤーだけ修正する」といった判断に使えるようにする。
+
+### 2.3 履歴のセマンティクス
+
+* 変更系コマンドの実行前に現在状態を `undo` へpush、`redo` をクリア。
+* `undo` 実行: 現在状態を `redo` へpush、`undo` からpopして復元。
+* `redo` は逆方向。
+* `checkpoint save --name` は名前付きスナップショットを別枠で保持(履歴上限の対象外)。`checkpoint restore` も変更系操作として通常のundo履歴に乗る(restore自体をundoできる)。
+* 上限超過時は最古のundoスナップショットを破棄。
+* キャンバスサイズは上限 1024x1024 とする(スナップショット容量の暴走防止)。
+
+### 2.4 プロジェクトファイル形式(.paint / format_version 1)
+
+```json
+{
+  "format_version": 1,
+  "width": 32,
+  "height": 32,
+  "active_layer": 1,
+  "layers": [
+    {
+      "id": 0,
+      "name": "background",
+      "visible": true,
+      "opacity": 255,
+      "semantic_tag": null,
+      "description": null,
+      "pixels": "<base64(deflate(RGBA連続バイト列))>"
+    }
+  ],
+  "palette": [
+    { "name": "black", "color": "#000000ff" }
+  ],
+  "history": {
+    "limit": 50,
+    "undo": [ "<Snapshotの同形式>" ],
+    "redo": [],
+    "checkpoints": { "before-shading": "<Snapshot>" }
+  },
+  "metadata": {
+    "created_at": "2026-07-12T00:00:00Z",
+    "updated_at": "2026-07-12T00:00:00Z",
+    "app_version": "0.1.0"
+  }
+}
+```
+
+* `format_version` が未知の場合は読み込みを拒否し、明確なエラーを返す。
+* 後方互換の範囲(省略可能フィールド追加。例: 将来の `palette_mode`)はversion 1のままserdeのdefaultで吸収し、非互換変更時のみversionを上げる。
+* ピクセル列は行優先(y=0の行から順にx昇順)。
+
+---
+
+## 3. CLI設計
+
+### 3.1 共通仕様
+
+* バイナリ名: `paint`
+* グローバルオプション: `--file <path>`(既定 `./canvas.paint`)
+* 全コマンドはstdoutにJSONを1オブジェクト出力。成功時exit 0、失敗時exit 1。
+
+成功:
+
+```json
+{ "ok": true, "command": "draw.rect", "data": { ... } }
+```
+
+失敗(stderrではなくstdoutに出す。エージェントのパース経路を一本化するため):
+
+```json
+{ "ok": false, "error": { "code": "OUT_OF_BOUNDS", "message": "x=40 exceeds canvas width 32" } }
+```
+
+エラーコード(初期セット): `FILE_NOT_FOUND` / `INVALID_FORMAT` / `OUT_OF_BOUNDS` / `UNKNOWN_LAYER` / `UNKNOWN_COLOR` / `NOTHING_TO_UNDO` / `NOTHING_TO_REDO` / `UNKNOWN_CHECKPOINT` / `DUPLICATE_NAME` / `INVALID_ARGUMENT`
+
+### 3.2 コマンド一覧(MVP)
+
+#### canvas
+
+| コマンド | 引数 | 動作 |
+|---|---|---|
+| `paint new` | `--width --height [--background <color>]` | プロジェクトファイル新規作成。`background` レイヤー1枚を持つ。既存ファイルがある場合はエラー(`--force`で上書き) |
+| `paint info` | – | サイズ・レイヤー一覧(メタデータ含む)・パレット・履歴数などをJSONで返す(spec §9.2の観察機能) |
+
+#### layer
+
+| コマンド | 引数 | 動作 |
+|---|---|---|
+| `paint layer add` | `--name [--index <n>]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
+| `paint layer select` | `--name` | アクティブレイヤー切替 |
+| `paint layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description) |
+| `paint layer show / hide` | `--name` | 表示切替 |
+| `paint layer describe` | `--name [--tag <tag>] [--description <text>]` | 意味タグ・説明の登録/更新(空文字指定でクリア) |
+| `paint layer remove` | `--name` | 削除。最後の1枚は削除不可 |
+| `paint layer merge` | `--name <上> --into <下>` | 上を下へalpha over合成し、上を削除 |
+
+#### draw(対象は常にアクティブレイヤー)
+
+| コマンド | 引数 |
+|---|---|
+| `paint draw pixel` | `--x --y --color` |
+| `paint draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham) |
+| `paint draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
+| `paint fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
+
+#### region(対象はアクティブレイヤー)
+
+| コマンド | 引数 | 動作 |
+|---|---|---|
+| `paint region copy` | `--x --y --width --height --to-x --to-y` | 矩形を同一レイヤー内で複製(重なりは事前バッファ経由で安全に処理) |
+| `paint region move` | `--x --y --width --height --to-x --to-y` | 矩形を移動。移動元は透明化、移動先は上書き |
+| `paint region mirror` | `--axis h\|v [--x --y --width --height]` | 領域省略時はレイヤー全体を反転 |
+| `paint region recolor` | `--from-color --to-color [--x --y --width --height]` | 領域内(省略時はレイヤー全体)で `from-color` に完全一致するピクセルを `to-color` へ置換 |
+
+境界ポリシー: region系コマンドは移動元・移動先とも矩形全体がキャンバス内に収まらない場合 `OUT_OF_BOUNDS` エラー(部分クリップしない。エージェントに座標間違いを明示するため)。
+
+#### 観察・取得
+
+| コマンド | 引数 | 動作 |
+|---|---|---|
+| `paint get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
+| `paint analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
+| `paint diff` | `--from <checkpoint> [--output <path>] [--scale <n>]` | チェックポイントと現在の合成結果を比較(§3.5) |
+| `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
+| `paint preview` | `--output <path> [--scale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
+
+#### palette
+
+| コマンド | 引数 |
+|---|---|
+| `paint palette add` | `--name --color` |
+| `paint palette remove` | `--name` |
+| `paint palette list` | – |
+
+#### history
+
+| コマンド | 引数 |
+|---|---|
+| `paint undo` / `paint redo` | `[--steps <n>]`(既定1) |
+| `paint checkpoint save` | `--name` |
+| `paint checkpoint restore` | `--name` |
+| `paint checkpoint list` | – |
+
+### 3.3 変更系コマンドの応答データ
+
+エージェントが操作結果を即確認できるよう、変更系コマンドの `data` に以下を含める:
+
+```json
+{
+  "changed_pixels": 25,
+  "layer": "character",
+  "undo_depth": 12
+}
+```
+
+### 3.4 analyze出力仕様
+
+VLMが画像だけでは取得しにくい情報を構造化して返す。
+
+```json
+{
+  "ok": true,
+  "command": "analyze",
+  "data": {
+    "canvas": { "width": 32, "height": 32 },
+    "target": "composite",
+    "active_layer": "character",
+    "layers": [
+      { "name": "character", "visible": true, "semantic_tag": "character_body", "description": null }
+    ],
+    "non_transparent_bbox": { "x": 5, "y": 3, "width": 22, "height": 26 },
+    "transparent_ratio": 0.43,
+    "color_count": 12,
+    "color_distribution": [
+      { "color": "#00ff00ff", "count": 120, "palette_name": "green" }
+    ],
+    "other_colors_count": 3
+  }
+}
+```
+
+* `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を対象とする(`target` に反映)。
+* 全ピクセル透明の場合 `non_transparent_bbox` は `null`。
+* `color_distribution` は透明(a=0)を除き出現数降順で上位N件(`--top-colors`、既定16)。溢れた色数は `other_colors_count` に集約。RGBA自由描画では色種が発散しうるため上限を設ける。
+* パレット登録色と一致する場合は `palette_name` を付す。
+* エッジ情報・対称性・主要領域推定は将来拡張(§7)。
+
+### 3.5 diff出力仕様
+
+チェックポイント保存時と現在の可視レイヤー合成結果をピクセル単位で比較する。
+
+```json
+{
+  "ok": true,
+  "command": "diff",
+  "data": {
+    "from": "before-shading",
+    "changed_pixels": 34,
+    "added_pixels": 20,
+    "removed_pixels": 14,
+    "recolored_pixels": 0,
+    "bbox": { "x": 10, "y": 5, "width": 8, "height": 12 }
+  }
+}
+```
+
+* 分類: `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士で色が異なる。`changed_pixels` は3分類の合計。
+* 変更なしの場合 `bbox` は `null`。
+* `--output <path>` 指定時は差分可視化PNGも生成: 変更なし=現在色を減光グレースケール、added=緑 `#00ff00`、removed=赤 `#ff0000`、recolored=黄 `#ffff00`。`--scale` はpreviewと同じ既定(長辺256px以上)。
+* 読み取り専用コマンドであり、undo履歴には乗らない。
+
+---
+
+## 4. 描画アルゴリズム仕様
+
+* **line**: 整数Bresenham。始点・終点を含む。
+* **rect**: `--fill` なしは1px枠。幅・高さ1以上。キャンバス外にはみ出す部分はクリップ(エラーにしない)。ただし始点自体が完全に範囲外ならエラーでなく `changed_pixels: 0`。
+* **flood fill**: 4連結・スキャンライン方式。開始点が範囲外の場合のみ `OUT_OF_BOUNDS`。
+* **pixel / get pixel**: 範囲外は `OUT_OF_BOUNDS` エラー(座標間違いをエージェントに明示的に伝える)。
+* **region系(copy/move/mirror/recolor)**: §3.2の境界ポリシー(全体がキャンバス内でなければ `OUT_OF_BOUNDS`)。moveは「複製→移動元矩形を透明化」の順で実装し、重なりも正しく処理する。
+* **合成(export/preview/merge/analyze/diff)**: 下層から順に、`visible=true` のレイヤーを opacity を乗じたalpha overで合成。背景は透明(PNGはRGBAで出力)。
+* **拡大**: nearest neighbor、整数倍率のみ。
+
+---
+
+## 5. テスト方針
+
+* `paint-core`: 描画アルゴリズム・領域操作・analyze/diff・履歴・ファイルI/Oのユニットテスト。小さなキャンバスに対する期待ピクセル配列・期待統計値の直接比較を基本とする。
+* round-tripテスト: `Project` → JSON → `Project` の同値性。
+* `paint-cli`: `assert_cmd` + `tempfile` による統合テスト。代表シナリオ「new → draw → checkpoint → draw → diff → undo → export」でJSON応答とPNGピクセル値を検証。
+* PNG出力はデコードしてピクセル比較(バイト列比較はエンコーダ依存で壊れやすいため避ける)。
+
+---
+
+## 6. 後続フェーズ(MVP外)
+
+優先順(extend.md §11のPhase区分に準拠):
+
+### Phase 2: 効率化
+
+1. **batch実行**: `paint batch <script.json>`。§3.2のコマンドをJSON配列で一括実行。ファイル読み込み・保存を1回に集約し、tool call数とI/Oを削減する。
+   * 全操作成功時のみ保存(途中失敗時は何も書き込まずロールバック)。
+   * undo履歴にはバッチ全体を1エントリとして積む。
+   * 応答は操作単位の結果配列+失敗時は失敗インデックスとエラー内容。
+2. **palette制約モード**: `paint palette mode --set free|limited|locked`。プロジェクトファイルに `palette_mode` フィールド追加(省略時 `free`、format_version 1のまま)。
+   * `free`: チェックなし(既定)。
+   * `limited`: パレット外の色使用を許可するが、応答に `warnings` を付す。
+   * `locked`: パレット外の色指定をエラー(`PALETTE_VIOLATION` を追加)。
+3. **region rotate**: 90/180/270度。90/270度は幅高さが入れ替わるため、回転結果を元矩形の左上起点で配置し、キャンバスに収まらない場合は `OUT_OF_BOUNDS`。
+
+### Phase 3以降
+
+4. **MCPサーバ**: `paint-mcp` クレート追加。stdioトランスポート。CLIと同じコマンド体系をtoolとして公開し、preview/diffはbase64画像で返却。サーバ動作時はProjectをメモリ保持し操作ごとに保存(extend.md §10)。
+5. **grid付きpreview**(spec §9.3): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。
+6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
+7. **analyze拡張**: エッジ情報・対称性・主要領域推定。
+8. **region scale**、パレットインデックスモード・減色、スプライトシート、アニメーションフレーム(spec §14)。
+9. **操作ログ出力**: 全コマンドをJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。
+
+---
+
+## 7. 未確定事項・リスク
+
+* 履歴込みJSONのファイルサイズ: 256px超・多レイヤーで数十MBに達しうる。`history.limit` の調整と、必要ならスナップショットの共通部分参照化(将来のformat_version 2)で対応。
+* Windows環境でのrenameによるアトミック書き込みは同一ボリューム内でのみ保証される点に注意。
+* opacityのMVP実装は合成時乗算のみで、レイヤーモード(乗算・スクリーン等)は持たない。
+* diffの比較対象は合成結果のみ。レイヤー単位diffが必要になったら `--layer` オプションで拡張する。
+
+---
+
+## 8. extend.md(追加機能仕様)の取り込み方針
+
+| 提案 | 判断 | 補足 |
+|---|---|---|
+| analyze | **MVPに採用** | 色分布は上位N件に制限、`palette_name` 付与を追加(§3.4) |
+| region move | **MVPに採用** | 境界は仕様通りエラー。境界ポリシーをregion系全体に統一 |
+| region recolor | **MVPに採用** | 引数を他のregion系と同じ `--x/--y/--width/--height` 形式に正規化。領域省略=レイヤー全体 |
+| diff | **MVPに採用** | `recolored_pixels` を追加し added/removed の定義を明確化(§3.5) |
+| layerメタデータ | **MVPに採用** | `layer describe` コマンドで登録。format_version 1の省略可能フィールドとして追加 |
+| batch script | Phase 2 | 単一undoエントリ・全成功時のみ保存として設計済み(§6) |
+| palette制約モード | Phase 2 | limited=警告 / locked=エラーと具体化(§6) |
+| region rotate | Phase 2 | 非正方領域の90/270度時の配置規則を定義(§6) |
+| region scale | 将来 | 提案通り |
+| semantic region | Phase 3 | 提案通り(自動認識なし) |
+| MCP状態保持型 | 採用 | 既存の後続フェーズ方針と一致 |

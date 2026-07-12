@@ -1,0 +1,478 @@
+use crate::canvas::Layer;
+use crate::color::Color;
+use crate::draw::idx;
+use crate::error::{PaintError, Result};
+
+/// region 系コマンドの対象矩形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i64,
+    pub y: i64,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    pub fn new(x: i64, y: i64, width: u32, height: u32) -> Rect {
+        Rect { x, y, width, height }
+    }
+}
+
+/// region 系共通の境界チェック: 矩形全体がキャンバス内に収まらなければ OUT_OF_BOUNDS。
+/// 部分クリップはしない(エージェントに座標間違いを明示するため)。
+pub fn check_rect(canvas_w: u32, canvas_h: u32, rect: Rect, what: &str) -> Result<()> {
+    if rect.width == 0 || rect.height == 0 {
+        return Err(PaintError::invalid_argument(format!(
+            "{what} width/height must be >= 1"
+        )));
+    }
+    // 加算だと rect.x が i64::MAX 近傍のときオーバーフローするため減算形で比較する
+    if rect.x < 0
+        || rect.y < 0
+        || rect.x > canvas_w as i64 - rect.width as i64
+        || rect.y > canvas_h as i64 - rect.height as i64
+    {
+        return Err(PaintError::out_of_bounds(format!(
+            "{what} ({}, {}) {}x{} does not fit in canvas {canvas_w}x{canvas_h}",
+            rect.x, rect.y, rect.width, rect.height
+        )));
+    }
+    Ok(())
+}
+
+/// 矩形内のピクセルを読み出して行優先バッファにする。
+fn read_rect(layer: &Layer, canvas_w: u32, rect: Rect) -> Vec<Color> {
+    let mut buf = Vec::with_capacity((rect.width * rect.height) as usize);
+    for dy in 0..rect.height as i64 {
+        for dx in 0..rect.width as i64 {
+            buf.push(layer.pixels[idx(canvas_w, rect.x + dx, rect.y + dy)]);
+        }
+    }
+    buf
+}
+
+fn write_rect(
+    layer: &mut Layer,
+    canvas_w: u32,
+    to_x: i64,
+    to_y: i64,
+    rect_w: u32,
+    rect_h: u32,
+    buf: &[Color],
+) -> u64 {
+    let mut changed = 0u64;
+    for dy in 0..rect_h as i64 {
+        for dx in 0..rect_w as i64 {
+            let i = idx(canvas_w, to_x + dx, to_y + dy);
+            let new = buf[(dy * rect_w as i64 + dx) as usize];
+            if layer.pixels[i] != new {
+                layer.pixels[i] = new;
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+/// `region copy`: 矩形を同一レイヤー内で複製。重なりは事前バッファ経由で安全。
+pub fn copy(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    src: Rect,
+    to_x: i64,
+    to_y: i64,
+) -> Result<u64> {
+    check_rect(canvas_w, canvas_h, src, "source rect")?;
+    check_rect(
+        canvas_w,
+        canvas_h,
+        Rect::new(to_x, to_y, src.width, src.height),
+        "destination rect",
+    )?;
+    let buf = read_rect(layer, canvas_w, src);
+    Ok(write_rect(layer, canvas_w, to_x, to_y, src.width, src.height, &buf))
+}
+
+/// `region move`: 複製→移動元透明化の順で処理し、重なりも正しく扱う。
+pub fn move_rect(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    src: Rect,
+    to_x: i64,
+    to_y: i64,
+) -> Result<u64> {
+    check_rect(canvas_w, canvas_h, src, "source rect")?;
+    check_rect(
+        canvas_w,
+        canvas_h,
+        Rect::new(to_x, to_y, src.width, src.height),
+        "destination rect",
+    )?;
+    let buf = read_rect(layer, canvas_w, src);
+    let before = layer.pixels.clone();
+    // 移動元を透明化してから移動先に書く(重複領域では移動先の内容が勝つ)
+    for dy in 0..src.height as i64 {
+        for dx in 0..src.width as i64 {
+            layer.pixels[idx(canvas_w, src.x + dx, src.y + dy)] = Color::TRANSPARENT;
+        }
+    }
+    write_rect(layer, canvas_w, to_x, to_y, src.width, src.height, &buf);
+    Ok(count_diff(&before, &layer.pixels))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorAxis {
+    /// 左右反転
+    Horizontal,
+    /// 上下反転
+    Vertical,
+}
+
+/// `region mirror`: 領域省略時はレイヤー全体を反転。
+pub fn mirror(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    axis: MirrorAxis,
+    region: Option<Rect>,
+) -> Result<u64> {
+    let rect = region.unwrap_or(Rect::new(0, 0, canvas_w, canvas_h));
+    check_rect(canvas_w, canvas_h, rect, "mirror rect")?;
+    let buf = read_rect(layer, canvas_w, rect);
+    let (w, h) = (rect.width as i64, rect.height as i64);
+    let mut changed = 0u64;
+    for dy in 0..h {
+        for dx in 0..w {
+            let (sx, sy) = match axis {
+                MirrorAxis::Horizontal => (w - 1 - dx, dy),
+                MirrorAxis::Vertical => (dx, h - 1 - dy),
+            };
+            let i = idx(canvas_w, rect.x + dx, rect.y + dy);
+            let new = buf[(sy * w + sx) as usize];
+            if layer.pixels[i] != new {
+                layer.pixels[i] = new;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// `region recolor`: from に完全一致するピクセルを to に置換。領域省略時はレイヤー全体。
+pub fn recolor(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    from: Color,
+    to: Color,
+    region: Option<Rect>,
+) -> Result<u64> {
+    let rect = region.unwrap_or(Rect::new(0, 0, canvas_w, canvas_h));
+    check_rect(canvas_w, canvas_h, rect, "recolor rect")?;
+    if from == to {
+        return Ok(0);
+    }
+    let mut changed = 0u64;
+    for dy in 0..rect.height as i64 {
+        for dx in 0..rect.width as i64 {
+            let i = idx(canvas_w, rect.x + dx, rect.y + dy);
+            if layer.pixels[i] == from {
+                layer.pixels[i] = to;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotation {
+    /// 時計回り90度
+    R90,
+    /// 180度
+    R180,
+    /// 時計回り270度
+    R270,
+}
+
+impl Rotation {
+    pub fn from_degrees(deg: u32) -> Result<Rotation> {
+        match deg {
+            90 => Ok(Rotation::R90),
+            180 => Ok(Rotation::R180),
+            270 => Ok(Rotation::R270),
+            _ => Err(PaintError::invalid_argument(format!(
+                "rotation must be 90, 180 or 270, got {deg}"
+            ))),
+        }
+    }
+}
+
+/// `region rotate`: 時計回りに回転する。領域省略時はレイヤー全体。
+/// 90/270度は幅高さが入れ替わるため、回転結果を元矩形の左上起点で配置し、
+/// キャンバスに収まらない場合は OUT_OF_BOUNDS。元矩形の残り部分は透明化する。
+pub fn rotate(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    rotation: Rotation,
+    region: Option<Rect>,
+) -> Result<u64> {
+    let rect = region.unwrap_or(Rect::new(0, 0, canvas_w, canvas_h));
+    check_rect(canvas_w, canvas_h, rect, "rotate rect")?;
+    let (dst_w, dst_h) = match rotation {
+        Rotation::R180 => (rect.width, rect.height),
+        Rotation::R90 | Rotation::R270 => (rect.height, rect.width),
+    };
+    check_rect(
+        canvas_w,
+        canvas_h,
+        Rect::new(rect.x, rect.y, dst_w, dst_h),
+        "rotated rect",
+    )?;
+    let buf = read_rect(layer, canvas_w, rect);
+    let before = layer.pixels.clone();
+    // 元矩形を透明化してから回転結果を左上起点で書き込む
+    for dy in 0..rect.height as i64 {
+        for dx in 0..rect.width as i64 {
+            layer.pixels[idx(canvas_w, rect.x + dx, rect.y + dy)] = Color::TRANSPARENT;
+        }
+    }
+    let (sw, sh) = (rect.width as i64, rect.height as i64);
+    for dy in 0..dst_h as i64 {
+        for dx in 0..dst_w as i64 {
+            let (sx, sy) = match rotation {
+                Rotation::R90 => (dy, sh - 1 - dx),
+                Rotation::R180 => (sw - 1 - dx, sh - 1 - dy),
+                Rotation::R270 => (sw - 1 - dy, dx),
+            };
+            layer.pixels[idx(canvas_w, rect.x + dx, rect.y + dy)] =
+                buf[(sy * sw + sx) as usize];
+        }
+    }
+    Ok(count_diff(&before, &layer.pixels))
+}
+
+fn count_diff(before: &[Color], after: &[Color]) -> u64 {
+    before.iter().zip(after).filter(|(a, b)| a != b).count() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{draw_rect, get_pixel, PaintMode};
+
+    const R: Color = Color::rgb(255, 0, 0);
+    const B: Color = Color::rgb(0, 0, 255);
+    const T: Color = Color::TRANSPARENT;
+
+    fn layer_with_rect(w: u32, h: u32, rect: Rect, color: Color) -> Layer {
+        let mut l = Layer::new(0, "test", w, h);
+        draw_rect(
+            &mut l, w, h, rect.x, rect.y, rect.width, rect.height, color, true,
+            PaintMode::Replace,
+        )
+        .unwrap();
+        l
+    }
+
+    fn px(l: &Layer, w: u32, h: u32, x: i64, y: i64) -> Color {
+        get_pixel(l, w, h, x, y).unwrap()
+    }
+
+    #[test]
+    fn copy_basic() {
+        let mut l = layer_with_rect(6, 6, Rect::new(0, 0, 2, 2), R);
+        let changed = copy(&mut l, 6, 6, Rect::new(0, 0, 2, 2), 3, 3).unwrap();
+        assert_eq!(changed, 4);
+        assert_eq!(px(&l, 6, 6, 0, 0), R); // 元は残る
+        assert_eq!(px(&l, 6, 6, 3, 3), R);
+        assert_eq!(px(&l, 6, 6, 4, 4), R);
+    }
+
+    #[test]
+    fn copy_overlapping_is_safe() {
+        // 2x1 の R,B を1つ右へコピー: [R B T] → [R R B]
+        let mut l = Layer::new(0, "t", 3, 1);
+        l.pixels = vec![R, B, T];
+        copy(&mut l, 3, 1, Rect::new(0, 0, 2, 1), 1, 0).unwrap();
+        assert_eq!(l.pixels, vec![R, R, B]);
+    }
+
+    #[test]
+    fn copy_out_of_bounds() {
+        let mut l = Layer::new(0, "t", 4, 4);
+        // ソースがはみ出す
+        let e = copy(&mut l, 4, 4, Rect::new(3, 3, 2, 2), 0, 0).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+        // 宛先がはみ出す
+        let e = copy(&mut l, 4, 4, Rect::new(0, 0, 2, 2), 3, 3).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+    }
+
+    #[test]
+    fn copy_extreme_coordinates_are_out_of_bounds() {
+        // x + width の加算オーバーフローで境界チェックをすり抜けないこと
+        let mut l = Layer::new(0, "t", 4, 4);
+        let e = copy(&mut l, 4, 4, Rect::new(i64::MAX, 0, 2, 2), 0, 0).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+        let e = copy(&mut l, 4, 4, Rect::new(0, 0, 2, 2), i64::MAX, 0).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+    }
+
+    #[test]
+    fn move_clears_source() {
+        let mut l = layer_with_rect(6, 6, Rect::new(0, 0, 2, 2), R);
+        let changed = move_rect(&mut l, 6, 6, Rect::new(0, 0, 2, 2), 4, 4).unwrap();
+        assert_eq!(changed, 8); // 元4消滅 + 先4出現
+        assert_eq!(px(&l, 6, 6, 0, 0), T);
+        assert_eq!(px(&l, 6, 6, 4, 4), R);
+        assert_eq!(px(&l, 6, 6, 5, 5), R);
+    }
+
+    #[test]
+    fn move_overlapping_is_safe() {
+        // [R B T] を1つ右へ移動 → [T R B]
+        let mut l = Layer::new(0, "t", 3, 1);
+        l.pixels = vec![R, B, T];
+        move_rect(&mut l, 3, 1, Rect::new(0, 0, 2, 1), 1, 0).unwrap();
+        assert_eq!(l.pixels, vec![T, R, B]);
+    }
+
+    #[test]
+    fn move_to_same_place_changes_nothing() {
+        let mut l = layer_with_rect(4, 4, Rect::new(1, 1, 2, 2), R);
+        let changed = move_rect(&mut l, 4, 4, Rect::new(1, 1, 2, 2), 1, 1).unwrap();
+        assert_eq!(changed, 0);
+        assert_eq!(px(&l, 4, 4, 1, 1), R);
+    }
+
+    #[test]
+    fn mirror_horizontal_whole_layer() {
+        // [R B T] → [T B R]
+        let mut l = Layer::new(0, "t", 3, 1);
+        l.pixels = vec![R, B, T];
+        let changed = mirror(&mut l, 3, 1, MirrorAxis::Horizontal, None).unwrap();
+        assert_eq!(changed, 2); // 中央は不変
+        assert_eq!(l.pixels, vec![T, B, R]);
+    }
+
+    #[test]
+    fn mirror_vertical_whole_layer() {
+        let mut l = Layer::new(0, "t", 1, 3);
+        l.pixels = vec![R, B, T];
+        mirror(&mut l, 1, 3, MirrorAxis::Vertical, None).unwrap();
+        assert_eq!(l.pixels, vec![T, B, R]);
+    }
+
+    #[test]
+    fn mirror_region_only() {
+        // 4x1 のうち左2つだけ反転: [R B T T] → [B R T T]
+        let mut l = Layer::new(0, "t", 4, 1);
+        l.pixels = vec![R, B, T, T];
+        mirror(&mut l, 4, 1, MirrorAxis::Horizontal, Some(Rect::new(0, 0, 2, 1))).unwrap();
+        assert_eq!(l.pixels, vec![B, R, T, T]);
+    }
+
+    #[test]
+    fn mirror_region_out_of_bounds() {
+        let mut l = Layer::new(0, "t", 4, 4);
+        let e = mirror(&mut l, 4, 4, MirrorAxis::Horizontal, Some(Rect::new(2, 0, 3, 2)))
+            .unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+    }
+
+    #[test]
+    fn recolor_whole_layer() {
+        let mut l = Layer::new(0, "t", 3, 1);
+        l.pixels = vec![R, B, R];
+        let changed = recolor(&mut l, 3, 1, R, B, None).unwrap();
+        assert_eq!(changed, 2);
+        assert_eq!(l.pixels, vec![B, B, B]);
+    }
+
+    #[test]
+    fn recolor_region_only_and_exact_match() {
+        let mut l = Layer::new(0, "t", 4, 1);
+        let half_r = Color::rgba(255, 0, 0, 128);
+        l.pixels = vec![R, half_r, R, R];
+        // 左3つの領域のみ、完全一致(alpha込み)のみ置換
+        let changed = recolor(&mut l, 4, 1, R, B, Some(Rect::new(0, 0, 3, 1))).unwrap();
+        assert_eq!(changed, 2);
+        assert_eq!(l.pixels, vec![B, half_r, B, R]);
+    }
+
+    #[test]
+    fn rotate_90_square() {
+        // [R B]      [T R]
+        // [T T]  →   [T B]
+        let mut l = Layer::new(0, "t", 2, 2);
+        l.pixels = vec![R, B, T, T];
+        let changed = rotate(&mut l, 2, 2, Rotation::R90, None).unwrap();
+        assert_eq!(l.pixels, vec![T, R, T, B]);
+        assert!(changed > 0);
+    }
+
+    #[test]
+    fn rotate_180() {
+        let mut l = Layer::new(0, "t", 3, 1);
+        l.pixels = vec![R, B, T];
+        rotate(&mut l, 3, 1, Rotation::R180, None).unwrap();
+        assert_eq!(l.pixels, vec![T, B, R]);
+    }
+
+    #[test]
+    fn rotate_270_square() {
+        // [R B]      [B T]
+        // [T T]  →   [R T]
+        let mut l = Layer::new(0, "t", 2, 2);
+        l.pixels = vec![R, B, T, T];
+        rotate(&mut l, 2, 2, Rotation::R270, None).unwrap();
+        assert_eq!(l.pixels, vec![B, T, R, T]);
+    }
+
+    #[test]
+    fn rotate_90_non_square_region_repositions() {
+        // 4x4キャンバスに 2x1 の [R B] を (0,0) に置き、90度回転 → 1x2 が左上起点
+        let mut l = Layer::new(0, "t", 4, 4);
+        l.pixels[0] = R;
+        l.pixels[1] = B;
+        let changed =
+            rotate(&mut l, 4, 4, Rotation::R90, Some(Rect::new(0, 0, 2, 1))).unwrap();
+        // dst(0,0)=src(0,0)=R, dst(0,1)=src(1,0)=B、元の(1,0)は透明化
+        assert_eq!(l.pixels[0], R);
+        assert_eq!(l.pixels[4], B);
+        assert_eq!(l.pixels[1], T);
+        assert_eq!(changed, 2); // (1,0): B→T, (0,1): T→B
+    }
+
+    #[test]
+    fn rotate_90_not_fitting_is_error() {
+        // 3x2 キャンバス全体の90度回転は 2x3 が必要 → 収まらない
+        let mut l = Layer::new(0, "t", 3, 2);
+        let e = rotate(&mut l, 3, 2, Rotation::R90, None).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+        // 右端の 1x2 領域を90度回転 → 2x1 が右へはみ出す
+        let mut l = Layer::new(0, "t", 3, 2);
+        let e = rotate(&mut l, 3, 2, Rotation::R90, Some(Rect::new(2, 0, 1, 2))).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+    }
+
+    #[test]
+    fn rotation_from_degrees() {
+        assert_eq!(Rotation::from_degrees(90).unwrap(), Rotation::R90);
+        assert_eq!(Rotation::from_degrees(45).unwrap_err().code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn recolor_transparent_pixels() {
+        // 透明→色 の置換も可能(消しすぎた部分の復元用途)
+        let mut l = Layer::new(0, "t", 2, 1);
+        l.pixels = vec![T, R];
+        let changed = recolor(&mut l, 2, 1, T, B, None).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(l.pixels, vec![B, R]);
+    }
+}

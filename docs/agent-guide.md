@@ -1,0 +1,241 @@
+# paint エージェント向け利用ガイド
+
+`paint` はピクセルアートをコマンドラインから編集するツール。全コマンドが stdout に JSON を
+1オブジェクト返す(成功時 exit 0、失敗時 exit 1)。このガイドはエージェントがそのまま
+プロンプトに取り込める形で、コマンドリファレンスと典型ワークフローをまとめる。
+
+## 基本ルール
+
+- 対象ファイルは `--file <path>`(既定 `./canvas.paint`)。全コマンド共通のグローバルオプション。
+- 座標は左上原点、x右方向・y下方向、`0 <= x < width`。
+- 色指定は `#RRGGBB` / `#RRGGBBAA`(`#`省略可)/ パレット登録名 / `transparent`。
+- 描画は既定で**置換**(アルファ合成なし)。`transparent` を描くと消去になる。`--blend` 指定時のみ alpha over 合成。
+- 描画・region系の対象は常に**アクティブレイヤー**(`layer add` / `layer select` で切替)。
+- 変更系コマンドは自動で undo 履歴(上限50)に乗る。失敗した操作はファイルを一切変更しない。
+
+### 応答フォーマット
+
+```json
+{ "ok": true, "command": "draw.rect", "data": { "changed_pixels": 25, "layer": "body", "undo_depth": 3 } }
+{ "ok": false, "error": { "code": "OUT_OF_BOUNDS", "message": "point (40, 2) is outside canvas 32x32" } }
+```
+
+`changed_pixels` で操作の効果を即確認できる。0 なら見た目は何も変わっていない
+(同色上書き、完全に範囲外の rect など)。
+
+### エラーコード
+
+| code | 意味 |
+|---|---|
+| `FILE_NOT_FOUND` | プロジェクトファイルがない(先に `new`) |
+| `INVALID_FORMAT` | ファイル破損・未知の `format_version` |
+| `OUT_OF_BOUNDS` | 座標・矩形がキャンバス外 |
+| `UNKNOWN_LAYER` / `UNKNOWN_COLOR` / `UNKNOWN_CHECKPOINT` | 未登録の名前を指定 |
+| `NOTHING_TO_UNDO` / `NOTHING_TO_REDO` | 履歴が空 |
+| `DUPLICATE_NAME` | レイヤー・パレットの名前重複 |
+| `INVALID_ARGUMENT` | 引数不正(サイズ0、既存ファイルへの `new` など) |
+
+## コマンドリファレンス
+
+### canvas
+
+```sh
+paint new --width 32 --height 32 [--background <color>] [--force]
+paint info
+```
+
+- `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 1024x1024。
+- `info`: サイズ・レイヤー一覧(タグ・説明含む)・パレット・履歴数・checkpoint名を返す。
+
+### layer
+
+```sh
+paint layer add --name body [--index <n>]     # 透明レイヤー追加(既定は最上層)+アクティブ化
+paint layer select --name body                # アクティブ切替
+paint layer list
+paint layer show --name body / paint layer hide --name body
+paint layer describe --name body --tag character_body --description "主人公の胴体"
+paint layer remove --name body                # 最後の1枚は削除不可
+paint layer merge --name body --into background   # 上を下へ合成して上を削除
+```
+
+- `describe` は VLM 向けメタデータ。空文字 `--tag ""` でクリア。`info` / `analyze` / `layer list` に出る。
+- `merge` は `--name` が `--into` より上層である必要がある。上層の opacity は合成時に焼き込まれる。
+
+### draw / fill(アクティブレイヤー対象)
+
+```sh
+paint draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
+paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--blend]     # Bresenham、両端含む
+paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--blend]
+paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
+```
+
+- `pixel` は範囲外でエラー。`line` / `rect` はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
+- `rect` は既定で1px枠線、`--fill` で塗りつぶし。
+
+### region(アクティブレイヤー対象)
+
+```sh
+paint region copy --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0
+paint region move --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0   # 移動元は透明化
+paint region mirror --axis h [--x --y --width --height]    # h=左右反転 v=上下反転。領域省略=全体
+paint region recolor --from-color "#ff0000" --to-color "#aa0000" [--x --y --width --height]
+paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/180/270
+```
+
+- region系は移動元・移動先とも**矩形全体がキャンバス内**でなければ `OUT_OF_BOUNDS`(部分クリップしない)。
+- `recolor` は RGBA 完全一致のみ置換。`--from-color transparent` で透明部の塗り込みも可能。
+- `mirror` / `recolor` / `rotate` の領域指定は4引数すべて指定するか、すべて省略(=レイヤー全体)。
+- `rotate` の90/270度は幅高さが入れ替わる。回転結果は元矩形の**左上起点**に置かれ、
+  キャンバスに収まらなければ `OUT_OF_BOUNDS`。元矩形の残りは透明化される。
+
+### 観察・取得
+
+```sh
+paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
+paint analyze [--layer body] [--top-colors 16]
+paint diff --from <checkpoint> [--output diff.png] [--scale <n>]
+paint export --output final.png [--scale 8]           # 既定scale=1
+paint preview --output preview.png [--scale <n>]      # 既定scale=長辺256px以上になる最小整数倍率
+```
+
+`analyze` の data(画像を見ずに状態を把握するための構造化情報):
+
+```json
+{
+  "canvas": { "width": 32, "height": 32 },
+  "target": "composite",
+  "active_layer": "body",
+  "layers": [ { "name": "body", "visible": true, "semantic_tag": "character_body", "..." : "..." } ],
+  "non_transparent_bbox": { "x": 5, "y": 3, "width": 22, "height": 26 },
+  "transparent_ratio": 0.43,
+  "color_count": 12,
+  "color_distribution": [ { "color": "#00ff00ff", "count": 120, "palette_name": "green" } ],
+  "other_colors_count": 3
+}
+```
+
+- 全透明なら `non_transparent_bbox` は `null`。色分布は透明を除き出現数降順で上位N件(既定16)。
+
+`diff` の data(checkpoint保存時と現在の合成結果の比較):
+
+```json
+{
+  "from": "before-shading",
+  "changed_pixels": 34, "added_pixels": 20, "removed_pixels": 14, "recolored_pixels": 0,
+  "bbox": { "x": 10, "y": 5, "width": 8, "height": 12 }
+}
+```
+
+- `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
+- `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
+
+### palette
+
+```sh
+paint palette add --name skin --color "#f0c8a0"
+paint palette remove --name skin
+paint palette list
+paint palette mode [--set free|limited|locked]   # 省略時は現在値を表示
+```
+
+登録後は描画コマンドの `--color skin` で参照できる。`analyze` の色分布にも `palette_name` が付く。
+
+パレット制約モード(配色を固定して作業したいときに使う):
+
+- `free`(既定): チェックなし。
+- `limited`: パレット外の色で描くと成功するが応答に `warnings` が付く。
+- `locked`: パレット外の色指定は `PALETTE_VIOLATION` エラー。`transparent`(消去)は常に許可。
+
+### batch(複数操作の一括実行)
+
+```sh
+paint batch ops.json
+```
+
+`ops.json` は操作の配列。`command` はサブコマンド名をドット区切り、`args` はCLIオプションと同名
+(ハイフンはアンダースコア、フラグは `true`):
+
+```json
+[
+  { "command": "layer.add",  "args": { "name": "body" } },
+  { "command": "draw.rect",  "args": { "x": 1, "y": 1, "width": 4, "height": 4, "color": "#ff0000", "fill": true } },
+  { "command": "region.move", "args": { "x": 1, "y": 1, "width": 4, "height": 4, "to_x": 3, "to_y": 3 } }
+]
+```
+
+- 使用可能なのは変更系のみ: `draw.*` / `fill` / `region.*` / `layer.*` / `palette.add` / `palette.remove`。
+- **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
+  失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。
+- undo 履歴にはバッチ全体が**1エントリ**で乗る(`undo` 1回で全部戻る)。
+- 応答は操作単位の結果配列(`results[i].data.changed_pixels` など)。
+- tool call 数とファイルI/Oを削減できるため、まとまった描画はbatchを推奨。
+
+### history
+
+```sh
+paint undo [--steps 3]      # 履歴が足りなければ可能な分だけ戻し steps_applied を返す
+paint redo [--steps 3]
+paint checkpoint save --name before-shading     # 同名は上書き。undo履歴の上限(50)とは別枠
+paint checkpoint restore --name before-shading  # restore自体もundo可能
+paint checkpoint list
+```
+
+## 典型ワークフロー
+
+### 1. 新規作成 → 下絵 → 確認
+
+```sh
+paint new --width 32 --height 32 --background transparent
+paint palette add --name outline --color "#1a1a2e"
+paint layer add --name body
+paint draw rect --x 10 --y 8 --width 12 --height 16 --color outline
+paint preview --output wip.png     # VLMで目視確認
+paint analyze                      # bbox・色分布で数値確認
+```
+
+### 2. checkpoint → 編集 → diff → 評価 → undo/採用
+
+試行錯誤の基本ループ。編集前に checkpoint を打ち、diff で「意図した場所だけ変わったか」を検証する。
+
+```sh
+paint checkpoint save --name before-shading
+paint draw line --x1 12 --y1 20 --x2 20 --y2 20 --color "#8a6a4a"
+paint diff --from before-shading --output diff.png
+# → changed_pixels が想定と一致し bbox が編集領域内なら採用(そのまま次へ)
+# → 想定外の変更(bboxが広すぎる等)なら:
+paint undo
+# または checkpoint まで一気に巻き戻し:
+paint checkpoint restore --name before-shading
+```
+
+### 3. 誤描画の修正
+
+```sh
+# 特定色だけ塗り替え(輪郭は残る)
+paint region recolor --from-color "#ff0000" --to-color "#cc3333"
+# はみ出しを消す(透明で上書き)
+paint draw rect --x 0 --y 28 --width 32 --height 4 --color transparent --fill
+# 位置ずれはまとめて移動
+paint region move --x 4 --y 4 --width 12 --height 12 --to-x 6 --to-y 4
+```
+
+### 4. レイヤーを使った安全な編集
+
+```sh
+paint layer add --name effects           # 追加分を別レイヤーに描く
+paint draw pixel --x 5 --y 5 --color "#ffff00"
+paint preview --output check.png         # 合成結果を確認
+# 気に入らなければレイヤーごと破棄 / 良ければ統合
+paint layer remove --name effects
+paint layer merge --name effects --into body
+```
+
+## 運用のヒント
+
+- 各操作後の `changed_pixels` を必ず確認する。0 は「効いていない」シグナル。
+- 大きな編集の前には必ず `checkpoint save`。undo は50回で最古から消える。
+- 座標に迷ったら `analyze` の `non_transparent_bbox` と `get pixel` で確かめてから描く。
+- `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
+- プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。

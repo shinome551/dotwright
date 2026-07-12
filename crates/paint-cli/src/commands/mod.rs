@@ -1,0 +1,553 @@
+use std::path::Path;
+
+use clap::Parser;
+use paint_core::analyze::{self, layer_infos};
+use paint_core::draw::{self, PaintMode};
+use paint_core::project::FORMAT_VERSION;
+use paint_core::region::{self, MirrorAxis, Rect, Rotation};
+use paint_core::render;
+use paint_core::{diff, Color, PaintError, PaletteMode, Project, Result};
+use serde_json::{json, Value};
+
+use crate::cli::*;
+
+pub fn run(cli: Cli) -> Result<Value> {
+    let file = cli.file.as_path();
+    match cli.command {
+        Command::New(args) => cmd_new(file, args),
+        Command::Info => read_only(file, cmd_info),
+        Command::Layer { cmd } => match cmd {
+            LayerCmd::List => read_only(file, |p| Ok(json!({ "layers": layer_infos(p) }))),
+            cmd => mutate(file, |p, _| cmd_layer(p, cmd)),
+        },
+        Command::Draw { cmd } => mutate(file, |p, warnings| cmd_draw(p, cmd, warnings)),
+        Command::Fill(args) => mutate(file, |p, warnings| {
+            let color = resolve_draw_color(p, &args.color, warnings)?;
+            let (w, h) = (p.width, p.height);
+            let changed = draw::flood_fill(p.active_layer_mut(), w, h, args.x, args.y, color)?;
+            Ok(changed_data(p, changed))
+        }),
+        Command::Region { cmd } => mutate(file, |p, warnings| cmd_region(p, cmd, warnings)),
+        Command::Get { cmd: GetCmd::Pixel(args) } => read_only(file, |p| cmd_get_pixel(p, args)),
+        Command::Analyze(args) => read_only(file, |p| {
+            let data = analyze::analyze(p, args.layer.as_deref(), args.top_colors)?;
+            Ok(serde_json::to_value(data).expect("serializable"))
+        }),
+        Command::Diff(args) => read_only(file, |p| cmd_diff(p, args)),
+        Command::Export(args) => read_only(file, |p| {
+            let (w, h) = render::export_png(p, &args.output, args.scale)?;
+            Ok(json!({
+                "output": args.output.display().to_string(),
+                "width": w, "height": h,
+                "scale": args.scale.unwrap_or(1),
+            }))
+        }),
+        Command::Preview(args) => read_only(file, |p| {
+            let (w, h, scale) = render::preview_png(p, &args.output, args.scale)?;
+            Ok(json!({
+                "output": args.output.display().to_string(),
+                "width": w, "height": h, "scale": scale,
+            }))
+        }),
+        Command::Palette { cmd } => match cmd {
+            PaletteCmd::List => read_only(file, |p| Ok(json!({ "palette": p.palette }))),
+            PaletteCmd::Mode(args) => cmd_palette_mode(file, args),
+            cmd => mutate(file, |p, _| cmd_palette(p, cmd)),
+        },
+        Command::Undo(args) => cmd_undo_redo(file, args.steps, true),
+        Command::Redo(args) => cmd_undo_redo(file, args.steps, false),
+        Command::Checkpoint { cmd } => cmd_checkpoint(file, cmd),
+        Command::Batch(args) => cmd_batch(file, args),
+    }
+}
+
+/// 読み取り専用コマンド: 保存せず、undo履歴にも乗せない。
+fn read_only<F>(file: &Path, f: F) -> Result<Value>
+where
+    F: FnOnce(&Project) -> Result<Value>,
+{
+    let project = Project::load(file)?;
+    f(&project)
+}
+
+/// 変更系コマンド: 操作前スナップショットをundoへ積み、成功時のみ保存する。
+/// palette limited モードの警告は `warnings` 経由で応答に載る。
+fn mutate<F>(file: &Path, f: F) -> Result<Value>
+where
+    F: FnOnce(&mut Project, &mut Vec<String>) -> Result<Value>,
+{
+    let mut project = Project::load(file)?;
+    let snapshot = project.take_snapshot();
+    let mut warnings = Vec::new();
+    let mut data = f(&mut project, &mut warnings)?;
+    project.history.push(snapshot);
+    project.save(file)?;
+    if let Value::Object(map) = &mut data {
+        map.insert("undo_depth".into(), json!(project.history.undo.len()));
+        if !warnings.is_empty() {
+            map.insert("warnings".into(), json!(warnings));
+        }
+    }
+    Ok(data)
+}
+
+/// 描画色の解決 + パレット制約チェック(limited=警告 / locked=エラー)。
+fn resolve_draw_color(
+    project: &Project,
+    spec: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Color> {
+    let color = project.resolve_color(spec)?;
+    if let Some(w) = project.check_palette_constraint(color)? {
+        warnings.push(w);
+    }
+    Ok(color)
+}
+
+/// 変更系描画コマンドの共通応答データ。
+fn changed_data(project: &Project, changed: u64) -> Value {
+    json!({
+        "changed_pixels": changed,
+        "layer": project.active_layer_ref().name,
+    })
+}
+
+fn cmd_new(file: &Path, args: NewArgs) -> Result<Value> {
+    if file.exists() && !args.force {
+        return Err(PaintError::invalid_argument(format!(
+            "file already exists: {} (use --force to overwrite)",
+            file.display()
+        )));
+    }
+    let background = args
+        .background
+        .as_deref()
+        .map(Color::parse)
+        .transpose()?;
+    let mut project = Project::new(args.width, args.height, background)?;
+    project.save(file)?;
+    Ok(json!({
+        "file": file.display().to_string(),
+        "width": project.width,
+        "height": project.height,
+        "layers": ["background"],
+    }))
+}
+
+fn cmd_info(project: &Project) -> Result<Value> {
+    Ok(json!({
+        "format_version": FORMAT_VERSION,
+        "width": project.width,
+        "height": project.height,
+        "active_layer": project.active_layer_ref().name,
+        "layers": layer_infos(project),
+        "palette": project.palette,
+        "history": {
+            "undo_depth": project.history.undo.len(),
+            "redo_depth": project.history.redo.len(),
+            "limit": project.history.history_limit,
+            "checkpoints": project.history.checkpoints.keys().collect::<Vec<_>>(),
+        },
+        "metadata": project.metadata,
+    }))
+}
+
+fn cmd_layer(project: &mut Project, cmd: LayerCmd) -> Result<Value> {
+    match cmd {
+        LayerCmd::Add(args) => {
+            let layer = project.add_layer(&args.name, args.index)?;
+            let (id, name) = (layer.id, layer.name.clone());
+            let index = project.layer_index_by_name(&name)?;
+            Ok(json!({ "layer": name, "id": id, "index": index, "active": true }))
+        }
+        LayerCmd::Select(args) => {
+            project.select_layer(&args.name)?;
+            Ok(json!({ "active_layer": args.name }))
+        }
+        LayerCmd::Show(args) => {
+            project.set_layer_visible(&args.name, true)?;
+            Ok(json!({ "layer": args.name, "visible": true }))
+        }
+        LayerCmd::Hide(args) => {
+            project.set_layer_visible(&args.name, false)?;
+            Ok(json!({ "layer": args.name, "visible": false }))
+        }
+        LayerCmd::Describe(args) => {
+            if args.tag.is_none() && args.description.is_none() {
+                return Err(PaintError::invalid_argument(
+                    "specify --tag and/or --description",
+                ));
+            }
+            project.describe_layer(&args.name, args.tag.as_deref(), args.description.as_deref())?;
+            let layer = project.layer_by_name(&args.name)?;
+            Ok(json!({
+                "layer": args.name,
+                "semantic_tag": layer.semantic_tag,
+                "description": layer.description,
+            }))
+        }
+        LayerCmd::Remove(args) => {
+            project.remove_layer(&args.name)?;
+            Ok(json!({
+                "removed": args.name,
+                "active_layer": project.active_layer_ref().name,
+            }))
+        }
+        LayerCmd::Merge(args) => {
+            project.merge_layer(&args.name, &args.into)?;
+            Ok(json!({
+                "merged": args.name,
+                "into": args.into,
+                "active_layer": project.active_layer_ref().name,
+            }))
+        }
+        LayerCmd::List => unreachable!("handled as read-only"),
+    }
+}
+
+fn paint_mode(blend: bool) -> PaintMode {
+    if blend {
+        PaintMode::Blend
+    } else {
+        PaintMode::Replace
+    }
+}
+
+fn cmd_draw(project: &mut Project, cmd: DrawCmd, warnings: &mut Vec<String>) -> Result<Value> {
+    let (w, h) = (project.width, project.height);
+    let changed = match cmd {
+        DrawCmd::Pixel(args) => {
+            let color = resolve_draw_color(project, &args.color, warnings)?;
+            let mode = paint_mode(args.blend);
+            draw::set_pixel(project.active_layer_mut(), w, h, args.x, args.y, color, mode)?
+        }
+        DrawCmd::Line(args) => {
+            let color = resolve_draw_color(project, &args.color, warnings)?;
+            let mode = paint_mode(args.blend);
+            draw::draw_line(
+                project.active_layer_mut(),
+                w,
+                h,
+                args.x1,
+                args.y1,
+                args.x2,
+                args.y2,
+                color,
+                mode,
+            )?
+        }
+        DrawCmd::Rect(args) => {
+            let color = resolve_draw_color(project, &args.color, warnings)?;
+            let mode = paint_mode(args.blend);
+            draw::draw_rect(
+                project.active_layer_mut(),
+                w,
+                h,
+                args.x,
+                args.y,
+                args.width,
+                args.height,
+                color,
+                args.fill,
+                mode,
+            )?
+        }
+    };
+    Ok(changed_data(project, changed))
+}
+
+/// mirror / recolor の領域引数: 4つ全部指定か全部省略のみ許す。
+fn optional_rect(
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<Rect>> {
+    match (x, y, width, height) {
+        (Some(x), Some(y), Some(w), Some(h)) => Ok(Some(Rect::new(x, y, w, h))),
+        (None, None, None, None) => Ok(None),
+        _ => Err(PaintError::invalid_argument(
+            "specify all of --x --y --width --height, or none of them",
+        )),
+    }
+}
+
+fn cmd_region(
+    project: &mut Project,
+    cmd: RegionCmd,
+    warnings: &mut Vec<String>,
+) -> Result<Value> {
+    let (w, h) = (project.width, project.height);
+    let changed = match cmd {
+        RegionCmd::Copy(args) => region::copy(
+            project.active_layer_mut(),
+            w,
+            h,
+            Rect::new(args.x, args.y, args.width, args.height),
+            args.to_x,
+            args.to_y,
+        )?,
+        RegionCmd::Move(args) => region::move_rect(
+            project.active_layer_mut(),
+            w,
+            h,
+            Rect::new(args.x, args.y, args.width, args.height),
+            args.to_x,
+            args.to_y,
+        )?,
+        RegionCmd::Mirror(args) => {
+            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            let axis = match args.axis {
+                Axis::H => MirrorAxis::Horizontal,
+                Axis::V => MirrorAxis::Vertical,
+            };
+            region::mirror(project.active_layer_mut(), w, h, axis, rect)?
+        }
+        RegionCmd::Recolor(args) => {
+            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            // from は既存ピクセルの照合対象なので制約チェックは to のみ
+            let from = project.resolve_color(&args.from_color)?;
+            let to = resolve_draw_color(project, &args.to_color, warnings)?;
+            region::recolor(project.active_layer_mut(), w, h, from, to, rect)?
+        }
+        RegionCmd::Rotate(args) => {
+            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            let rotation = Rotation::from_degrees(args.degrees)?;
+            region::rotate(project.active_layer_mut(), w, h, rotation, rect)?
+        }
+    };
+    Ok(changed_data(project, changed))
+}
+
+fn cmd_get_pixel(project: &Project, args: GetPixelArgs) -> Result<Value> {
+    let (color, target) = match &args.layer {
+        Some(name) => {
+            let layer = project.layer_by_name(name)?;
+            (
+                draw::get_pixel(layer, project.width, project.height, args.x, args.y)?,
+                name.clone(),
+            )
+        }
+        None => {
+            draw::check_point(project.width, project.height, args.x, args.y)?;
+            let color = render::composite_pixel(
+                &project.layers,
+                project.width,
+                args.x as u32,
+                args.y as u32,
+            );
+            (color, "composite".to_string())
+        }
+    };
+    Ok(json!({
+        "x": args.x,
+        "y": args.y,
+        "target": target,
+        "color": color.to_hex(),
+        "palette_name": paint_core::palette::name_of(&project.palette, color),
+    }))
+}
+
+fn cmd_diff(project: &Project, args: DiffArgs) -> Result<Value> {
+    let (stats, before, after) = diff::diff_from_checkpoint(project, &args.from)?;
+    let mut data = serde_json::to_value(&stats).expect("serializable");
+    data["from"] = json!(args.from);
+    if let Some(output) = &args.output {
+        // export / preview と同じ検証を通す(scale 0 の panic と巨大出力を防ぐ)
+        let scale = match args.scale {
+            Some(s) => render::validate_scale(project, s)?,
+            None => render::default_preview_scale(project.width, project.height),
+        };
+        let image = diff::diff_image(&before, &after);
+        let scaled = render::scale_pixels(&image, project.width, project.height, scale);
+        render::write_png(output, &scaled, project.width * scale, project.height * scale)?;
+        data["output"] = json!(output.display().to_string());
+        data["scale"] = json!(scale);
+    }
+    Ok(data)
+}
+
+fn cmd_palette(project: &mut Project, cmd: PaletteCmd) -> Result<Value> {
+    match cmd {
+        PaletteCmd::Add(args) => {
+            let color = Color::parse(&args.color)?;
+            project.palette_add(&args.name, color)?;
+            Ok(json!({ "name": args.name, "color": color.to_hex() }))
+        }
+        PaletteCmd::Remove(args) => {
+            project.palette_remove(&args.name)?;
+            Ok(json!({ "removed": args.name }))
+        }
+        PaletteCmd::List | PaletteCmd::Mode(_) => unreachable!("handled separately"),
+    }
+}
+
+/// palette mode: undo履歴に乗せないメタ設定(--set 省略時は現在値の表示のみ)。
+fn cmd_palette_mode(file: &Path, args: PaletteModeArgs) -> Result<Value> {
+    let mut project = Project::load(file)?;
+    if let Some(mode) = args.set {
+        project.palette_mode = match mode {
+            PaletteModeArg::Free => PaletteMode::Free,
+            PaletteModeArg::Limited => PaletteMode::Limited,
+            PaletteModeArg::Locked => PaletteMode::Locked,
+        };
+        project.save(file)?;
+    }
+    Ok(json!({ "palette_mode": project.palette_mode.as_str() }))
+}
+
+/// undo / redo: 履歴スタック自身を操作するので mutate() は使わない。
+fn cmd_undo_redo(file: &Path, steps: usize, is_undo: bool) -> Result<Value> {
+    let mut project = Project::load(file)?;
+    let applied = if is_undo {
+        project.undo(steps)?
+    } else {
+        project.redo(steps)?
+    };
+    project.save(file)?;
+    Ok(json!({
+        "steps_applied": applied,
+        "undo_depth": project.history.undo.len(),
+        "redo_depth": project.history.redo.len(),
+    }))
+}
+
+fn cmd_checkpoint(file: &Path, cmd: CheckpointCmd) -> Result<Value> {
+    match cmd {
+        CheckpointCmd::List => read_only(file, |p| {
+            Ok(json!({
+                "checkpoints": p.history.checkpoints.keys().collect::<Vec<_>>(),
+            }))
+        }),
+        // save は undo 履歴に乗せない(キャンバス内容の変更ではないため)
+        CheckpointCmd::Save(args) => {
+            let mut project = Project::load(file)?;
+            project.checkpoint_save(&args.name)?;
+            project.save(file)?;
+            Ok(json!({
+                "saved": args.name,
+                "checkpoints": project.history.checkpoints.keys().collect::<Vec<_>>(),
+            }))
+        }
+        // restore は checkpoint_restore() 内部で undo 履歴に乗る
+        CheckpointCmd::Restore(args) => {
+            let mut project = Project::load(file)?;
+            project.checkpoint_restore(&args.name)?;
+            project.save(file)?;
+            Ok(json!({
+                "restored": args.name,
+                "undo_depth": project.history.undo.len(),
+            }))
+        }
+    }
+}
+
+/// batch: JSONスクリプトの操作列を一括実行。全成功時のみ保存し、
+/// undo 履歴にはバッチ全体を1エントリとして積む。
+fn cmd_batch(file: &Path, args: BatchArgs) -> Result<Value> {
+    let script = std::fs::read_to_string(&args.script).map_err(|e| {
+        PaintError::invalid_argument(format!(
+            "cannot read batch script {}: {e}",
+            args.script.display()
+        ))
+    })?;
+    let ops: Vec<BatchOpSpec> = serde_json::from_str(&script).map_err(|e| {
+        PaintError::invalid_argument(format!("invalid batch script JSON: {e}"))
+    })?;
+    if ops.is_empty() {
+        return Err(PaintError::invalid_argument("batch script has no operations"));
+    }
+
+    mutate(file, |project, _| {
+        let mut results = Vec::with_capacity(ops.len());
+        for (index, op) in ops.into_iter().enumerate() {
+            let command_label = op.command.clone();
+            let fail = |source: PaintError| PaintError::BatchFailed {
+                index,
+                command: command_label.clone(),
+                source: Box::new(source),
+            };
+            let parsed = parse_batch_op(&op).map_err(&fail)?;
+            let mut warnings = Vec::new();
+            let mut data = exec_batch_op(project, parsed, &mut warnings).map_err(&fail)?;
+            if let Value::Object(map) = &mut data {
+                if !warnings.is_empty() {
+                    map.insert("warnings".into(), json!(warnings));
+                }
+            }
+            results.push(json!({ "command": op.command, "data": data }));
+        }
+        Ok(json!({
+            "operations_applied": results.len(),
+            "results": results,
+        }))
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct BatchOpSpec {
+    command: String,
+    #[serde(default)]
+    args: serde_json::Map<String, Value>,
+}
+
+/// {"command": "draw.rect", "args": {"x": 1, "fill": true}} をCLI引数列に変換し、
+/// clap で通常コマンドと同一の検証を通す。
+fn parse_batch_op(op: &BatchOpSpec) -> Result<Command> {
+    let mut argv: Vec<String> = op.command.split('.').map(String::from).collect();
+    for (key, value) in &op.args {
+        let flag = format!("--{}", key.replace('_', "-"));
+        match value {
+            Value::Bool(true) => argv.push(flag),
+            Value::Bool(false) => {}
+            Value::String(s) => {
+                argv.push(flag);
+                argv.push(s.clone());
+            }
+            Value::Number(n) => {
+                argv.push(flag);
+                argv.push(n.to_string());
+            }
+            _ => {
+                return Err(PaintError::invalid_argument(format!(
+                    "argument '{key}' must be a string, number or boolean"
+                )))
+            }
+        }
+    }
+    let parsed = BatchOp::try_parse_from(&argv)
+        .map_err(|e| PaintError::invalid_argument(format!("cannot parse operation: {e}")))?;
+    Ok(parsed.command)
+}
+
+/// batch 内で許可するのは1ファイル内で完結する変更系操作のみ。
+fn exec_batch_op(
+    project: &mut Project,
+    command: Command,
+    warnings: &mut Vec<String>,
+) -> Result<Value> {
+    match command {
+        Command::Draw { cmd } => cmd_draw(project, cmd, warnings),
+        Command::Fill(args) => {
+            let color = resolve_draw_color(project, &args.color, warnings)?;
+            let (w, h) = (project.width, project.height);
+            let changed =
+                draw::flood_fill(project.active_layer_mut(), w, h, args.x, args.y, color)?;
+            Ok(changed_data(project, changed))
+        }
+        Command::Region { cmd } => cmd_region(project, cmd, warnings),
+        Command::Layer { cmd: LayerCmd::List } | Command::Palette { cmd: PaletteCmd::List } => {
+            Err(PaintError::invalid_argument(
+                "read-only commands are not allowed in batch",
+            ))
+        }
+        Command::Layer { cmd } => cmd_layer(project, cmd),
+        Command::Palette { cmd: PaletteCmd::Mode(_) } => Err(PaintError::invalid_argument(
+            "'palette.mode' is not allowed in batch",
+        )),
+        Command::Palette { cmd } => cmd_palette(project, cmd),
+        _ => Err(PaintError::invalid_argument(
+            "only draw / fill / region / layer / palette commands are allowed in batch",
+        )),
+    }
+}
