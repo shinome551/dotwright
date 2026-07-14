@@ -9,6 +9,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **プロジェクトファイル方式**: 状態は単一の `.paint` ファイル(JSON、ピクセルはdeflate+base64)に保存
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
 - **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
+- **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 
 ## インストール
 
@@ -62,11 +63,30 @@ paint export --output final.png --scale 8
 詳細は [docs/agent-guide.md](docs/agent-guide.md)(エージェント向けコマンドリファレンス)と
 [docs/design.md](docs/design.md)(設計書)を参照。
 
+## MCPサーバ
+
+`paint-mcp` は同じエンジンをMCP(Model Context Protocol)ツールとして公開するstdioサーバ。
+対象ファイルは起動引数で固定し、状態はメモリ保持しつつ変更系操作ごとに保存する。
+
+```sh
+cargo build --release   # → target/release/paint-mcp
+```
+
+MCPクライアント設定例(Claude Code):
+
+```sh
+claude mcp add paint -- /path/to/paint-mcp --file /path/to/canvas.paint
+```
+
+- ツール名はCLIコマンドに対応(`draw_pixel`, `region_move`, `checkpoint_save`, `batch` など)
+- `preview` / `diff` は PNG を base64 画像コンテンツで返す(ファイル出力不要)
+- ファイルが無い場合は最初に `new` ツールでキャンバスを作成する
+
 ## 開発
 
 ```sh
 cargo build
-cargo test          # paint-core ユニットテスト + CLI統合テスト
+cargo test          # paint-core ユニットテスト + CLI/MCP統合テスト
 cargo clippy --workspace --all-targets
 ```
 
@@ -74,3 +94,4 @@ cargo clippy --workspace --all-targets
 
 - `crates/paint-core` — エンジン(データモデル・描画・履歴・分析・入出力)
 - `crates/paint-cli` — clapベースCLI(バイナリ名 `paint`)
+- `crates/paint-mcp` — MCPサーバ(rmcp / stdio、バイナリ名 `paint-mcp`)

@@ -8,7 +8,7 @@
 | インターフェース | CLI先行で実装し、MCPサーバは後続フェーズで同一コア上に構築 |
 | 状態管理 | プロジェクトファイル方式(各コマンドが読み込み→操作→保存)。MCP時はメモリ保持+都度保存 |
 | 色モデル | ピクセルはRGBA8888直接保持。パレットは命名・制約チェック用の補助機能 |
-| 履歴 | 完全スナップショット方式。プロジェクトファイル内に上限付きで永続化 |
+| 履歴 | undo/redoは差分方式(ピクセル疎差分+全置換フォールバック)、checkpointは完全スナップショット。プロジェクトファイル内に上限付きで永続化 |
 | ファイル形式 | JSON単一ファイル(ピクセルはdeflate圧縮+base64) |
 | CLI出力 | 全コマンドstdoutへJSON固定 |
 
@@ -34,14 +34,19 @@ paint-tool/
 │ │   ├ region.rs       # 領域操作
 │ │   ├ analyze.rs      # 状態分析(bbox, 色分布)
 │ │   ├ diff.rs         # スナップショット間差分
-│ │   ├ history.rs      # スナップショット履歴
+│ │   ├ history.rs      # 差分履歴(undo/redo)+checkpointスナップショット
 │ │   ├ render.rs       # 合成・拡大・PNG出力
 │ │   └ project.rs      # .paintファイルI/O
-│ └ paint-cli/          # clapベースCLI
+│ ├ paint-cli/          # clapベースCLI
+│ │ └ src/
+│ │   ├ main.rs
+│ │   ├ commands/       # サブコマンド実装
+│ │   └ output.rs       # JSON出力整形
+│ └ paint-mcp/          # MCPサーバ(rmcp / stdioトランスポート)
 │   └ src/
-│     ├ main.rs
-│     ├ commands/       # サブコマンド実装
-│     └ output.rs       # JSON出力整形
+│     ├ main.rs         # --file 引数で対象プロジェクトを固定
+│     ├ args.rs         # ツールパラメータ定義(serde + schemars)
+│     └ server.rs       # ツール実装(メモリ保持+操作ごと保存)
 └ docs/
 ```
 
@@ -55,6 +60,7 @@ paint-tool/
 | base64 | 圧縮バッファのテキスト化 |
 | png | PNG書き出し |
 | thiserror | エラー型定義 |
+| rmcp / tokio / schemars (paint-mcp) | MCP公式SDK・非同期ランタイム・ツールスキーマ生成 |
 | assert_cmd / tempfile (dev) | CLI統合テスト |
 
 ### 1.3 コマンド実行フロー
@@ -62,8 +68,9 @@ paint-tool/
 ```
 CLI引数解析
   → プロジェクトファイル読み込み(project.rs)
-  → 変更系のみ: 現在状態をundoスタックへpush
+  → 変更系のみ: 操作前スナップショットを退避
   → 操作実行(paint-core)
+  → 変更系のみ: 操作前後の差分(HistoryEntry)をundoスタックへpush
   → プロジェクトファイル保存(アトミック書き込み: temp + rename)
   → 結果JSONをstdoutへ出力
 ```
@@ -113,16 +120,44 @@ struct PaletteEntry {
 }
 
 struct History {
-    undo: Vec<Snapshot>,       // 上限 history_limit(既定50)
-    redo: Vec<Snapshot>,
+    undo: Vec<HistoryEntry>,   // 上限 history_limit(既定50)
+    redo: Vec<HistoryEntry>,
     checkpoints: BTreeMap<String, Snapshot>,
     history_limit: usize,
 }
 
+// checkpoint専用の完全スナップショット(名前でランダムアクセスされるため差分化しない)
 struct Snapshot {
     layers: Vec<Layer>,
     active_layer: LayerId,
     palette: Vec<PaletteEntry>,
+}
+
+// 1操作分の可逆差分。undoはbefore側、redoはafter側を適用する
+struct HistoryEntry {
+    layers: LayersDelta,
+    active_layer: Option<FieldChange<LayerId>>,
+    palette: Option<FieldChange<Vec<PaletteEntry>>>,
+}
+
+enum LayersDelta {
+    Patch { changes: Vec<LayerChange> },            // 通常経路
+    Replace { before: Vec<Layer>, after: Vec<Layer> }, // 並べ替え検出時のフォールバック
+}
+
+enum LayerChange {
+    Added { index: usize, layer: Layer },    // undo: idで削除 / redo: indexへ挿入
+    Removed { index: usize, layer: Layer },  // undo: indexへ挿入 / redo: idで削除
+    Modified {
+        id: LayerId,
+        attrs: Option<FieldChange<LayerAttrs>>,  // name/visible/opacity/タグ類
+        pixels: Option<PixelDelta>,
+    },
+}
+
+enum PixelDelta {
+    Sparse { edits: Vec<PixelEdit> },  // (index, before, after)。deflate+base64でバイナリ保持
+    Dense { before: Vec<Color>, after: Vec<Color> },  // 変更率が2/3超のときの全置換
 }
 ```
 
@@ -130,18 +165,18 @@ struct Snapshot {
 
 ### 2.3 履歴のセマンティクス
 
-* 変更系コマンドの実行前に現在状態を `undo` へpush、`redo` をクリア。
-* `undo` 実行: 現在状態を `redo` へpush、`undo` からpopして復元。
-* `redo` は逆方向。
-* `checkpoint save --name` は名前付きスナップショットを別枠で保持(履歴上限の対象外)。`checkpoint restore` も変更系操作として通常のundo履歴に乗る(restore自体をundoできる)。
-* 上限超過時は最古のundoスナップショットを破棄。
-* キャンバスサイズは上限 1024x1024 とする(スナップショット容量の暴走防止)。
+* 変更系コマンドの完了時に、操作前スナップショットとの差分(`HistoryEntry`)を `undo` へpush、`redo` をクリア。変更が空でも1ステップとして数える。
+* `undo` 実行: `undo` からpopした差分のbefore側を適用し、同じ差分を `redo` へpush。`redo` は逆方向(after側を適用)。
+* 差分の適用は退避付きで行い、破損した履歴でも中途半端な状態を残さずエラーを返す(適用後に「レイヤー非空・active_layer存在」の不変条件を検証)。
+* `checkpoint save --name` は名前付き完全スナップショットを別枠で保持(履歴上限の対象外)。履歴の切り詰めと独立に復元できる必要があるため差分化しない。`checkpoint restore` も変更系操作として通常のundo履歴に乗る(restore自体をundoできる)。
+* 上限超過時は最古のundo差分を破棄。
+* キャンバスサイズは上限 1024x1024 とする(checkpoint容量の暴走防止)。
 
-### 2.4 プロジェクトファイル形式(.paint / format_version 1)
+### 2.4 プロジェクトファイル形式(.paint / format_version 2)
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "width": 32,
   "height": 32,
   "active_layer": 1,
@@ -161,7 +196,18 @@ struct Snapshot {
   ],
   "history": {
     "limit": 50,
-    "undo": [ "<Snapshotの同形式>" ],
+    "undo": [
+      {
+        "layers": {
+          "patch": {
+            "changes": [
+              { "modified": { "id": 0, "pixels": { "sparse": { "edits": "<base64(deflate(12Bレコード列))>" } } } }
+            ]
+          }
+        },
+        "active_layer": { "before": 0, "after": 1 }
+      }
+    ],
     "redo": [],
     "checkpoints": { "before-shading": "<Snapshot>" }
   },
@@ -174,8 +220,9 @@ struct Snapshot {
 ```
 
 * `format_version` が未知の場合は読み込みを拒否し、明確なエラーを返す。
-* 後方互換の範囲(省略可能フィールド追加。例: 将来の `palette_mode`)はversion 1のままserdeのdefaultで吸収し、非互換変更時のみversionを上げる。
-* ピクセル列は行優先(y=0の行から順にx昇順)。
+* version 1(完全スナップショット履歴)は読み込み時に undo/redo を破棄して移行する。checkpoint はスナップショット形式のまま互換なので引き継ぎ、保存時に version 2 として書き出す。
+* 後方互換の範囲(省略可能フィールド追加。例: `palette_mode`)はversionを上げずserdeのdefaultで吸収し、非互換変更時のみversionを上げる。
+* ピクセル列は行優先(y=0の行から順にx昇順)。疎差分のレコードは1件12バイト(LE index 4B + before RGBA 4B + after RGBA 4B)。
 
 ---
 
@@ -378,7 +425,12 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 ### Phase 3以降
 
-4. **MCPサーバ**: `paint-mcp` クレート追加。stdioトランスポート。CLIと同じコマンド体系をtoolとして公開し、preview/diffはbase64画像で返却。サーバ動作時はProjectをメモリ保持し操作ごとに保存(extend.md §10)。
+4. **MCPサーバ**(実装済み): `paint-mcp` クレート。公式SDK rmcp + stdioトランスポート。起動引数 `--file`(既定 `./canvas.paint`)で対象プロジェクトを固定する。
+   * CLIと同じコマンド体系をツールとして公開(`draw_pixel` / `region_move` / `checkpoint_save` などドットをアンダースコアにした名前)。パラメータはschemarsでJSONスキーマ化し、未知フィールドは拒否。
+   * Projectはメモリ保持し、変更系操作の成功ごとに保存(extend.md §10)。操作失敗時(保存失敗含む)はメモリを破棄し、次の操作でディスクの最終保存状態から再読込する = CLIの「失敗時は保存しない」と同じ意味論。
+   * preview / diff はファイルを介さずbase64 PNG(image content)+統計(structured content)で返却。export はファイル出力のまま。
+   * 応答はCLIの `data` / `error`(code / message)相当をstructured contentで返し、業務エラーはツールレベルエラー(isError)、引数スキーマ違反はプロトコルエラーにマップ。
+   * batch は `operations` 配列を直接受け、CLIのbatchスクリプトと同じドット区切りコマンド名でディスパッチ(全成功時のみ保存・単一undoエントリ)。
 5. **grid付きpreview**(spec §9.3): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。
 6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
 7. **analyze拡張**: エッジ情報・対称性・主要領域推定。
@@ -389,7 +441,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 ## 7. 未確定事項・リスク
 
-* 履歴込みJSONのファイルサイズ: 256px超・多レイヤーで数十MBに達しうる。`history.limit` の調整と、必要ならスナップショットの共通部分参照化(将来のformat_version 2)で対応。
+* 履歴込みJSONのファイルサイズ: undo/redoの差分化(format_version 2)で解消済み。残るのはcheckpointの完全スナップショット分のみで、必要なら個数上限の導入で対応。
 * Windows環境でのrenameによるアトミック書き込みは同一ボリューム内でのみ保証される点に注意。
 * opacityのMVP実装は合成時乗算のみで、レイヤーモード(乗算・スクリーン等)は持たない。
 * diffの比較対象は合成結果のみ。レイヤー単位diffが必要になったら `--layer` オプションで拡張する。

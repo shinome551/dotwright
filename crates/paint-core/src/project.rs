@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::canvas::{Layer, LayerId};
 use crate::color::Color;
 use crate::error::{PaintError, Result};
-use crate::history::{History, Snapshot};
+use crate::history::{History, HistoryEntry, LayerChange, LayersDelta, PixelDelta, Snapshot};
 use crate::palette::PaletteEntry;
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub const MAX_CANVAS_SIZE: u32 = 1024;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -76,13 +76,23 @@ impl Project {
             Err(e) => return Err(e.into()),
         };
         // format_version を先に単独で確認し、未知バージョンを明確に区別する。
-        let head: serde_json::Value = serde_json::from_slice(&bytes)
+        let mut head: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| PaintError::invalid_format(format!("not valid JSON: {e}")))?;
-        match head.get("format_version").and_then(|v| v.as_u64()) {
-            Some(v) if v == FORMAT_VERSION as u64 => {}
+        let project: Project = match head.get("format_version").and_then(|v| v.as_u64()) {
+            Some(v) if v == FORMAT_VERSION as u64 => serde_json::from_slice(&bytes)
+                .map_err(|e| PaintError::invalid_format(e.to_string()))?,
+            // v1(完全スナップショット履歴)は undo/redo のみ破棄して移行する。
+            // checkpoint はスナップショット形式のまま互換なので引き継ぐ。
+            Some(1) => {
+                head["format_version"] = serde_json::json!(FORMAT_VERSION);
+                head["history"]["undo"] = serde_json::json!([]);
+                head["history"]["redo"] = serde_json::json!([]);
+                serde_json::from_value(head)
+                    .map_err(|e| PaintError::invalid_format(e.to_string()))?
+            }
             Some(v) => {
                 return Err(PaintError::invalid_format(format!(
-                    "unsupported format_version {v} (supported: {FORMAT_VERSION})"
+                    "unsupported format_version {v} (supported: 1, {FORMAT_VERSION})"
                 )))
             }
             None => {
@@ -90,9 +100,7 @@ impl Project {
                     "missing format_version".to_string(),
                 ))
             }
-        }
-        let project: Project = serde_json::from_slice(&bytes)
-            .map_err(|e| PaintError::invalid_format(e.to_string()))?;
+        };
         project.validate()?;
         Ok(project)
     }
@@ -143,7 +151,7 @@ impl Project {
             Ok(())
         };
         check_layers(&self.layers, "layers")?;
-        // スナップショットは undo / checkpoint restore でそのまま現在状態になるため、
+        // スナップショットは checkpoint restore でそのまま現在状態になるため、
         // active_layer の整合もここで検証しないと復元後の操作が panic する。
         let check_snapshot = |snap: &Snapshot, ctx: &str| -> Result<()> {
             check_layers(&snap.layers, ctx)?;
@@ -158,8 +166,48 @@ impl Project {
             }
             Ok(())
         };
-        for snap in self.history.undo.iter().chain(self.history.redo.iter()) {
-            check_snapshot(snap, "history")?;
+        // 差分エントリは静的に検証できる範囲(バッファ長・ピクセル index)のみ確認する。
+        // レイヤー id の整合など適用順に依存する破損は適用時にエラーとして検出される。
+        let check_entry = |entry: &HistoryEntry, ctx: &str| -> Result<()> {
+            let changes = match &entry.layers {
+                LayersDelta::Replace { before, after } => {
+                    check_layers(before, ctx)?;
+                    check_layers(after, ctx)?;
+                    return Ok(());
+                }
+                LayersDelta::Patch { changes } => changes,
+            };
+            for change in changes {
+                match change {
+                    LayerChange::Added { layer, .. } | LayerChange::Removed { layer, .. } => {
+                        check_layers(std::slice::from_ref(layer), ctx)?;
+                    }
+                    LayerChange::Modified { pixels, .. } => match pixels {
+                        Some(PixelDelta::Sparse { edits }) => {
+                            for edit in edits {
+                                if edit.index as usize >= expected {
+                                    return Err(PaintError::invalid_format(format!(
+                                        "{ctx}: pixel index {} exceeds {expected}",
+                                        edit.index
+                                    )));
+                                }
+                            }
+                        }
+                        Some(PixelDelta::Dense { before, after })
+                            if before.len() != expected || after.len() != expected =>
+                        {
+                            return Err(PaintError::invalid_format(format!(
+                                "{ctx}: dense buffer length mismatch (expected {expected})"
+                            )));
+                        }
+                        _ => {}
+                    },
+                }
+            }
+            Ok(())
+        };
+        for entry in self.history.undo.iter().chain(self.history.redo.iter()) {
+            check_entry(entry, "history")?;
         }
         for (name, snap) in &self.history.checkpoints {
             check_snapshot(snap, &format!("checkpoint '{name}'"))?;
@@ -244,25 +292,35 @@ pub mod pixel_codec {
 
     use crate::color::Color;
 
+    /// 任意バイト列の deflate+base64 圧縮(履歴の edit_codec とも共用)。
+    pub(crate) fn compress_b64(raw: &[u8]) -> String {
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(raw).expect("in-memory deflate");
+        BASE64.encode(encoder.finish().expect("in-memory deflate"))
+    }
+
+    pub(crate) fn decompress_b64(text: &str) -> Result<Vec<u8>, String> {
+        let compressed = BASE64
+            .decode(text)
+            .map_err(|e| format!("invalid base64 data: {e}"))?;
+        let mut raw = Vec::new();
+        flate2::read::DeflateDecoder::new(compressed.as_slice())
+            .read_to_end(&mut raw)
+            .map_err(|e| format!("invalid deflate data: {e}"))?;
+        Ok(raw)
+    }
+
     pub fn encode(pixels: &[Color]) -> String {
         let mut raw = Vec::with_capacity(pixels.len() * 4);
         for p in pixels {
             raw.extend_from_slice(&[p.r, p.g, p.b, p.a]);
         }
-        let mut encoder =
-            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(&raw).expect("in-memory deflate");
-        BASE64.encode(encoder.finish().expect("in-memory deflate"))
+        compress_b64(&raw)
     }
 
     pub fn decode(text: &str) -> Result<Vec<Color>, String> {
-        let compressed = BASE64
-            .decode(text)
-            .map_err(|e| format!("invalid base64 pixel data: {e}"))?;
-        let mut raw = Vec::new();
-        flate2::read::DeflateDecoder::new(compressed.as_slice())
-            .read_to_end(&mut raw)
-            .map_err(|e| format!("invalid deflate pixel data: {e}"))?;
+        let raw = decompress_b64(text)?;
         if raw.len() % 4 != 0 {
             return Err(format!("pixel byte length {} is not RGBA-aligned", raw.len()));
         }
@@ -406,15 +464,72 @@ mod tests {
     }
 
     #[test]
-    fn load_rejects_snapshot_with_bogus_active_layer() {
-        // スナップショット内の active_layer 不整合を検出しないと undo 後に panic する
+    fn load_rejects_checkpoint_with_bogus_active_layer() {
+        // checkpoint 内の active_layer 不整合を検出しないと restore 後に panic する
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bad-snap.paint");
         let mut p = Project::new(2, 2, None).unwrap();
-        p.push_history();
-        p.history.undo[0].active_layer = 99;
+        p.checkpoint_save("cp").unwrap();
+        p.history.checkpoints.get_mut("cp").unwrap().active_layer = 99;
         std::fs::write(&path, serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
+    }
+
+    #[test]
+    fn load_rejects_history_entry_with_out_of_range_pixel_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad-entry.paint");
+        let mut p = Project::new(2, 2, None).unwrap();
+        let before = p.take_snapshot();
+        p.layers[0].pixels[0] = Color::rgb(1, 2, 3);
+        p.record_history(before);
+        // 疎差分の index をキャンバス外に書き換える
+        let mut v = serde_json::to_value(&p).unwrap();
+        let bogus = serde_json::to_value(HistoryEntry {
+            layers: LayersDelta::Patch {
+                changes: vec![LayerChange::Modified {
+                    id: 0,
+                    attrs: None,
+                    pixels: Some(PixelDelta::Sparse {
+                        edits: vec![crate::history::PixelEdit {
+                            index: 999,
+                            before: Color::TRANSPARENT,
+                            after: Color::rgb(1, 2, 3),
+                        }],
+                    }),
+                }],
+            },
+            active_layer: None,
+            palette: None,
+        })
+        .unwrap();
+        v["history"]["undo"] = serde_json::json!([bogus]);
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
+    }
+
+    #[test]
+    fn load_migrates_v1_dropping_undo_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.paint");
+        let mut p = Project::new(2, 2, None).unwrap();
+        p.layers[0].pixels[0] = Color::rgb(255, 0, 0);
+        p.checkpoint_save("cp").unwrap();
+        // v1 相当の JSON を合成: 履歴は完全スナップショットの配列
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["format_version"] = serde_json::json!(1);
+        v["history"]["undo"] =
+            serde_json::json!([serde_json::to_value(p.take_snapshot()).unwrap()]);
+        v["history"]["redo"] =
+            serde_json::json!([serde_json::to_value(p.take_snapshot()).unwrap()]);
+        std::fs::write(&path, v.to_string()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        // undo/redo は破棄、キャンバス内容と checkpoint は引き継ぐ
+        assert_eq!(loaded.format_version, FORMAT_VERSION);
+        assert!(loaded.history.undo.is_empty());
+        assert!(loaded.history.redo.is_empty());
+        assert_eq!(loaded.layers[0].pixels[0], Color::rgb(255, 0, 0));
+        assert!(loaded.history.checkpoints.contains_key("cp"));
     }
 
     #[test]

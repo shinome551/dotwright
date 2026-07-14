@@ -239,3 +239,32 @@ paint layer merge --name effects --into body
 - 座標に迷ったら `analyze` の `non_transparent_bbox` と `get pixel` で確かめてから描く。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。
+
+## MCPサーバ経由の利用
+
+CLIと同じ機能を `paint-mcp`(stdioトランスポート)のMCPツールとして利用できる。
+サーバは起動引数 `--file` で対象プロジェクトを1つ固定する(既定 `./canvas.paint`)。
+
+```sh
+# Claude Code への登録例
+claude mcp add paint -- /path/to/paint-mcp --file ./canvas.paint
+```
+
+### CLIとの対応
+
+- ツール名はサブコマンドのドットをアンダースコアにしたもの:
+  `draw pixel` → `draw_pixel`、`region move` → `region_move`、`checkpoint save` → `checkpoint_save`。
+  引数名はCLIのロングオプションと同じ(`--to-x` → `to_x`)。
+- 応答はCLIの `data` 相当がstructured contentで返る(変更系は `changed_pixels` / `undo_depth` / `warnings` も同様)。
+  エラーはツールエラーとして `code` / `message` が返る。
+- `preview` / `diff` はPNGファイルを書かず **base64画像コンテンツ** で返す(`diff` は `image: false` で統計のみ)。
+  `export` のみファイル出力。
+- `batch` はスクリプトファイルではなく `operations` 配列を直接渡す
+  (中身の形式はCLIのbatchスクリプトと同一: `{"command": "draw.pixel", "args": {...}}`)。
+
+### CLIとの違い(状態管理)
+
+- サーバはプロジェクトをメモリに保持し、変更系操作の成功ごとにファイルへ保存する。
+- 操作が失敗した場合はディスクの最終保存状態へ戻る(CLIの「失敗時は保存しない」と同じ)。
+- ファイルが存在しない場合、最初に `new` ツールでキャンバスを作成する。
+- 同じファイルをCLIと同時に編集しない(サーバのメモリ状態が優先され、CLIの変更は上書きされうる)。

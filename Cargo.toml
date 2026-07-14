@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/paint-core", "crates/paint-cli"]
+members = ["crates/paint-core", "crates/paint-cli", "crates/paint-mcp"]
 
 [workspace.package]
 version = "0.1.0"

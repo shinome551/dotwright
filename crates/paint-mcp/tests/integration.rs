@@ -1,0 +1,292 @@
+//! paint-mcp の統合テスト。
+//! サーバを子プロセスとして起動し、実際のMCPクライアントとしてツールを呼ぶ。
+
+use base64::Engine as _;
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use rmcp::service::RunningService;
+use rmcp::transport::TokioChildProcess;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{json, Value};
+use tokio::process::Command;
+
+type Client = RunningService<RoleClient, ()>;
+
+async fn spawn_server(file: &std::path::Path) -> Client {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_paint-mcp"));
+    cmd.arg("--file").arg(file);
+    ().serve(TokioChildProcess::new(cmd).expect("spawn server"))
+        .await
+        .expect("initialize")
+}
+
+async fn call(client: &Client, name: &'static str, args: Value) -> CallToolResult {
+    let params = CallToolRequestParams::new(name)
+        .with_arguments(args.as_object().expect("args must be object").clone());
+    client.call_tool(params).await.expect("call_tool transport")
+}
+
+/// 成功応答のstructured contentを返す。
+async fn call_ok(client: &Client, name: &'static str, args: Value) -> Value {
+    let result = call(client, name, args).await;
+    assert_eq!(result.is_error, Some(false), "{name} failed: {result:?}");
+    result.structured_content.expect("structured content")
+}
+
+/// 失敗応答のエラーコードを返す。
+async fn call_err(client: &Client, name: &'static str, args: Value) -> String {
+    let result = call(client, name, args).await;
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "{name} should fail: {result:?}"
+    );
+    let data = result.structured_content.expect("structured content");
+    data["code"].as_str().expect("error code").to_string()
+}
+
+/// 応答中のimageコンテンツ(base64 PNG)をデコードして返す。
+fn decode_png_content(result: &CallToolResult) -> Vec<u8> {
+    let image = result
+        .content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Image(img) => Some(img),
+            _ => None,
+        })
+        .expect("image content");
+    let value = serde_json::to_value(image).unwrap();
+    assert_eq!(value["mimeType"], "image/png");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value["data"].as_str().unwrap())
+        .expect("valid base64");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+    bytes
+}
+
+#[tokio::test]
+async fn full_workflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    // ツール一覧にCLI相当のコマンド体系が揃っている
+    let tools = client.list_all_tools().await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
+    for expected in [
+        "new",
+        "info",
+        "layer_add",
+        "draw_pixel",
+        "draw_line",
+        "draw_rect",
+        "fill",
+        "region_copy",
+        "region_move",
+        "region_mirror",
+        "region_recolor",
+        "region_rotate",
+        "get_pixel",
+        "analyze",
+        "diff",
+        "export",
+        "preview",
+        "palette_add",
+        "palette_mode",
+        "undo",
+        "redo",
+        "checkpoint_save",
+        "checkpoint_restore",
+        "checkpoint_list",
+        "batch",
+    ] {
+        assert!(names.contains(&expected), "missing tool: {expected}");
+    }
+
+    // ファイルが無い状態の操作は FILE_NOT_FOUND
+    assert_eq!(call_err(&client, "info", json!({})).await, "FILE_NOT_FOUND");
+
+    // new → info
+    let data = call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
+    assert_eq!(data["width"], 8);
+    assert!(file.exists(), "new must save the file immediately");
+    let info = call_ok(&client, "info", json!({})).await;
+    assert_eq!(info["height"], 8);
+    assert_eq!(info["active_layer"], "background");
+
+    // 既存ファイルへの new は force が必要
+    assert_eq!(
+        call_err(&client, "new", json!({ "width": 4, "height": 4 })).await,
+        "INVALID_ARGUMENT"
+    );
+
+    // 描画 → checkpoint → 描画 → diff(統計 + base64 PNG)
+    let data = call_ok(
+        &client,
+        "draw_rect",
+        json!({ "x": 0, "y": 0, "width": 8, "height": 8, "color": "#ff0000", "fill": true }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 64);
+    assert_eq!(data["undo_depth"], 1);
+
+    call_ok(&client, "checkpoint_save", json!({ "name": "before" })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 1, "y": 1, "color": "#00ff00" }),
+    )
+    .await;
+
+    let result = call(&client, "diff", json!({ "from": "before" })).await;
+    assert_eq!(result.is_error, Some(false));
+    let stats = result.structured_content.clone().unwrap();
+    assert_eq!(stats["changed_pixels"], 1);
+    assert_eq!(stats["from"], "before");
+    decode_png_content(&result);
+
+    // image=false なら画像なし
+    let result = call(&client, "diff", json!({ "from": "before", "image": false })).await;
+    assert!(
+        !result
+            .content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::Image(_))),
+        "diff with image=false must not attach an image"
+    );
+
+    // preview は base64 PNG を返す(8px → 既定scale 32 → 256px)
+    let result = call(&client, "preview", json!({})).await;
+    assert_eq!(result.is_error, Some(false));
+    let data = result.structured_content.clone().unwrap();
+    assert_eq!(data["scale"], 32);
+    assert_eq!(data["width"], 256);
+    decode_png_content(&result);
+
+    // undo で描画前へ
+    let data = call_ok(&client, "undo", json!({})).await;
+    assert_eq!(data["steps_applied"], 1);
+    let data = call_ok(&client, "get_pixel", json!({ "x": 1, "y": 1 })).await;
+    assert_eq!(data["color"], "#ff0000ff");
+
+    // エラー時は状態が変わらない(範囲外描画)
+    assert_eq!(
+        call_err(
+            &client,
+            "draw_pixel",
+            json!({ "x": 99, "y": 0, "color": "#000000" })
+        )
+        .await,
+        "OUT_OF_BOUNDS"
+    );
+    let data = call_ok(&client, "get_pixel", json!({ "x": 1, "y": 1 })).await;
+    assert_eq!(data["color"], "#ff0000ff");
+
+    // batch: 全成功で単一undoエントリ、失敗時は全て巻き戻る
+    let before_depth = call_ok(&client, "info", json!({})).await["history"]["undo_depth"]
+        .as_u64()
+        .unwrap();
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "draw.pixel", "args": { "x": 0, "y": 0, "color": "#0000ff" } },
+            { "command": "draw.line", "args": { "x1": 0, "y1": 7, "x2": 7, "y2": 7, "color": "#0000ff" } },
+        ] }),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 2);
+    assert_eq!(data["undo_depth"], before_depth + 1);
+
+    assert_eq!(
+        call_err(
+            &client,
+            "batch",
+            json!({ "operations": [
+                { "command": "draw.pixel", "args": { "x": 2, "y": 2, "color": "#ffffff" } },
+                { "command": "draw.pixel", "args": { "x": 99, "y": 99, "color": "#ffffff" } },
+            ] }),
+        )
+        .await,
+        // batch失敗時のエラーコードは元エラーを引き継ぐ(error.rs BatchFailed)
+        "OUT_OF_BOUNDS"
+    );
+    let data = call_ok(&client, "get_pixel", json!({ "x": 2, "y": 2 })).await;
+    assert_ne!(data["color"], "#ffffffff", "failed batch must roll back");
+
+    // 未知フィールドはエラー(CLIの未知フラグ相当)
+    let result = call(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "#fff", "typo": 1 }),
+    )
+    .await;
+    assert_ne!(
+        result.is_error,
+        Some(false),
+        "unknown field must be rejected"
+    );
+
+    client.cancel().await.unwrap();
+
+    // プロセスをまたいで状態が残る(操作ごと保存 + 履歴永続化)
+    let client = spawn_server(&file).await;
+    let info = call_ok(&client, "info", json!({})).await;
+    assert_eq!(info["width"], 8);
+    assert!(info["history"]["undo_depth"].as_u64().unwrap() >= 1);
+    let data = call_ok(&client, "get_pixel", json!({ "x": 0, "y": 0 })).await;
+    assert_eq!(data["color"], "#0000ffff");
+    // 再起動後もundoが機能する(履歴のファイル永続化)
+    let data = call_ok(&client, "undo", json!({})).await;
+    assert_eq!(data["steps_applied"], 1);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn palette_constraints_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    call_ok(
+        &client,
+        "palette_add",
+        json!({ "name": "ink", "color": "#112233" }),
+    )
+    .await;
+
+    // limited: パレット外は警告付きで成功
+    call_ok(&client, "palette_mode", json!({ "set": "limited" })).await;
+    let data = call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "#ff0000" }),
+    )
+    .await;
+    assert!(
+        data["warnings"].is_array(),
+        "limited mode must warn: {data}"
+    );
+
+    // locked: パレット外はエラー
+    call_ok(&client, "palette_mode", json!({ "set": "locked" })).await;
+    assert_eq!(
+        call_err(
+            &client,
+            "draw_pixel",
+            json!({ "x": 0, "y": 0, "color": "#ff0000" })
+        )
+        .await,
+        "PALETTE_VIOLATION"
+    );
+    // パレット名指定は通る
+    let data = call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "ink" }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 1);
+
+    client.cancel().await.unwrap();
+}

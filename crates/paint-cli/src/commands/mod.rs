@@ -70,17 +70,17 @@ where
     f(&project)
 }
 
-/// 変更系コマンド: 操作前スナップショットをundoへ積み、成功時のみ保存する。
+/// 変更系コマンド: 操作前スナップショットとの差分をundoへ積み、成功時のみ保存する。
 /// palette limited モードの警告は `warnings` 経由で応答に載る。
 fn mutate<F>(file: &Path, f: F) -> Result<Value>
 where
     F: FnOnce(&mut Project, &mut Vec<String>) -> Result<Value>,
 {
     let mut project = Project::load(file)?;
-    let snapshot = project.take_snapshot();
+    let before = project.take_snapshot();
     let mut warnings = Vec::new();
     let mut data = f(&mut project, &mut warnings)?;
-    project.history.push(snapshot);
+    project.record_history(before);
     project.save(file)?;
     if let Value::Object(map) = &mut data {
         map.insert("undo_depth".into(), json!(project.history.undo.len()));

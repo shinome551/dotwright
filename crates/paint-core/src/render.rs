@@ -57,14 +57,11 @@ pub fn default_preview_scale(width: u32, height: u32) -> u32 {
     PREVIEW_TARGET_LONG_EDGE.div_ceil(long_edge).max(1)
 }
 
-/// RGBA ピクセル列を PNG として書き出す。
-pub fn write_png(path: &Path, pixels: &[Color], width: u32, height: u32) -> Result<()> {
+/// RGBA ピクセル列を PNG バイト列にエンコードする(MCPのbase64返却など、ファイルを介さない用途)。
+pub fn encode_png(pixels: &[Color], width: u32, height: u32) -> Result<Vec<u8>> {
     debug_assert_eq!(pixels.len(), (width * height) as usize);
-    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::File::create(path)?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder
@@ -77,6 +74,17 @@ pub fn write_png(path: &Path, pixels: &[Color], width: u32, height: u32) -> Resu
     writer
         .write_image_data(&raw)
         .map_err(|e| PaintError::invalid_argument(format!("png encode failed: {e}")))?;
+    drop(writer);
+    Ok(out)
+}
+
+/// RGBA ピクセル列を PNG として書き出す。
+pub fn write_png(path: &Path, pixels: &[Color], width: u32, height: u32) -> Result<()> {
+    let bytes = encode_png(pixels, width, height)?;
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, bytes)?;
     Ok(())
 }
 
