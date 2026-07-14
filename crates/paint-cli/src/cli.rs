@@ -412,9 +412,12 @@ pub struct ExportArgs {
 pub struct PreviewArgs {
     #[arg(long)]
     pub output: PathBuf,
-    /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率)
+    /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。--grid時は最低8)
     #[arg(long)]
     pub scale: Option<u32>,
+    /// ピクセル境界線と座標ラベルを焼き込む
+    #[arg(long)]
+    pub grid: bool,
 }
 
 #[derive(Subcommand)]

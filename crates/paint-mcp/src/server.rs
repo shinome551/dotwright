@@ -663,19 +663,26 @@ impl PaintServer {
         })
     }
 
-    #[tool(description = "合成結果の拡大PNGプレビューをbase64画像で返す")]
+    #[tool(
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む"
+    )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let scale = match a.scale {
-                Some(s) => render::validate_scale(p, s)?,
-                None => render::default_preview_scale(p.width, p.height),
+            let grid = a.grid.unwrap_or(false);
+            let (pixels, w, h, scale) = if grid {
+                paint_core::grid::grid_preview(p, a.scale)?
+            } else {
+                let scale = match a.scale {
+                    Some(s) => render::validate_scale(p, s)?,
+                    None => render::default_preview_scale(p.width, p.height),
+                };
+                let composed = render::composite(p);
+                let scaled = render::scale_pixels(&composed, p.width, p.height, scale);
+                (scaled, p.width * scale, p.height * scale, scale)
             };
-            let composed = render::composite(p);
-            let scaled = render::scale_pixels(&composed, p.width, p.height, scale);
-            let (w, h) = (p.width * scale, p.height * scale);
-            let png = render::encode_png(&scaled, w, h)?;
+            let png = render::encode_png(&pixels, w, h)?;
             Ok(ok_with_png(
-                json!({ "width": w, "height": h, "scale": scale }),
+                json!({ "width": w, "height": h, "scale": scale, "grid": grid }),
                 png,
             ))
         })

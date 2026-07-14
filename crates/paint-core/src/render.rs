@@ -8,6 +8,9 @@ use crate::project::Project;
 /// preview の既定倍率の基準: 長辺がこのピクセル数以上になる最小の整数倍率。
 pub const PREVIEW_TARGET_LONG_EDGE: u32 = 256;
 
+/// PNG出力の長辺上限(出力サイズの暴走防止)。
+pub const MAX_OUTPUT_LONG_EDGE: u64 = 16_384;
+
 /// 可視レイヤーを下層から opacity 乗算込みの alpha over で合成する。背景は透明。
 pub fn composite_layers(layers: &[Layer], width: u32, height: u32) -> Vec<Color> {
     let mut out = vec![Color::TRANSPARENT; (width * height) as usize];
@@ -109,12 +112,10 @@ pub fn validate_scale(project: &Project, scale: u32) -> Result<u32> {
     if scale == 0 {
         return Err(PaintError::invalid_argument("scale must be >= 1"));
     }
-    // 出力サイズの暴走防止(長辺 16384px まで)
-    const MAX_OUT: u64 = 16_384;
     let long_edge = project.width.max(project.height) as u64 * scale as u64;
-    if long_edge > MAX_OUT {
+    if long_edge > MAX_OUTPUT_LONG_EDGE {
         return Err(PaintError::invalid_argument(format!(
-            "scaled output long edge {long_edge}px exceeds limit {MAX_OUT}px"
+            "scaled output long edge {long_edge}px exceeds limit {MAX_OUTPUT_LONG_EDGE}px"
         )));
     }
     Ok(scale)

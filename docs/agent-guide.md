@@ -97,7 +97,9 @@ paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤ
 paint analyze [--layer body] [--top-colors 16]
 paint diff --from <checkpoint> [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
-paint preview --output preview.png [--scale <n>]      # 既定scale=長辺256px以上になる最小整数倍率
+paint preview --output preview.png [--scale <n>] [--grid]
+    # 既定scale=長辺256px以上になる最小整数倍率
+    # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
 ```
 
 `analyze` の data(画像を見ずに状態を把握するための構造化情報):
@@ -238,6 +240,7 @@ paint layer merge --name effects --into body
 - 大きな編集の前には必ず `checkpoint save`。undo は50回で最古から消える。
 - 座標に迷ったら `analyze` の `non_transparent_bbox` と `get pixel` で確かめてから描く。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
+- 座標を正確に読みたいときは `preview --grid`(MCPでは `grid: true`)。ピクセルがグリッド線で区切られ、上端・左端に座標ラベルが付く。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。
 
 ## MCPサーバ経由の利用

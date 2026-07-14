@@ -219,9 +219,12 @@ pub struct ExportArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewArgs {
-    /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率)
+    /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。grid時は最低8)
     #[serde(default)]
     pub scale: Option<u32>,
+    /// ピクセル境界線と座標ラベルを焼き込む(省略時はfalse)
+    #[serde(default)]
+    pub grid: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -431,7 +431,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
    * preview / diff はファイルを介さずbase64 PNG(image content)+統計(structured content)で返却。export はファイル出力のまま。
    * 応答はCLIの `data` / `error`(code / message)相当をstructured contentで返し、業務エラーはツールレベルエラー(isError)、引数スキーマ違反はプロトコルエラーにマップ。
    * batch は `operations` 配列を直接受け、CLIのbatchスクリプトと同じドット区切りコマンド名でディスパッチ(全成功時のみ保存・単一undoエントリ)。
-5. **grid付きpreview**(spec §9.3): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。
+5. **grid付きpreview**(spec §9.3、実装済み): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。セルは scale×scale のまま保ち、セル間と外周に1pxのグリッド線を挿入する(色情報は欠けない)。上端・左端の余白に3x5ビットマップ数字で座標ラベルを描き、重なる場合は2冪間隔で間引く(ラベル位置の線は濃色)。既定scaleは通常previewの既定と8の大きい方(出力長辺16384pxに収まるよう減少)。MCPの `preview` ツールも `grid` パラメータで同機能。
 6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
 7. **analyze拡張**: エッジ情報・対称性・主要領域推定。
 8. **region scale**、パレットインデックスモード・減色、スプライトシート、アニメーションフレーム(spec §14)。

@@ -428,3 +428,26 @@ fn preview_default_scale() {
     let (w, h, _) = read_png(&out);
     assert_eq!((w, h), (256, 128));
 }
+
+#[test]
+fn preview_grid() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    ok(&file, &["new", "--width", "4", "--height", "4"]);
+    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    let out = dir.path().join("g.png");
+    let data = ok(
+        &file,
+        &["preview", "--output", out.to_str().unwrap(), "--grid", "--scale", "8"],
+    );
+    assert_eq!(data["grid"], true);
+    assert_eq!(data["scale"], 8);
+    // 余白(左7px, 上7px)+ セル4個 × pitch9 + 外周線1px = 44
+    let (w, h, pixels) = read_png(&out);
+    assert_eq!((w, h), (44, 44));
+    assert_eq!(data["width"], 44);
+    assert_eq!(data["height"], 44);
+    // 左上のグリッド線交点は濃色、その内側はピクセル(0,0)の赤
+    assert_eq!(pixels[(7 * 44 + 7) as usize], [96, 96, 96, 255]);
+    assert_eq!(pixels[(8 * 44 + 8) as usize], [255, 0, 0, 255]);
+}

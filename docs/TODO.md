@@ -76,7 +76,7 @@
 
 ## Phase 3以降(優先順)
 - [x] MCPサーバ(`paint-mcp`、stdio、メモリ保持+操作ごと保存、preview/diffはbase64返却)
-- [ ] grid付きpreview(ピクセル境界・座標ラベル)
+- [x] grid付きpreview(ピクセル境界・座標ラベル)
 - [ ] semantic region(名前付きbbox登録・参照)
 - [ ] analyze拡張(エッジ・対称性・主要領域推定)
 - [ ] region scale / パレットインデックスモード・減色

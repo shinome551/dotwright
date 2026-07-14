@@ -4,6 +4,7 @@ pub mod color;
 pub mod diff;
 pub mod draw;
 pub mod error;
+pub mod grid;
 pub mod history;
 pub mod palette;
 pub mod project;

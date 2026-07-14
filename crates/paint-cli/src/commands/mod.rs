@@ -5,8 +5,8 @@ use paint_core::analyze::{self, layer_infos};
 use paint_core::draw::{self, PaintMode};
 use paint_core::project::FORMAT_VERSION;
 use paint_core::region::{self, MirrorAxis, Rect, Rotation};
-use paint_core::render;
-use paint_core::{diff, Color, PaintError, PaletteMode, Project, Result};
+use paint_core::{diff, grid, render};
+use paint_core::{Color, PaintError, PaletteMode, Project, Result};
 use serde_json::{json, Value};
 
 use crate::cli::*;
@@ -43,10 +43,16 @@ pub fn run(cli: Cli) -> Result<Value> {
             }))
         }),
         Command::Preview(args) => read_only(file, |p| {
-            let (w, h, scale) = render::preview_png(p, &args.output, args.scale)?;
+            let (w, h, scale) = if args.grid {
+                let (pixels, w, h, scale) = grid::grid_preview(p, args.scale)?;
+                render::write_png(&args.output, &pixels, w, h)?;
+                (w, h, scale)
+            } else {
+                render::preview_png(p, &args.output, args.scale)?
+            };
             Ok(json!({
                 "output": args.output.display().to_string(),
-                "width": w, "height": h, "scale": scale,
+                "width": w, "height": h, "scale": scale, "grid": args.grid,
             }))
         }),
         Command::Palette { cmd } => match cmd {
