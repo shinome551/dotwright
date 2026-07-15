@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use base64::Engine as _;
 use paint_core::analyze::{self, layer_infos};
 use paint_core::draw::{self, PaintMode};
+use paint_core::oplog::{self, LogEntry};
 use paint_core::project::FORMAT_VERSION;
 use paint_core::region::{self, MirrorAxis, Rect, Rotation};
 use paint_core::{diff, render, Color, PaintError, PaletteMode, Project};
@@ -924,35 +925,109 @@ impl PaintServer {
         if a.operations.is_empty() {
             return Ok(err(PaintError::invalid_argument("batch has no operations")));
         }
+        // 各操作を source: "batch" + 共通の batch_id で操作ログに記録する
+        // (途中失敗時、成功として記録済みの先行操作はロールバックされている)。
+        let batch_id = oplog::new_batch_id();
+        let file = self.file.clone();
         self.mutate(|p, _| {
             let mut results = Vec::with_capacity(a.operations.len());
             for (index, op) in a.operations.into_iter().enumerate() {
+                let mut entry =
+                    LogEntry::new("batch", op.command.clone(), Value::Object(op.args.clone()));
+                entry.batch_id = Some(batch_id.clone());
                 let mut warnings = Vec::new();
-                let mut data =
-                    exec_batch_op(p, &op.command, op.args, &mut warnings).map_err(|source| {
-                        PaintError::BatchFailed {
-                            index,
-                            command: op.command.clone(),
-                            source: Box::new(source),
+                match exec_batch_op(p, &op.command, op.args, &mut warnings) {
+                    Ok(mut data) => {
+                        entry.note_success(&data);
+                        oplog::append_best_effort(&file, &entry);
+                        if let Value::Object(map) = &mut data {
+                            if !warnings.is_empty() {
+                                map.insert("warnings".into(), json!(warnings));
+                            }
                         }
-                    })?;
-                if let Value::Object(map) = &mut data {
-                    if !warnings.is_empty() {
-                        map.insert("warnings".into(), json!(warnings));
+                        results.push(json!({ "command": op.command, "data": data }));
+                    }
+                    Err(source) => {
+                        entry.note_failure(source.code(), source.to_string());
+                        oplog::append_best_effort(&file, &entry);
+                        return Err(PaintError::BatchFailed {
+                            index,
+                            command: op.command,
+                            source: Box::new(source),
+                        });
                     }
                 }
-                results.push(json!({ "command": op.command, "data": data }));
             }
             Ok(json!({
                 "operations_applied": results.len(),
                 "results": results,
+                "batch_id": batch_id,
             }))
         })
     }
 }
 
+/// エラー応答からログ用の (code, message) を取り出す。
+/// 引数デシリアライズ失敗はstructuredでないtext contentで返るのでINVALID_ARGUMENT扱い。
+fn error_details(result: &CallToolResult) -> (String, String) {
+    if let Some(Value::Object(map)) = &result.structured_content {
+        return (
+            map.get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("TOOL_ERROR")
+                .to_string(),
+            map.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+    }
+    let text = result
+        .content
+        .first()
+        .and_then(|block| block.as_text())
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    ("INVALID_ARGUMENT".to_string(), text)
+}
+
 #[tool_handler]
 impl ServerHandler for PaintServer {
+    /// 全ツール呼び出しを操作ログ(JSONL)へ記録して実行する。
+    /// (call_tool を手書きすると #[tool_handler] は生成をスキップする)
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        // ツール名をCLIのコマンド名へ正規化(draw_pixel → draw.pixel)。
+        // 現行ツールは全て「名前空間_動詞」形式なので最初の '_' の置換で一致する。
+        let command = request.name.replacen('_', ".", 1);
+        let args = request
+            .arguments
+            .clone()
+            .map(Value::Object)
+            .unwrap_or_else(|| json!({}));
+        let mut entry = LogEntry::new("mcp", command, args);
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let result = Self::tool_router().call(tcc).await;
+        match &result {
+            Ok(res) if res.is_error == Some(true) => {
+                let (code, message) = error_details(res);
+                entry.note_failure(code, message);
+            }
+            Ok(res) => {
+                if let Some(data) = &res.structured_content {
+                    entry.note_success(data);
+                }
+            }
+            // ツール名不明などプロトコルレベルの失敗
+            Err(e) => entry.note_failure("MCP_ERROR", e.message.clone()),
+        }
+        oplog::append_best_effort(&self.file, &entry);
+        result
+    }
+
     fn get_info(&self) -> rmcp::model::ServerInfo {
         rmcp::model::ServerInfo::new(
             rmcp::model::ServerCapabilities::builder()

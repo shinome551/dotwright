@@ -68,6 +68,11 @@ pub enum Command {
     Batch(BatchArgs),
     /// 不透明ピクセルをパレット最近傍色へ置換する減色(アクティブレイヤー対象)
     Quantize(QuantizeArgs),
+    /// 操作ログ(JSONL)の分析
+    Log {
+        #[command(subcommand)]
+        cmd: LogCmd,
+    },
 }
 
 impl Command {
@@ -140,11 +145,77 @@ impl Command {
             ),
             Command::Batch(_) => "batch".into(),
             Command::Quantize(_) => "quantize".into(),
+            Command::Log { cmd } => match cmd {
+                LogCmd::Analyze(_) => "log.analyze".into(),
+            },
+        }
+    }
+
+    /// 操作ログに記録する引数のJSON表現。指定されなかったOption引数は落とす。
+    pub fn log_args(&self) -> serde_json::Value {
+        fn v<T: serde::Serialize>(args: &T) -> serde_json::Value {
+            let mut value = serde_json::to_value(args).unwrap_or(serde_json::Value::Null);
+            if let serde_json::Value::Object(map) = &mut value {
+                map.retain(|_, val| !val.is_null());
+            }
+            value
+        }
+        let empty = || serde_json::Value::Object(serde_json::Map::new());
+        match self {
+            Command::New(a) => v(a),
+            Command::Info => empty(),
+            Command::Layer { cmd } => match cmd {
+                LayerCmd::Add(a) => v(a),
+                LayerCmd::Select(a)
+                | LayerCmd::Show(a)
+                | LayerCmd::Hide(a)
+                | LayerCmd::Remove(a) => v(a),
+                LayerCmd::Describe(a) => v(a),
+                LayerCmd::Merge(a) => v(a),
+                LayerCmd::List => empty(),
+            },
+            Command::Draw { cmd } => match cmd {
+                DrawCmd::Pixel(a) => v(a),
+                DrawCmd::Line(a) => v(a),
+                DrawCmd::Rect(a) => v(a),
+            },
+            Command::Fill(a) => v(a),
+            Command::Region { cmd } => match cmd {
+                RegionCmd::Copy(a) | RegionCmd::Move(a) => v(a),
+                RegionCmd::Mirror(a) => v(a),
+                RegionCmd::Recolor(a) => v(a),
+                RegionCmd::Rotate(a) => v(a),
+                RegionCmd::Scale(a) => v(a),
+                RegionCmd::Define(a) => v(a),
+                RegionCmd::Undefine(a) => v(a),
+                RegionCmd::List => empty(),
+            },
+            Command::Get { cmd: GetCmd::Pixel(a) } => v(a),
+            Command::Analyze(a) => v(a),
+            Command::Diff(a) => v(a),
+            Command::Export(a) => v(a),
+            Command::Preview(a) => v(a),
+            Command::Palette { cmd } => match cmd {
+                PaletteCmd::Add(a) => v(a),
+                PaletteCmd::Remove(a) => v(a),
+                PaletteCmd::Mode(a) => v(a),
+                PaletteCmd::List => empty(),
+            },
+            Command::Undo(a) | Command::Redo(a) => v(a),
+            Command::Checkpoint { cmd } => match cmd {
+                CheckpointCmd::Save(a) | CheckpointCmd::Restore(a) => v(a),
+                CheckpointCmd::List => empty(),
+            },
+            Command::Batch(a) => v(a),
+            Command::Quantize(a) => v(a),
+            Command::Log { cmd } => match cmd {
+                LogCmd::Analyze(a) => v(a),
+            },
         }
     }
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct NewArgs {
     #[arg(long)]
     pub width: u32,
@@ -178,7 +249,7 @@ pub enum LayerCmd {
     Merge(LayerMergeArgs),
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct LayerAddArgs {
     #[arg(long)]
     pub name: String,
@@ -187,13 +258,13 @@ pub struct LayerAddArgs {
     pub index: Option<usize>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct LayerNameArgs {
     #[arg(long)]
     pub name: String,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct LayerDescribeArgs {
     #[arg(long)]
     pub name: String,
@@ -205,7 +276,7 @@ pub struct LayerDescribeArgs {
     pub description: Option<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct LayerMergeArgs {
     /// 合成元(上のレイヤー)
     #[arg(long)]
@@ -225,7 +296,7 @@ pub enum DrawCmd {
     Rect(DrawRectArgs),
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct DrawPixelArgs {
     #[arg(long, allow_negative_numbers = true)]
     pub x: i64,
@@ -239,7 +310,7 @@ pub struct DrawPixelArgs {
     pub blend: bool,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct DrawLineArgs {
     #[arg(long, allow_negative_numbers = true)]
     pub x1: i64,
@@ -255,7 +326,7 @@ pub struct DrawLineArgs {
     pub blend: bool,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct DrawRectArgs {
     #[arg(long, allow_negative_numbers = true)]
     pub x: i64,
@@ -274,7 +345,7 @@ pub struct DrawRectArgs {
     pub blend: bool,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct FillArgs {
     #[arg(long, allow_negative_numbers = true)]
     pub x: i64,
@@ -306,7 +377,7 @@ pub enum RegionCmd {
     Undefine(LayerNameArgs),
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionDefineArgs {
     #[arg(long)]
     pub name: String,
@@ -320,7 +391,7 @@ pub struct RegionDefineArgs {
     pub height: u32,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionRotateArgs {
     /// 回転角度(90 / 180 / 270)
     #[arg(long)]
@@ -338,7 +409,7 @@ pub struct RegionRotateArgs {
     pub height: Option<u32>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionCopyArgs {
     /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
     #[arg(long)]
@@ -357,10 +428,11 @@ pub struct RegionCopyArgs {
     pub to_y: i64,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionScaleArgs {
     /// 拡縮元の矩形指定(--region か --x/--y/--width/--height)と配置先座標
     #[command(flatten)]
+    #[serde(flatten)]
     pub target: RegionCopyArgs,
     /// 拡縮後の幅
     #[arg(long)]
@@ -370,7 +442,7 @@ pub struct RegionScaleArgs {
     pub to_height: u32,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct QuantizeArgs {
     /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他。省略時はレイヤー全体)
     #[arg(long)]
@@ -385,7 +457,8 @@ pub struct QuantizeArgs {
     pub height: Option<u32>,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// 左右反転
     H,
@@ -393,7 +466,7 @@ pub enum Axis {
     V,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionMirrorArgs {
     #[arg(long, value_enum)]
     pub axis: Axis,
@@ -410,7 +483,7 @@ pub struct RegionMirrorArgs {
     pub height: Option<u32>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct RegionRecolorArgs {
     #[arg(long)]
     pub from_color: String,
@@ -435,7 +508,7 @@ pub enum GetCmd {
     Pixel(GetPixelArgs),
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct GetPixelArgs {
     #[arg(long, allow_negative_numbers = true)]
     pub x: i64,
@@ -445,7 +518,7 @@ pub struct GetPixelArgs {
     pub layer: Option<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct AnalyzeArgs {
     /// 分析対象レイヤー(省略時は可視レイヤーの合成結果)
     #[arg(long)]
@@ -458,7 +531,7 @@ pub struct AnalyzeArgs {
     pub top_colors: usize,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct DiffArgs {
     /// 比較元checkpoint名
     #[arg(long)]
@@ -474,7 +547,7 @@ pub struct DiffArgs {
     pub scale: Option<u32>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct ExportArgs {
     #[arg(long)]
     pub output: PathBuf,
@@ -483,7 +556,7 @@ pub struct ExportArgs {
     pub scale: Option<u32>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct PreviewArgs {
     #[arg(long)]
     pub output: PathBuf,
@@ -510,7 +583,8 @@ pub enum PaletteCmd {
     Mode(PaletteModeArgs),
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PaletteModeArg {
     /// チェックなし(既定)
     Free,
@@ -520,14 +594,14 @@ pub enum PaletteModeArg {
     Locked,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct PaletteModeArgs {
     /// 設定するモード(省略時は現在のモードを表示)
     #[arg(long, value_enum)]
     pub set: Option<PaletteModeArg>,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct PaletteAddArgs {
     #[arg(long)]
     pub name: String,
@@ -535,13 +609,13 @@ pub struct PaletteAddArgs {
     pub color: String,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct StepsArgs {
     #[arg(long, default_value_t = 1)]
     pub steps: usize,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Serialize)]
 pub struct BatchArgs {
     /// 操作列を記述したJSONファイル
     /// (形式: [{"command": "draw.pixel", "args": {"x": 1, "y": 2, "color": "#ff0000"}}, ...])
@@ -554,6 +628,25 @@ pub struct BatchArgs {
 pub struct BatchOp {
     #[command(subcommand)]
     pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum LogCmd {
+    /// 操作ログからコマンド頻度と頻出操作シーケンス(高レベルAPI候補)を集計する
+    Analyze(LogAnalyzeArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct LogAnalyzeArgs {
+    /// 集計するシーケンス(連続コマンド列)の最大長(2以上)
+    #[arg(long, default_value_t = 4)]
+    pub max_length: usize,
+    /// 報告するシーケンスの上位件数
+    #[arg(long, default_value_t = 10)]
+    pub top: usize,
+    /// 報告するシーケンスの最小出現回数
+    #[arg(long, default_value_t = 2)]
+    pub min_count: u64,
 }
 
 #[derive(Subcommand)]

@@ -4,6 +4,7 @@ use clap::Parser;
 use paint_core::analyze::{self, layer_infos};
 use paint_core::draw::{self, PaintMode};
 use paint_core::project::FORMAT_VERSION;
+use paint_core::oplog::{self, LogEntry};
 use paint_core::region::{self, MirrorAxis, Rect, Rotation};
 use paint_core::{diff, grid, render};
 use paint_core::{Color, PaintError, PaletteMode, Project, Result};
@@ -11,7 +12,27 @@ use serde_json::{json, Value};
 
 use crate::cli::*;
 
+/// 全コマンドを操作ログ(JSONL)へ記録して実行する。
+/// log系コマンドはログ自身の観察なので記録しない。
 pub fn run(cli: Cli) -> Result<Value> {
+    if matches!(cli.command, Command::Log { .. }) {
+        return dispatch(cli, None);
+    }
+    let file = cli.file.clone();
+    // batchは内部操作のエントリと外側のエントリを同じbatch_idで関連付ける
+    let batch_id = matches!(cli.command, Command::Batch(_)).then(oplog::new_batch_id);
+    let mut entry = LogEntry::new("cli", cli.command.name(), cli.command.log_args());
+    let result = dispatch(cli, batch_id.as_deref());
+    match &result {
+        Ok(data) => entry.note_success(data),
+        Err(e) => entry.note_failure(e.code(), e.to_string()),
+    }
+    entry.batch_id = batch_id;
+    oplog::append_best_effort(&file, &entry);
+    result
+}
+
+fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
     let file = cli.file.as_path();
     match cli.command {
         Command::New(args) => cmd_new(file, args),
@@ -83,9 +104,33 @@ pub fn run(cli: Cli) -> Result<Value> {
         Command::Undo(args) => cmd_undo_redo(file, args.steps, true),
         Command::Redo(args) => cmd_undo_redo(file, args.steps, false),
         Command::Checkpoint { cmd } => cmd_checkpoint(file, cmd),
-        Command::Batch(args) => cmd_batch(file, args),
+        Command::Batch(args) => {
+            let batch_id = batch_id.expect("run() generates a batch_id for batch");
+            cmd_batch(file, args, batch_id)
+        }
         Command::Quantize(args) => mutate(file, |p, _| cmd_quantize(p, args)),
+        Command::Log { cmd: LogCmd::Analyze(args) } => cmd_log_analyze(file, args),
     }
+}
+
+/// log analyze: 操作ログからコマンド頻度と頻出シーケンスを集計する(プロジェクトは読まない)。
+fn cmd_log_analyze(file: &Path, args: LogAnalyzeArgs) -> Result<Value> {
+    let path = oplog::log_path(file);
+    let log = oplog::read_entries(&path)?;
+    let analysis = oplog::analyze_log(
+        &log.entries,
+        &oplog::AnalyzeOptions {
+            max_length: args.max_length,
+            top: args.top,
+            min_count: args.min_count,
+        },
+    )?;
+    let mut data = serde_json::to_value(analysis).expect("serializable");
+    data["log_file"] = json!(path.display().to_string());
+    if log.skipped_lines > 0 {
+        data["skipped_lines"] = json!(log.skipped_lines);
+    }
+    Ok(data)
 }
 
 /// 読み取り専用コマンド: 保存せず、undo履歴にも乗せない。
@@ -566,7 +611,9 @@ fn cmd_checkpoint(file: &Path, cmd: CheckpointCmd) -> Result<Value> {
 
 /// batch: JSONスクリプトの操作列を一括実行。全成功時のみ保存し、
 /// undo 履歴にはバッチ全体を1エントリとして積む。
-fn cmd_batch(file: &Path, args: BatchArgs) -> Result<Value> {
+/// 各操作は `source: "batch"` + 共通の batch_id で操作ログに記録する
+/// (途中失敗時、成功として記録済みの先行操作はロールバックされている)。
+fn cmd_batch(file: &Path, args: BatchArgs, batch_id: &str) -> Result<Value> {
     let script = std::fs::read_to_string(&args.script).map_err(|e| {
         PaintError::invalid_argument(format!(
             "cannot read batch script {}: {e}",
@@ -583,25 +630,39 @@ fn cmd_batch(file: &Path, args: BatchArgs) -> Result<Value> {
     mutate(file, |project, _| {
         let mut results = Vec::with_capacity(ops.len());
         for (index, op) in ops.into_iter().enumerate() {
-            let command_label = op.command.clone();
-            let fail = |source: PaintError| PaintError::BatchFailed {
-                index,
-                command: command_label.clone(),
-                source: Box::new(source),
-            };
-            let parsed = parse_batch_op(&op).map_err(&fail)?;
-            let mut warnings = Vec::new();
-            let mut data = exec_batch_op(project, parsed, &mut warnings).map_err(&fail)?;
-            if let Value::Object(map) = &mut data {
-                if !warnings.is_empty() {
-                    map.insert("warnings".into(), json!(warnings));
+            let mut entry =
+                LogEntry::new("batch", op.command.clone(), Value::Object(op.args.clone()));
+            entry.batch_id = Some(batch_id.to_string());
+            let executed = parse_batch_op(&op).and_then(|parsed| {
+                let mut warnings = Vec::new();
+                exec_batch_op(project, parsed, &mut warnings).map(|data| (data, warnings))
+            });
+            match executed {
+                Ok((mut data, warnings)) => {
+                    entry.note_success(&data);
+                    oplog::append_best_effort(file, &entry);
+                    if let Value::Object(map) = &mut data {
+                        if !warnings.is_empty() {
+                            map.insert("warnings".into(), json!(warnings));
+                        }
+                    }
+                    results.push(json!({ "command": op.command, "data": data }));
+                }
+                Err(source) => {
+                    entry.note_failure(source.code(), source.to_string());
+                    oplog::append_best_effort(file, &entry);
+                    return Err(PaintError::BatchFailed {
+                        index,
+                        command: op.command,
+                        source: Box::new(source),
+                    });
                 }
             }
-            results.push(json!({ "command": op.command, "data": data }));
         }
         Ok(json!({
             "operations_applied": results.len(),
             "results": results,
+            "batch_id": batch_id,
         }))
     })
 }

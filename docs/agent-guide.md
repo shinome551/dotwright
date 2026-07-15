@@ -242,6 +242,21 @@ paint checkpoint restore --name before-shading  # restore自体もundo可能
 paint checkpoint list
 ```
 
+### 操作ログ(log)
+
+全コマンド(観察系・失敗した操作・MCPツール呼び出し含む)は自動で
+`<プロジェクトファイル>.log.jsonl` へ1行1操作のJSONLとして追記される。設定は不要。
+
+```sh
+paint log analyze                                # コマンド頻度と頻出操作シーケンスを集計
+paint log analyze --max-length 6 --top 20 --min-count 3
+```
+
+- `commands`: コマンド別の件数・エラー数・合計 `changed_pixels`(出現数降順)
+- `sequences`: 頻出する連続コマンド列。繰り返しているパターンは高レベルAPI(マクロ・batch化)の候補
+- batch 内の操作は `source: "batch"` + 共通の `batch_id` で個別記録される。
+  親の batch エントリが失敗(`ok: false`)なら、その `batch_id` の操作はロールバック済み
+
 ## 典型ワークフロー
 
 ### 1. 新規作成 → 下絵 → 確認

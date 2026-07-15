@@ -10,6 +10,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
 - **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
+- **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録。`log analyze` で高レベルAPI候補となる頻出操作列を集計
 
 ## インストール
 
@@ -54,11 +55,12 @@ paint export --output final.png --scale 8
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / describe / remove / merge` |
 | draw | `draw pixel / line / rect`, `fill` |
-| region | `region copy / move / mirror / recolor / rotate` |
+| region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview` |
-| palette | `palette add / remove / list / mode` |
+| palette | `palette add / remove / list / mode`, `quantize`(パレット最近傍減色) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
 | batch | `batch <script.json>`(一括実行・単一undoエントリ) |
+| log | `log analyze`(操作ログの頻度・頻出シーケンス集計) |
 
 詳細は [docs/agent-guide.md](docs/agent-guide.md)(エージェント向けコマンドリファレンス)と
 [docs/design.md](docs/design.md)(設計書)を参照。

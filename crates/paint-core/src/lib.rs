@@ -6,6 +6,7 @@ pub mod draw;
 pub mod error;
 pub mod grid;
 pub mod history;
+pub mod oplog;
 pub mod palette;
 pub mod project;
 pub mod region;

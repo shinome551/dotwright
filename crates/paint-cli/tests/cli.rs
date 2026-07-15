@@ -678,3 +678,103 @@ fn preview_grid() {
     assert_eq!(pixels[(7 * 44 + 7) as usize], [96, 96, 96, 255]);
     assert_eq!(pixels[(8 * 44 + 8) as usize], [255, 0, 0, 255]);
 }
+
+/// 操作ログ: 全コマンド+エラーを記録し、batchは操作単位、log analyze で集計する
+#[test]
+fn operation_log_and_analyze() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let log_path = dir.path().join("canvas.paint.log.jsonl");
+
+    ok(&file, &["new", "--width", "8", "--height", "8"]);
+    ok(&file, &["draw", "pixel", "--x", "1", "--y", "1", "--color", "#ff0000"]);
+    err_code(&file, &["draw", "pixel", "--x", "99", "--y", "0", "--color", "#ff0000"]);
+    ok(&file, &["analyze"]);
+
+    let read_log = || -> Vec<Value> {
+        std::fs::read_to_string(&log_path)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let lines = read_log();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["command"], "new");
+    assert_eq!(lines[0]["source"], "cli");
+    assert_eq!(lines[0]["args"]["width"], 8);
+    assert!(lines[0]["ts"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(lines[1]["changed_pixels"], 1);
+    assert_eq!(lines[2]["ok"], false);
+    assert_eq!(lines[2]["error_code"], "OUT_OF_BOUNDS");
+    assert_eq!(lines[3]["command"], "analyze");
+
+    // batch: 内部の各操作が batch_id 付きで個別記録され、外側のエントリと関連付く
+    let script = dir.path().join("script.json");
+    std::fs::write(
+        &script,
+        r##"[
+            {"command":"draw.rect","args":{"x":0,"y":0,"width":4,"height":4,"color":"#00ff00","fill":true}},
+            {"command":"fill","args":{"x":6,"y":6,"color":"#0000ff"}}
+        ]"##,
+    )
+    .unwrap();
+    let data = ok(&file, &["batch", script.to_str().unwrap()]);
+    assert!(data["batch_id"].is_string());
+
+    let lines = read_log();
+    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[4]["source"], "batch");
+    assert_eq!(lines[4]["command"], "draw.rect");
+    assert_eq!(lines[4]["changed_pixels"], 16);
+    assert_eq!(lines[5]["command"], "fill");
+    assert_eq!(lines[6]["command"], "batch");
+    assert_eq!(lines[6]["source"], "cli");
+    assert!(lines[6]["batch_id"].is_string());
+    assert_eq!(lines[4]["batch_id"], lines[6]["batch_id"]);
+    assert_eq!(lines[5]["batch_id"], lines[6]["batch_id"]);
+
+    // log analyze: 頻度集計。log系コマンド自身は記録されない
+    let data = ok(&file, &["log", "analyze"]);
+    assert_eq!(data["total_entries"], 7);
+    assert_eq!(data["error_entries"], 1);
+    let commands = data["commands"].as_array().unwrap();
+    let draw = commands.iter().find(|c| c["command"] == "draw.pixel").unwrap();
+    assert_eq!(draw["count"], 2);
+    assert_eq!(draw["errors"], 1);
+    assert_eq!(data["sources"]["cli"], 5);
+    assert_eq!(data["sources"]["batch"], 2);
+
+    let data = ok(&file, &["log", "analyze"]);
+    assert_eq!(data["total_entries"], 7, "log analyze must not log itself");
+}
+
+/// log analyze: 頻出シーケンス抽出とエラーケース
+#[test]
+fn log_analyze_sequences_and_errors() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("canvas.paint");
+
+    // ログファイルが無ければ FILE_NOT_FOUND
+    assert_eq!(err_code(&file, &["log", "analyze"]), "FILE_NOT_FOUND");
+
+    ok(&file, &["new", "--width", "4", "--height", "4"]);
+    for i in 0..3 {
+        let x = i.to_string();
+        ok(&file, &["draw", "pixel", "--x", &x, "--y", "0", "--color", "#ff0000"]);
+        ok(&file, &["analyze"]);
+    }
+
+    let data = ok(&file, &["log", "analyze", "--min-count", "3"]);
+    let sequences = data["sequences"].as_array().unwrap();
+    let top = sequences
+        .iter()
+        .find(|s| s["commands"] == serde_json::json!(["draw.pixel", "analyze"]))
+        .expect("frequent sequence draw.pixel -> analyze");
+    assert_eq!(top["count"], 3);
+
+    assert_eq!(
+        err_code(&file, &["log", "analyze", "--max-length", "1"]),
+        "INVALID_ARGUMENT"
+    );
+}

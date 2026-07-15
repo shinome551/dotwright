@@ -1,0 +1,382 @@
+//! 操作ログ(JSONL)。全コマンド・全MCPツール呼び出しを `<project>.log.jsonl` へ
+//! 追記し、高レベルAPI抽出(spec §12.2)の分析材料にする。
+//!
+//! * 1行 = 1操作(`LogEntry`)。観察系・失敗した操作も記録する。
+//! * batch はスクリプト全体のエントリに加えて内部の各操作を `source: "batch"` +
+//!   共通の `batch_id` で記録する。batch が途中失敗した場合、成功として記録済みの
+//!   先行操作はロールバックされている(同じ batch_id の親エントリの ok で判別する)。
+//! * ログ書き込みの失敗は操作自体を失敗させない(`append_best_effort`)。
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{PaintError, Result};
+
+/// 操作1件分のログエントリ。JSONLの1行に対応する。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogEntry {
+    /// RFC3339 UTC(ミリ秒精度)
+    pub ts: String,
+    /// 呼び出し経路: "cli" / "mcp" / "batch"(batchスクリプト内の個別操作)
+    pub source: String,
+    /// CLI形式のコマンド名(例: draw.pixel)。MCPツール名もこの形式へ正規化する。
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub args: Value,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_pixels: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+}
+
+impl LogEntry {
+    pub fn new(source: &str, command: impl Into<String>, args: Value) -> Self {
+        LogEntry {
+            ts: now_rfc3339(),
+            source: source.into(),
+            command: command.into(),
+            args,
+            ok: true,
+            error_code: None,
+            error: None,
+            changed_pixels: None,
+            batch_id: None,
+        }
+    }
+
+    /// 成功応答の `data` から分析に使うフィールドを取り込む。
+    pub fn note_success(&mut self, data: &Value) {
+        self.ok = true;
+        self.changed_pixels = data.get("changed_pixels").and_then(Value::as_u64);
+        if let Some(id) = data.get("batch_id").and_then(Value::as_str) {
+            self.batch_id = Some(id.to_string());
+        }
+    }
+
+    pub fn note_failure(&mut self, code: impl Into<String>, message: impl Into<String>) {
+        self.ok = false;
+        self.error_code = Some(code.into());
+        self.error = Some(message.into());
+    }
+}
+
+fn now_rfc3339() -> String {
+    chrono::Utc::now()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// プロジェクトファイルに対応するログファイルのパス(`canvas.paint` → `canvas.paint.log.jsonl`)。
+pub fn log_path(project_file: &Path) -> PathBuf {
+    let mut name = project_file
+        .file_name()
+        .map_or_else(Default::default, |n| n.to_os_string());
+    name.push(".log.jsonl");
+    project_file.with_file_name(name)
+}
+
+/// batch内の操作をまとめる識別子。時刻ナノ秒+プロセスIDで実用上一意。
+pub fn new_batch_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{nanos:x}-{:x}", std::process::id())
+}
+
+/// エントリを1行追記する。ファイルが無ければ作成する。
+pub fn append(path: &Path, entry: &LogEntry) -> std::io::Result<()> {
+    let mut line = serde_json::to_string(entry)?;
+    line.push('\n');
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(line.as_bytes())
+}
+
+/// ログ書き込みは操作の成否に影響させない。失敗はstderrへの警告のみ。
+pub fn append_best_effort(project_file: &Path, entry: &LogEntry) {
+    let path = log_path(project_file);
+    if let Err(e) = append(&path, entry) {
+        eprintln!("warning: cannot write operation log {}: {e}", path.display());
+    }
+}
+
+/// 読み込んだログ。壊れた行は捨てて件数だけ報告する。
+#[derive(Debug)]
+pub struct LogFile {
+    pub entries: Vec<LogEntry>,
+    pub skipped_lines: u64,
+}
+
+pub fn read_entries(path: &Path) -> Result<LogFile> {
+    if !path.exists() {
+        return Err(PaintError::FileNotFound {
+            path: path.display().to_string(),
+        });
+    }
+    let text = std::fs::read_to_string(path)?;
+    let mut entries = Vec::new();
+    let mut skipped_lines = 0;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<LogEntry>(line) {
+            Ok(entry) => entries.push(entry),
+            Err(_) => skipped_lines += 1,
+        }
+    }
+    Ok(LogFile {
+        entries,
+        skipped_lines,
+    })
+}
+
+/// `log analyze` のオプション。
+pub struct AnalyzeOptions {
+    /// 集計するシーケンス(連続コマンド列)の最大長。2以上。
+    pub max_length: usize,
+    /// 報告するシーケンスの上位件数。
+    pub top: usize,
+    /// 報告するシーケンスの最小出現回数。
+    pub min_count: u64,
+}
+
+impl Default for AnalyzeOptions {
+    fn default() -> Self {
+        AnalyzeOptions {
+            max_length: 4,
+            top: 10,
+            min_count: 2,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommandStat {
+    pub command: String,
+    pub count: u64,
+    pub errors: u64,
+    /// 変更系コマンドの合計変更ピクセル数(観察系は null)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_pixels: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SequenceStat {
+    pub commands: Vec<String>,
+    pub count: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogAnalysis {
+    pub total_entries: u64,
+    pub error_entries: u64,
+    /// source(cli / mcp / batch)ごとの件数
+    pub sources: std::collections::BTreeMap<String, u64>,
+    /// コマンド別の頻度(出現数降順)
+    pub commands: Vec<CommandStat>,
+    /// 頻出する連続コマンド列(高レベルAPI候補)。出現数降順・同数なら長い順
+    pub sequences: Vec<SequenceStat>,
+}
+
+/// 頻度と頻出n-gramを集計する。シーケンスはログの記録順を1本の列として数える。
+pub fn analyze_log(entries: &[LogEntry], opts: &AnalyzeOptions) -> Result<LogAnalysis> {
+    if opts.max_length < 2 {
+        return Err(PaintError::invalid_argument("max_length must be >= 2"));
+    }
+
+    let mut sources = std::collections::BTreeMap::new();
+    let mut per_command: HashMap<&str, CommandStat> = HashMap::new();
+    for entry in entries {
+        *sources.entry(entry.source.clone()).or_insert(0) += 1;
+        let stat = per_command
+            .entry(entry.command.as_str())
+            .or_insert_with(|| CommandStat {
+                command: entry.command.clone(),
+                count: 0,
+                errors: 0,
+                changed_pixels: None,
+            });
+        stat.count += 1;
+        if !entry.ok {
+            stat.errors += 1;
+        }
+        if let Some(px) = entry.changed_pixels {
+            *stat.changed_pixels.get_or_insert(0) += px;
+        }
+    }
+    let mut commands: Vec<CommandStat> = per_command.into_values().collect();
+    commands.sort_by(|a, b| b.count.cmp(&a.count).then(a.command.cmp(&b.command)));
+
+    let names: Vec<&str> = entries.iter().map(|e| e.command.as_str()).collect();
+    let mut counts: HashMap<Vec<&str>, u64> = HashMap::new();
+    for n in 2..=opts.max_length {
+        for window in names.windows(n) {
+            *counts.entry(window.to_vec()).or_insert(0) += 1;
+        }
+    }
+    let mut frequent: Vec<(Vec<&str>, u64)> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= opts.min_count)
+        .collect();
+    // closed pattern のみ残す: 同じ出現回数でより長い列に含まれる部分列は冗長なので落とす
+    frequent.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.len().cmp(&a.0.len())).then(a.0.cmp(&b.0)));
+    let mut sequences: Vec<SequenceStat> = Vec::new();
+    for (commands, count) in &frequent {
+        let subsumed = frequent.iter().any(|(longer, c)| {
+            c == count
+                && longer.len() > commands.len()
+                && longer.windows(commands.len()).any(|w| w == commands.as_slice())
+        });
+        if !subsumed {
+            sequences.push(SequenceStat {
+                commands: commands.iter().map(|s| s.to_string()).collect(),
+                count: *count,
+            });
+        }
+        if sequences.len() >= opts.top {
+            break;
+        }
+    }
+
+    Ok(LogAnalysis {
+        total_entries: entries.len() as u64,
+        error_entries: entries.iter().filter(|e| !e.ok).count() as u64,
+        sources,
+        commands,
+        sequences,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(command: &str) -> LogEntry {
+        LogEntry::new("cli", command, json!({}))
+    }
+
+    #[test]
+    fn log_path_appends_suffix() {
+        let path = log_path(Path::new("./work/canvas.paint"));
+        assert_eq!(path, Path::new("./work/canvas.paint.log.jsonl"));
+    }
+
+    #[test]
+    fn entry_roundtrip_and_optional_fields_omitted() {
+        let mut e = entry("draw.rect");
+        e.note_success(&json!({ "changed_pixels": 12, "layer": "background" }));
+        let line = serde_json::to_string(&e).unwrap();
+        assert!(!line.contains("error_code"));
+        assert!(!line.contains("batch_id"));
+        let back: LogEntry = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.command, "draw.rect");
+        assert_eq!(back.changed_pixels, Some(12));
+        assert!(back.ok);
+    }
+
+    #[test]
+    fn note_failure_records_code_and_message() {
+        let mut e = entry("fill");
+        e.note_failure("OUT_OF_BOUNDS", "point (99, 99) is outside");
+        assert!(!e.ok);
+        let line = serde_json::to_string(&e).unwrap();
+        let back: LogEntry = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.error_code.as_deref(), Some("OUT_OF_BOUNDS"));
+    }
+
+    #[test]
+    fn append_and_read_skips_broken_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("canvas.paint");
+        let path = log_path(&project);
+        append(&path, &entry("new")).unwrap();
+        append(&path, &entry("draw.pixel")).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{broken json\n")
+            .unwrap();
+        append(&path, &entry("preview")).unwrap();
+
+        let log = read_entries(&path).unwrap();
+        assert_eq!(log.entries.len(), 3);
+        assert_eq!(log.skipped_lines, 1);
+        assert_eq!(log.entries[2].command, "preview");
+    }
+
+    #[test]
+    fn read_missing_file_is_file_not_found() {
+        let e = read_entries(Path::new("./no-such.log.jsonl")).unwrap_err();
+        assert_eq!(e.code(), "FILE_NOT_FOUND");
+    }
+
+    #[test]
+    fn analyze_counts_commands_and_errors() {
+        let mut entries: Vec<LogEntry> = ["draw.pixel", "draw.pixel", "preview"]
+            .iter()
+            .map(|c| entry(c))
+            .collect();
+        entries[1].note_failure("OUT_OF_BOUNDS", "x");
+        let result = analyze_log(&entries, &AnalyzeOptions::default()).unwrap();
+        assert_eq!(result.total_entries, 3);
+        assert_eq!(result.error_entries, 1);
+        assert_eq!(result.commands[0].command, "draw.pixel");
+        assert_eq!(result.commands[0].count, 2);
+        assert_eq!(result.commands[0].errors, 1);
+        assert_eq!(result.sources.get("cli"), Some(&3));
+    }
+
+    #[test]
+    fn analyze_finds_frequent_sequences_and_drops_subsumed() {
+        // (draw.rect → fill → preview) を3回繰り返す
+        let mut entries = Vec::new();
+        for _ in 0..3 {
+            entries.push(entry("draw.rect"));
+            entries.push(entry("fill"));
+            entries.push(entry("preview"));
+        }
+        let result = analyze_log(&entries, &AnalyzeOptions::default()).unwrap();
+        let top = &result.sequences[0];
+        assert_eq!(top.commands, vec!["draw.rect", "fill", "preview"]);
+        assert_eq!(top.count, 3);
+        // 同回数(3回)の部分列 (draw.rect → fill) は closed でないため出ない
+        assert!(!result
+            .sequences
+            .iter()
+            .any(|s| s.commands == vec!["draw.rect", "fill"]));
+    }
+
+    #[test]
+    fn analyze_rejects_short_max_length() {
+        let e = analyze_log(&[], &AnalyzeOptions { max_length: 1, ..Default::default() });
+        assert_eq!(e.unwrap_err().code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn changed_pixels_totals_only_for_mutating_commands() {
+        let mut a = entry("draw.rect");
+        a.note_success(&json!({ "changed_pixels": 10 }));
+        let mut b = entry("draw.rect");
+        b.note_success(&json!({ "changed_pixels": 5 }));
+        let c = entry("analyze");
+        let result = analyze_log(&[a, b, c], &AnalyzeOptions::default()).unwrap();
+        let draw = result.commands.iter().find(|s| s.command == "draw.rect").unwrap();
+        assert_eq!(draw.changed_pixels, Some(15));
+        let analyze = result.commands.iter().find(|s| s.command == "analyze").unwrap();
+        assert_eq!(analyze.changed_pixels, None);
+    }
+}

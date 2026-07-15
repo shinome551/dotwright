@@ -482,3 +482,45 @@ async fn palette_constraints_over_mcp() {
 
     client.cancel().await.unwrap();
 }
+
+/// 操作ログ: MCPツール呼び出しが source: "mcp" + CLI形式のコマンド名で記録される
+#[tokio::test]
+async fn operation_log_records_tool_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    call_ok(&client, "draw_pixel", json!({ "x": 1, "y": 1, "color": "#ff0000" })).await;
+    call_err(&client, "draw_pixel", json!({ "x": 9, "y": 0, "color": "#ff0000" })).await;
+    call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "fill", "args": { "x": 0, "y": 0, "color": "#00ff00" } }
+        ]}),
+    )
+    .await;
+    client.cancel().await.unwrap();
+
+    let log = std::fs::read_to_string(dir.path().join("canvas.paint.log.jsonl")).unwrap();
+    let lines: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 5, "log lines: {log}");
+    assert_eq!(lines[0]["source"], "mcp");
+    assert_eq!(lines[0]["command"], "new");
+    assert_eq!(lines[0]["args"]["width"], 4);
+    assert_eq!(lines[1]["command"], "draw.pixel");
+    assert_eq!(lines[1]["changed_pixels"], 1);
+    assert_eq!(lines[2]["ok"], false);
+    assert_eq!(lines[2]["error_code"], "OUT_OF_BOUNDS");
+    // batch内の操作 → 外側のbatchエントリの順で記録され、同じbatch_idを持つ
+    assert_eq!(lines[3]["source"], "batch");
+    assert_eq!(lines[3]["command"], "fill");
+    assert_eq!(lines[4]["source"], "mcp");
+    assert_eq!(lines[4]["command"], "batch");
+    assert!(lines[4]["batch_id"].is_string());
+    assert_eq!(lines[3]["batch_id"], lines[4]["batch_id"]);
+}

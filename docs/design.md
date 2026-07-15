@@ -451,7 +451,11 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 7. **analyze拡張**(実装済み): エッジ情報(輪郭=透明隣接・色境界=異色隣接の不透明ピクセル数)、対称性(不透明bbox中心軸基準の色一致率・シルエット一致率、左右/上下)、主要領域推定(同色4連結成分のピクセル数上位5件、色・bbox・palette_name付き)。analyze出力に常時含める(§3.4)。`--region` 指定時はregion内に限定。
 8. **region scale / 減色・パレットインデックス**(実装済み): `region scale` = nearest neighborの任意サイズ拡縮(copy型・移動元保持)。`quantize` = パレット最近傍色(RGB距離)への減色、完全透明は保持。パレットインデックスは観察系(analyzeの色分布・主要領域、get pixel)へ `palette_index` として常時付与。いずれもMCPツール(`region_scale` / `quantize`)とbatch(`region.scale` / `quantize`)でも利用可能。
 9. スプライトシート、アニメーションフレーム(spec §14)。
-10. **操作ログ出力**: 全コマンドをJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。
+10. **操作ログ出力と高レベルAPI抽出**(実装済み): 全コマンド・全MCPツール呼び出しを `<project>.log.jsonl`(プロジェクトファイル隣接、常時追記)へJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。実装は paint-core の `oplog` モジュール。
+    * 1行 = 1操作: `ts`(RFC3339 UTC)/ `source`(`cli` | `mcp` | `batch`)/ `command`(CLI形式。MCPツール名は最初の `_` を `.` に置換して正規化)/ `args`(未指定のOption引数は省く)/ `ok` / `error_code` / `error` / `changed_pixels` / `batch_id`。観察系・失敗した操作も記録する。
+    * batch はスクリプト全体のエントリ(source: cli / mcp)に加えて内部の各操作を `source: "batch"` + 共通の `batch_id` で記録する。途中失敗時、成功として記録済みの先行操作はロールバックされている(親エントリの `ok` で判別)。
+    * ログ書き込みの失敗は操作を失敗させない(stderr警告のみ)。壊れた行は読み込み時にスキップし件数を報告する。
+    * `paint log analyze [--max-length <n>] [--top <n>] [--min-count <n>]`: コマンド別頻度(件数・エラー数・合計changed_pixels)、source別件数、頻出する連続コマンド列(2〜max-length長のn-gram、closed patternのみ)を集計する。log系コマンド自身は記録しない。MCPツールとしては公開しない(分析はエージェントの制作ループ外のため)。
 
 ---
 
