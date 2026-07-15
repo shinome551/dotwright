@@ -25,6 +25,8 @@ pub struct ColorStat {
     pub color: Color,
     pub count: u64,
     pub palette_name: Option<String>,
+    /// パレット登録順の位置(未登録色は None)
+    pub palette_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +71,8 @@ pub struct SymmetryStats {
 pub struct DominantRegion {
     pub color: Color,
     pub palette_name: Option<String>,
+    /// パレット登録順の位置(未登録色は None)
+    pub palette_index: Option<usize>,
     pub pixel_count: u64,
     pub bbox: BBox,
 }
@@ -276,6 +280,7 @@ pub fn dominant_regions(pixels: &[Color], width: u32, top: usize) -> (Vec<Domina
         regions.push(DominantRegion {
             color,
             palette_name: None,
+            palette_index: None,
             pixel_count: count,
             bbox: BBox {
                 x: min_x as u32,
@@ -329,6 +334,7 @@ pub fn analyze(
         dominant_regions(&pixels, bbox_width, DEFAULT_TOP_REGIONS);
     for r in &mut dominant_regions {
         r.palette_name = palette::name_of(&project.palette, r.color).map(String::from);
+        r.palette_index = palette::index_of(&project.palette, r.color);
         r.bbox.x += off_x;
         r.bbox.y += off_y;
     }
@@ -349,6 +355,7 @@ pub fn analyze(
             color,
             count,
             palette_name: palette::name_of(&project.palette, color).map(String::from),
+            palette_index: palette::index_of(&project.palette, color),
         })
         .collect();
 
@@ -424,8 +431,10 @@ mod tests {
         assert_eq!(a.color_distribution[0].color, R);
         assert_eq!(a.color_distribution[0].count, 3);
         assert_eq!(a.color_distribution[0].palette_name.as_deref(), Some("red"));
+        assert_eq!(a.color_distribution[0].palette_index, Some(0));
         assert_eq!(a.color_distribution[1].color, G);
         assert_eq!(a.color_distribution[1].palette_name, None);
+        assert_eq!(a.color_distribution[1].palette_index, None);
         assert_eq!(a.color_distribution[2].count, 1);
     }
 
@@ -568,6 +577,8 @@ mod tests {
         assert_eq!(r0.pixel_count, 4);
         assert_eq!(r0.bbox, BBox { x: 0, y: 0, width: 2, height: 2 });
         assert_eq!(r0.palette_name.as_deref(), Some("red"));
+        assert_eq!(r0.palette_index, Some(0));
+        assert_eq!(a.dominant_regions[1].palette_index, None);
         assert_eq!(a.dominant_regions[1].color, G);
         assert_eq!(a.dominant_regions[1].pixel_count, 2);
         assert_eq!(a.dominant_regions[2].pixel_count, 1);

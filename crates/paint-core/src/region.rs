@@ -272,6 +272,38 @@ pub fn recolor(
     Ok(changed)
 }
 
+/// `region scale`: 矩形をnearest neighborで任意サイズに拡縮し、(to_x, to_y) 起点に書き込む。
+/// copy と同じく移動元は保持する(不要なら後から透明化する)。重なりは事前バッファ経由で安全。
+#[allow(clippy::too_many_arguments)]
+pub fn scale(
+    layer: &mut Layer,
+    canvas_w: u32,
+    canvas_h: u32,
+    src: Rect,
+    to_x: i64,
+    to_y: i64,
+    to_width: u32,
+    to_height: u32,
+) -> Result<u64> {
+    check_rect(canvas_w, canvas_h, src, "source rect")?;
+    check_rect(
+        canvas_w,
+        canvas_h,
+        Rect::new(to_x, to_y, to_width, to_height),
+        "destination rect",
+    )?;
+    let buf = read_rect(layer, canvas_w, src);
+    let mut scaled = Vec::with_capacity((to_width as usize) * (to_height as usize));
+    for dy in 0..to_height as u64 {
+        let sy = dy * src.height as u64 / to_height as u64;
+        for dx in 0..to_width as u64 {
+            let sx = dx * src.width as u64 / to_width as u64;
+            scaled.push(buf[(sy * src.width as u64 + sx) as usize]);
+        }
+    }
+    Ok(write_rect(layer, canvas_w, to_x, to_y, to_width, to_height, &scaled))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rotation {
     /// 時計回り90度
@@ -588,6 +620,69 @@ mod tests {
     fn rotation_from_degrees() {
         assert_eq!(Rotation::from_degrees(90).unwrap(), Rotation::R90);
         assert_eq!(Rotation::from_degrees(45).unwrap_err().code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn scale_up_integer_factor() {
+        // 2x1 の [R B] を (0,2) へ 4x2 に拡大 → 各ピクセルが2x2ブロックになる
+        let mut l = Layer::new(0, "t", 4, 4);
+        l.pixels[0] = R;
+        l.pixels[1] = B;
+        let changed = scale(&mut l, 4, 4, Rect::new(0, 0, 2, 1), 0, 2, 4, 2).unwrap();
+        assert_eq!(changed, 8);
+        // 移動元は保持される(copy型)
+        assert_eq!(px(&l, 4, 4, 0, 0), R);
+        assert_eq!(px(&l, 4, 4, 1, 0), B);
+        for y in 2..4 {
+            assert_eq!(px(&l, 4, 4, 0, y), R);
+            assert_eq!(px(&l, 4, 4, 1, y), R);
+            assert_eq!(px(&l, 4, 4, 2, y), B);
+            assert_eq!(px(&l, 4, 4, 3, y), B);
+        }
+    }
+
+    #[test]
+    fn scale_down_picks_nearest() {
+        // 4x1 の [R R B B] を 2x1 に縮小 → sx = dx*4/2 = 0,2 → [R B]
+        let mut l = Layer::new(0, "t", 4, 2);
+        l.pixels[0] = R;
+        l.pixels[1] = R;
+        l.pixels[2] = B;
+        l.pixels[3] = B;
+        scale(&mut l, 4, 2, Rect::new(0, 0, 4, 1), 0, 1, 2, 1).unwrap();
+        assert_eq!(px(&l, 4, 2, 0, 1), R);
+        assert_eq!(px(&l, 4, 2, 1, 1), B);
+        assert_eq!(px(&l, 4, 2, 2, 1), T);
+    }
+
+    #[test]
+    fn scale_non_uniform_and_overlap_is_safe() {
+        // 自身と重なる宛先でも事前バッファで正しく処理される
+        // 2x2 の左上Rのみ → 同位置に4x4へ拡大: 全域が元(0,0)〜(1,1)の複製
+        let mut l = Layer::new(0, "t", 4, 4);
+        l.pixels[0] = R;
+        scale(&mut l, 4, 4, Rect::new(0, 0, 2, 2), 0, 0, 4, 4).unwrap();
+        // sx,sy = d*2/4 = 0,0,1,1 → 左上2x2がR、他は元の透明
+        for y in 0..4i64 {
+            for x in 0..4i64 {
+                let expect = if x < 2 && y < 2 { R } else { T };
+                assert_eq!(px(&l, 4, 4, x, y), expect, "({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn scale_out_of_bounds_and_zero_size() {
+        let mut l = Layer::new(0, "t", 4, 4);
+        // 宛先がはみ出す
+        let e = scale(&mut l, 4, 4, Rect::new(0, 0, 2, 2), 2, 2, 3, 3).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
+        // 宛先サイズ0
+        let e = scale(&mut l, 4, 4, Rect::new(0, 0, 2, 2), 0, 0, 0, 2).unwrap_err();
+        assert_eq!(e.code(), "INVALID_ARGUMENT");
+        // ソースがはみ出す
+        let e = scale(&mut l, 4, 4, Rect::new(3, 3, 2, 2), 0, 0, 2, 2).unwrap_err();
+        assert_eq!(e.code(), "OUT_OF_BOUNDS");
     }
 
     #[test]

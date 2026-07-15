@@ -354,6 +354,86 @@ async fn named_regions_over_mcp() {
 }
 
 #[tokio::test]
+async fn region_scale_and_quantize_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
+    for expected in ["region_scale", "quantize"] {
+        assert!(names.contains(&expected), "missing tool: {expected}");
+    }
+
+    call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
+
+    // 2x1 の [赤 青] を (0,2) へ 4x2 に拡大(移動元は保持)
+    call_ok(&client, "draw_pixel", json!({ "x": 0, "y": 0, "color": "#ff0000" })).await;
+    call_ok(&client, "draw_pixel", json!({ "x": 1, "y": 0, "color": "#0000ff" })).await;
+    let data = call_ok(
+        &client,
+        "region_scale",
+        json!({ "x": 0, "y": 0, "width": 2, "height": 1,
+                "to_x": 0, "to_y": 2, "to_width": 4, "to_height": 2 }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 8);
+    let d = call_ok(&client, "get_pixel", json!({ "x": 0, "y": 0 })).await;
+    assert_eq!(d["color"], "#ff0000ff"); // 移動元は残る
+    let d = call_ok(&client, "get_pixel", json!({ "x": 2, "y": 3 })).await;
+    assert_eq!(d["color"], "#0000ffff");
+
+    // 宛先が収まらない場合はエラー
+    assert_eq!(
+        call_err(
+            &client,
+            "region_scale",
+            json!({ "x": 0, "y": 0, "width": 2, "height": 1,
+                    "to_x": 6, "to_y": 6, "to_width": 4, "to_height": 4 }),
+        )
+        .await,
+        "OUT_OF_BOUNDS"
+    );
+
+    // quantize: パレット未登録はエラー → 登録後は最近傍色へ
+    assert_eq!(call_err(&client, "quantize", json!({})).await, "INVALID_ARGUMENT");
+    call_ok(&client, "palette_add", json!({ "name": "red", "color": "#ff0000" })).await;
+    call_ok(&client, "palette_add", json!({ "name": "blue", "color": "#0000ff" })).await;
+    call_ok(&client, "draw_pixel", json!({ "x": 7, "y": 7, "color": "#dd2211" })).await;
+    let data = call_ok(&client, "quantize", json!({})).await;
+    assert_eq!(data["changed_pixels"], 1);
+    assert_eq!(data["palette_size"], 2);
+    let d = call_ok(&client, "get_pixel", json!({ "x": 7, "y": 7 })).await;
+    assert_eq!(d["color"], "#ff0000ff");
+    assert_eq!(d["palette_name"], "red");
+    assert_eq!(d["palette_index"], 0);
+
+    // analyze の色分布に palette_index が載る
+    let data = call_ok(&client, "analyze", json!({})).await;
+    let dist = data["color_distribution"].as_array().unwrap();
+    assert!(dist.iter().all(|c| !c["palette_index"].is_null()));
+
+    // batch 内でも region.scale / quantize が使える
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "draw.pixel", "args": { "x": 6, "y": 0, "color": "#ee1100" } },
+            { "command": "quantize", "args": { "x": 6, "y": 0, "width": 1, "height": 1 } },
+            { "command": "region.scale",
+              "args": { "x": 6, "y": 0, "width": 1, "height": 1,
+                        "to_x": 6, "to_y": 5, "to_width": 2, "to_height": 2 } },
+        ] }),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 3);
+    let d = call_ok(&client, "get_pixel", json!({ "x": 7, "y": 6 })).await;
+    assert_eq!(d["color"], "#ff0000ff");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn palette_constraints_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("canvas.paint");

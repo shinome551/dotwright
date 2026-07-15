@@ -82,6 +82,8 @@ paint region move --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0   # 移動
 paint region mirror --axis h [--x --y --width --height]    # h=左右反転 v=上下反転。領域省略=全体
 paint region recolor --from-color "#ff0000" --to-color "#aa0000" [--x --y --width --height]
 paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/180/270
+paint region scale --x 0 --y 0 --width 8 --height 8 \
+    --to-x 16 --to-y 0 --to-width 4 --to-height 4   # nearest neighbor拡縮。移動元は保持
 ```
 
 - region系は移動元・移動先とも**矩形全体がキャンバス内**でなければ `OUT_OF_BOUNDS`(部分クリップしない)。
@@ -89,6 +91,9 @@ paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/
 - `mirror` / `recolor` / `rotate` の領域指定は4引数すべて指定するか、すべて省略(=レイヤー全体)。
 - `rotate` の90/270度は幅高さが入れ替わる。回転結果は元矩形の**左上起点**に置かれ、
   キャンバスに収まらなければ `OUT_OF_BOUNDS`。元矩形の残りは透明化される。
+- `scale` は任意サイズへのnearest neighbor拡縮。**移動元は残る**(copy型)ので、
+  不要なら `region move` や `draw rect --color transparent --fill` で消す。
+  宛先 `(to-x, to-y)` + `to-width`×`to-height` が収まらなければ `OUT_OF_BOUNDS`。
 
 ### 名前付きregion(semantic region)
 
@@ -141,7 +146,7 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
   "non_transparent_bbox": { "x": 5, "y": 3, "width": 22, "height": 26 },
   "transparent_ratio": 0.43,
   "color_count": 12,
-  "color_distribution": [ { "color": "#00ff00ff", "count": 120, "palette_name": "green" } ],
+  "color_distribution": [ { "color": "#00ff00ff", "count": 120, "palette_name": "green", "palette_index": 0 } ],
   "other_colors_count": 3,
   "edges": { "outline_pixels": 48, "color_boundary_pixels": 30 },
   "symmetry": {
@@ -150,7 +155,7 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
   },
   "dominant_region_count": 9,
   "dominant_regions": [
-    { "color": "#00ff00ff", "palette_name": "green", "pixel_count": 80,
+    { "color": "#00ff00ff", "palette_name": "green", "palette_index": 0, "pixel_count": 80,
       "bbox": { "x": 8, "y": 4, "width": 12, "height": 10 } }
   ]
 }
@@ -186,9 +191,15 @@ paint palette add --name skin --color "#f0c8a0"
 paint palette remove --name skin
 paint palette list
 paint palette mode [--set free|limited|locked]   # 省略時は現在値を表示
+paint quantize [--region head] [--x --y --width --height]   # パレット最近傍色へ減色
 ```
 
-登録後は描画コマンドの `--color skin` で参照できる。`analyze` の色分布にも `palette_name` が付く。
+登録後は描画コマンドの `--color skin` で参照できる。観察系(`analyze` の色分布・主要領域、
+`get pixel`)にはパレット一致色に `palette_name` と `palette_index`(登録順の位置)が付く。
+
+`quantize` は領域内(省略時はアクティブレイヤー全体)の不透明ピクセルを
+パレット最近傍色(RGB距離)へ置換する。完全透明は保持。パレットが空だとエラー。
+フリーハンドで描いた後に配色をパレットへ揃える用途に使う(lockedモードと組み合わせると再発防止になる)。
 
 パレット制約モード(配色を固定して作業したいときに使う):
 
@@ -214,7 +225,7 @@ paint batch ops.json
 ```
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `region.*`(`region.define` / `region.undefine` 含む)/
-  `layer.*` / `palette.add` / `palette.remove`。
+  `layer.*` / `palette.add` / `palette.remove` / `quantize`。
 - **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
   失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。
 - undo 履歴にはバッチ全体が**1エントリ**で乗る(`undo` 1回で全部戻る)。

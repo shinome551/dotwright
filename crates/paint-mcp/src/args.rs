@@ -201,6 +201,46 @@ pub struct RegionRotateArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct RegionScaleArgs {
+    /// 拡縮元の矩形を名前付きregionで指定する(x等の座標指定と排他)
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[serde(default)]
+    pub y: Option<i64>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    /// 配置先左上のX座標
+    pub to_x: i64,
+    /// 配置先左上のY座標
+    pub to_y: i64,
+    /// 拡縮後の幅
+    pub to_width: u32,
+    /// 拡縮後の高さ
+    pub to_height: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuantizeArgs {
+    /// 対象矩形を名前付きregionで指定する(x等の座標指定と排他。省略時はレイヤー全体)
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[serde(default)]
+    pub y: Option<i64>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetPixelArgs {
     pub x: i64,
     pub y: i64,

@@ -79,6 +79,6 @@
 - [x] grid付きpreview(ピクセル境界・座標ラベル)
 - [x] semantic region(名前付きbbox登録・参照: `region define/list/undefine`、region系+analyze/diff/previewの`--region`)
 - [x] analyze拡張(エッジ=輪郭/色境界ピクセル数・対称性=bbox中心軸の色/シルエット一致率・主要領域=同色4連結成分上位5件)
-- [ ] region scale / パレットインデックスモード・減色
+- [x] region scale(任意サイズnearest neighbor拡縮、copy型)/ quantize(パレット最近傍減色)/ 観察系へのpalette_index付与
 - [ ] 操作ログ(JSONL)出力と高レベルAPI抽出
 - [ ] スプライトシート・アニメーションフレーム管理

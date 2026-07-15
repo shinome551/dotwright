@@ -66,6 +66,8 @@ pub enum Command {
     },
     /// JSONスクリプトの操作列を一括実行する(全成功時のみ保存、単一undoエントリ)
     Batch(BatchArgs),
+    /// 不透明ピクセルをパレット最近傍色へ置換する減色(アクティブレイヤー対象)
+    Quantize(QuantizeArgs),
 }
 
 impl Command {
@@ -104,6 +106,7 @@ impl Command {
                     RegionCmd::Mirror(_) => "mirror",
                     RegionCmd::Recolor(_) => "recolor",
                     RegionCmd::Rotate(_) => "rotate",
+                    RegionCmd::Scale(_) => "scale",
                     RegionCmd::Define(_) => "define",
                     RegionCmd::List => "list",
                     RegionCmd::Undefine(_) => "undefine",
@@ -136,6 +139,7 @@ impl Command {
                 }
             ),
             Command::Batch(_) => "batch".into(),
+            Command::Quantize(_) => "quantize".into(),
         }
     }
 }
@@ -292,6 +296,8 @@ pub enum RegionCmd {
     Recolor(RegionRecolorArgs),
     /// 時計回りに回転する(領域省略時はレイヤー全体。左上起点配置)
     Rotate(RegionRotateArgs),
+    /// 矩形をnearest neighborで任意サイズに拡縮して配置する(移動元は保持)
+    Scale(RegionScaleArgs),
     /// 名前付きregionを登録する(同名は上書き。undo対象外)
     Define(RegionDefineArgs),
     /// 登録済みの名前付きregion一覧を表示する
@@ -349,6 +355,34 @@ pub struct RegionCopyArgs {
     pub to_x: i64,
     #[arg(long, allow_negative_numbers = true)]
     pub to_y: i64,
+}
+
+#[derive(Args)]
+pub struct RegionScaleArgs {
+    /// 拡縮元の矩形指定(--region か --x/--y/--width/--height)と配置先座標
+    #[command(flatten)]
+    pub target: RegionCopyArgs,
+    /// 拡縮後の幅
+    #[arg(long)]
+    pub to_width: u32,
+    /// 拡縮後の高さ
+    #[arg(long)]
+    pub to_height: u32,
+}
+
+#[derive(Args)]
+pub struct QuantizeArgs {
+    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他。省略時はレイヤー全体)
+    #[arg(long)]
+    pub region: Option<String>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: Option<i64>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: Option<i64>,
+    #[arg(long)]
+    pub width: Option<u32>,
+    #[arg(long)]
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

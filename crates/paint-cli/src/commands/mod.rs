@@ -84,6 +84,7 @@ pub fn run(cli: Cli) -> Result<Value> {
         Command::Redo(args) => cmd_undo_redo(file, args.steps, false),
         Command::Checkpoint { cmd } => cmd_checkpoint(file, cmd),
         Command::Batch(args) => cmd_batch(file, args),
+        Command::Quantize(args) => mutate(file, |p, _| cmd_quantize(p, args)),
     }
 }
 
@@ -400,9 +401,40 @@ fn cmd_region(
             let rotation = Rotation::from_degrees(args.degrees)?;
             region::rotate(project.active_layer_mut(), w, h, rotation, rect)?
         }
+        RegionCmd::Scale(args) => {
+            let src = required_rect(project, &args.target)?;
+            region::scale(
+                project.active_layer_mut(),
+                w,
+                h,
+                src,
+                args.target.to_x,
+                args.target.to_y,
+                args.to_width,
+                args.to_height,
+            )?
+        }
         RegionCmd::List => unreachable!("handled as read-only"),
     };
     Ok(changed_data(project, changed))
+}
+
+/// quantize: 領域内(省略時はレイヤー全体)の不透明ピクセルをパレット最近傍色へ減色する。
+fn cmd_quantize(project: &mut Project, args: QuantizeArgs) -> Result<Value> {
+    let rect = named_or_coords_rect(
+        project,
+        args.region.as_deref(),
+        args.x,
+        args.y,
+        args.width,
+        args.height,
+    )?;
+    let (w, h) = (project.width, project.height);
+    let palette = project.palette.clone();
+    let changed = paint_core::palette::quantize(project.active_layer_mut(), w, h, &palette, rect)?;
+    let mut data = changed_data(project, changed);
+    data["palette_size"] = json!(palette.len());
+    Ok(data)
 }
 
 fn cmd_get_pixel(project: &Project, args: GetPixelArgs) -> Result<Value> {
@@ -431,6 +463,7 @@ fn cmd_get_pixel(project: &Project, args: GetPixelArgs) -> Result<Value> {
         "target": target,
         "color": color.to_hex(),
         "palette_name": paint_core::palette::name_of(&project.palette, color),
+        "palette_index": paint_core::palette::index_of(&project.palette, color),
     }))
 }
 
@@ -635,8 +668,9 @@ fn exec_batch_op(
             "'palette.mode' is not allowed in batch",
         )),
         Command::Palette { cmd } => cmd_palette(project, cmd),
+        Command::Quantize(args) => cmd_quantize(project, args),
         _ => Err(PaintError::invalid_argument(
-            "only draw / fill / region / layer / palette commands are allowed in batch",
+            "only draw / fill / region / layer / palette / quantize commands are allowed in batch",
         )),
     }
 }

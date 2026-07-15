@@ -334,6 +334,35 @@ fn op_region_rotate(p: &mut Project, a: RegionRotateArgs) -> paint_core::Result<
     Ok(changed_data(p, changed))
 }
 
+fn op_region_scale(p: &mut Project, a: RegionScaleArgs) -> paint_core::Result<Value> {
+    let src = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?
+        .ok_or_else(|| {
+            PaintError::invalid_argument("specify region or all of x / y / width / height")
+        })?;
+    let (w, h) = (p.width, p.height);
+    let changed = region::scale(
+        p.active_layer_mut(),
+        w,
+        h,
+        src,
+        a.to_x,
+        a.to_y,
+        a.to_width,
+        a.to_height,
+    )?;
+    Ok(changed_data(p, changed))
+}
+
+fn op_quantize(p: &mut Project, a: QuantizeArgs) -> paint_core::Result<Value> {
+    let rect = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?;
+    let (w, h) = (p.width, p.height);
+    let palette = p.palette.clone();
+    let changed = paint_core::palette::quantize(p.active_layer_mut(), w, h, &palette, rect)?;
+    let mut data = changed_data(p, changed);
+    data["palette_size"] = json!(palette.len());
+    Ok(data)
+}
+
 fn op_region_define(p: &mut Project, a: RegionDefineArgs) -> paint_core::Result<Value> {
     let region = p.region_define(&a.name, a.x, a.y, a.width, a.height)?;
     Ok(json!({ "region": region }))
@@ -427,6 +456,8 @@ fn exec_batch_op(
         "region.mirror" => op_region_mirror(p, de(args)?),
         "region.recolor" => op_region_recolor(p, de(args)?, warnings),
         "region.rotate" => op_region_rotate(p, de(args)?),
+        "region.scale" => op_region_scale(p, de(args)?),
+        "quantize" => op_quantize(p, de(args)?),
         "region.define" => op_region_define(p, de(args)?),
         "region.undefine" => op_region_undefine(p, de(args)?),
         "layer.add" => op_layer_add(p, de(args)?),
@@ -440,7 +471,7 @@ fn exec_batch_op(
         "palette.remove" => op_palette_remove(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / region / layer / palette.add / palette.remove)"
+             (only draw / fill / region / layer / palette.add / palette.remove / quantize)"
         ))),
     }
 }
@@ -629,6 +660,23 @@ impl PaintServer {
     }
 
     #[tool(
+        description = "矩形領域をnearest neighborで任意サイズに拡縮し、to_x/to_yへ配置する(移動元は保持。宛先が収まらない場合はエラー)"
+    )]
+    fn region_scale(
+        &self,
+        Parameters(a): Parameters<RegionScaleArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_region_scale(p, a))
+    }
+
+    #[tool(
+        description = "領域内(省略時はレイヤー全体)の不透明ピクセルをパレット最近傍色(RGB距離)へ置換する減色。完全透明は保持"
+    )]
+    fn quantize(&self, Parameters(a): Parameters<QuantizeArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_quantize(p, a))
+    }
+
+    #[tool(
         description = "名前付きregion(意味的領域のbbox)を登録する(同名は上書き)。以後 region 引数で参照できる。undo対象外"
     )]
     fn region_define(
@@ -678,12 +726,13 @@ impl PaintServer {
                 "target": target,
                 "color": color.to_hex(),
                 "palette_name": paint_core::palette::name_of(&p.palette, color),
+                "palette_index": paint_core::palette::index_of(&p.palette, color),
             })))
         })
     }
 
     #[tool(
-        description = "構造化状態分析(bbox・透明率・色分布・輪郭/色境界ピクセル数・対称性スコア・同色連結成分上位・登録済みregion一覧)を返す。region指定でその矩形内のみ分析"
+        description = "構造化状態分析(bbox・透明率・色分布・輪郭/色境界ピクセル数・対称性スコア・同色連結成分上位・登録済みregion一覧)を返す。色にはpalette_name/palette_indexを付与。region指定でその矩形内のみ分析"
     )]
     fn analyze(&self, Parameters(a): Parameters<AnalyzeArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {

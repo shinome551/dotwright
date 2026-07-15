@@ -549,6 +549,102 @@ fn named_region_errors_and_batch() {
 }
 
 #[test]
+fn region_scale_and_quantize() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    ok(&file, &["new", "--width", "8", "--height", "8"]);
+
+    // (0,0)-(1,0) の [赤 青] を (0,2) へ 4x2 に拡大(移動元は保持)
+    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    ok(&file, &["draw", "pixel", "--x", "1", "--y", "0", "--color", "#0000ff"]);
+    let data = ok(
+        &file,
+        &["region", "scale", "--x", "0", "--y", "0", "--width", "2", "--height", "1",
+          "--to-x", "0", "--to-y", "2", "--to-width", "4", "--to-height", "2"],
+    );
+    assert_eq!(data["changed_pixels"], 8);
+    let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
+    assert_eq!(d["color"], "#ff0000ff"); // 移動元は残る
+    let d = ok(&file, &["get", "pixel", "--x", "1", "--y", "3"]);
+    assert_eq!(d["color"], "#ff0000ff");
+    let d = ok(&file, &["get", "pixel", "--x", "2", "--y", "3"]);
+    assert_eq!(d["color"], "#0000ffff");
+
+    // 名前付きregion参照 + 縮小(4x2 → 2x1)
+    ok(&file, &["region", "define", "--name", "src", "--x", "0", "--y", "2",
+                "--width", "4", "--height", "2"]);
+    let data = ok(
+        &file,
+        &["region", "scale", "--region", "src", "--to-x", "6", "--to-y", "7",
+          "--to-width", "2", "--to-height", "1"],
+    );
+    assert_eq!(data["changed_pixels"], 2);
+    let d = ok(&file, &["get", "pixel", "--x", "6", "--y", "7"]);
+    assert_eq!(d["color"], "#ff0000ff");
+    let d = ok(&file, &["get", "pixel", "--x", "7", "--y", "7"]);
+    assert_eq!(d["color"], "#0000ffff");
+
+    // 宛先が収まらない場合はエラー
+    assert_eq!(
+        err_code(&file, &["region", "scale", "--region", "src", "--to-x", "6", "--to-y", "6",
+                          "--to-width", "4", "--to-height", "4"]),
+        "OUT_OF_BOUNDS"
+    );
+
+    // quantize: パレット未登録はエラー
+    assert_eq!(err_code(&file, &["quantize"]), "INVALID_ARGUMENT");
+
+    // パレット登録後、region限定で最近傍色へ置換
+    ok(&file, &["palette", "add", "--name", "red", "--color", "#ff0000"]);
+    ok(&file, &["palette", "add", "--name", "blue", "--color", "#0000ff"]);
+    ok(&file, &["draw", "pixel", "--x", "0", "--y", "5", "--color", "#dd2211"]); // 赤寄り
+    let data = ok(&file, &["quantize", "--x", "0", "--y", "5", "--width", "1", "--height", "1"]);
+    assert_eq!(data["changed_pixels"], 1);
+    assert_eq!(data["palette_size"], 2);
+    let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "5"]);
+    assert_eq!(d["color"], "#ff0000ff");
+    assert_eq!(d["palette_name"], "red");
+    assert_eq!(d["palette_index"], 0);
+
+    // レイヤー全体のquantize: パレット一致色と透明は不変
+    ok(&file, &["draw", "pixel", "--x", "5", "--y", "5", "--color", "#2211dd"]); // 青寄り
+    let data = ok(&file, &["quantize"]);
+    assert_eq!(data["changed_pixels"], 1);
+    let d = ok(&file, &["get", "pixel", "--x", "5", "--y", "5"]);
+    assert_eq!(d["color"], "#0000ffff");
+    assert_eq!(d["palette_index"], 1);
+    let d = ok(&file, &["get", "pixel", "--x", "7", "--y", "0"]);
+    assert_eq!(d["color"], "#00000000");
+    assert_eq!(d["palette_index"], Value::Null);
+
+    // analyze の色分布・主要領域に palette_index が載る
+    let data = ok(&file, &["analyze"]);
+    let dist = data["color_distribution"].as_array().unwrap();
+    assert!(dist.iter().all(|c| !c["palette_index"].is_null()));
+    let regions = data["dominant_regions"].as_array().unwrap();
+    assert!(regions.iter().all(|r| !r["palette_index"].is_null()));
+
+    // batch 内でも region.scale / quantize が使える
+    let script = dir.path().join("ops.json");
+    std::fs::write(
+        &script,
+        serde_json::json!([
+            { "command": "draw.pixel", "args": { "x": 7, "y": 0, "color": "#ee1100" } },
+            { "command": "quantize", "args": { "x": 7, "y": 0, "width": 1, "height": 1 } },
+            { "command": "region.scale",
+              "args": { "x": 7, "y": 0, "width": 1, "height": 1,
+                        "to_x": 6, "to_y": 1, "to_width": 2, "to_height": 2 } }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let data = ok(&file, &["batch", script.to_str().unwrap()]);
+    assert_eq!(data["operations_applied"], 3);
+    let d = ok(&file, &["get", "pixel", "--x", "6", "--y", "2"]);
+    assert_eq!(d["color"], "#ff0000ff");
+}
+
+#[test]
 fn preview_default_scale() {
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("c.paint");

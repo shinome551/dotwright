@@ -286,6 +286,7 @@ enum PixelDelta {
 | `paint region move` | `--x --y --width --height --to-x --to-y` | 矩形を移動。移動元は透明化、移動先は上書き |
 | `paint region mirror` | `--axis h\|v [--x --y --width --height]` | 領域省略時はレイヤー全体を反転 |
 | `paint region recolor` | `--from-color --to-color [--x --y --width --height]` | 領域内(省略時はレイヤー全体)で `from-color` に完全一致するピクセルを `to-color` へ置換 |
+| `paint region scale` | `--x --y --width --height --to-x --to-y --to-width --to-height` | 矩形をnearest neighborで任意サイズに拡縮し `(to-x, to-y)` 起点に配置。移動元は保持(copy型)。宛先矩形が収まらない場合は `OUT_OF_BOUNDS` |
 
 境界ポリシー: region系コマンドは移動元・移動先とも矩形全体がキャンバス内に収まらない場合 `OUT_OF_BOUNDS` エラー(部分クリップしない。エージェントに座標間違いを明示するため)。
 
@@ -306,6 +307,7 @@ enum PixelDelta {
 | `paint palette add` | `--name --color` |
 | `paint palette remove` | `--name` |
 | `paint palette list` | – |
+| `paint quantize` | `[--region <name>] [--x --y --width --height]` | 領域内(省略時はアクティブレイヤー全体)の不透明ピクセルをパレット最近傍色(RGBユークリッド距離、同距離は登録順先勝ち)へ置換する減色。完全透明(a=0)は保持。パレットが空なら `INVALID_ARGUMENT` |
 
 #### history
 
@@ -347,7 +349,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
     "transparent_ratio": 0.43,
     "color_count": 12,
     "color_distribution": [
-      { "color": "#00ff00ff", "count": 120, "palette_name": "green" }
+      { "color": "#00ff00ff", "count": 120, "palette_name": "green", "palette_index": 0 }
     ],
     "other_colors_count": 3,
     "edges": { "outline_pixels": 48, "color_boundary_pixels": 30 },
@@ -357,7 +359,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
     },
     "dominant_region_count": 9,
     "dominant_regions": [
-      { "color": "#00ff00ff", "palette_name": "green", "pixel_count": 80,
+      { "color": "#00ff00ff", "palette_name": "green", "palette_index": 0, "pixel_count": 80,
         "bbox": { "x": 8, "y": 4, "width": 12, "height": 10 } }
     ]
   }
@@ -367,7 +369,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 * `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を対象とする(`target` に反映)。
 * 全ピクセル透明の場合 `non_transparent_bbox` は `null`。
 * `color_distribution` は透明(a=0)を除き出現数降順で上位N件(`--top-colors`、既定16)。溢れた色数は `other_colors_count` に集約。RGBA自由描画では色種が発散しうるため上限を設ける。
-* パレット登録色と一致する場合は `palette_name` を付す(`dominant_regions` も同様)。
+* パレット登録色と一致する場合は `palette_name` と `palette_index`(パレット登録順の位置)を付す(`dominant_regions`・`get pixel` も同様。未登録色は `null`)。
 * `edges`: `outline_pixels` = 透明または分析範囲外に4近傍で接する不透明ピクセル数(シルエット輪郭)、`color_boundary_pixels` = 異なる色の不透明ピクセルに接する不透明ピクセル数(色境界)。両方に該当するピクセルは両方に数える。
 * `symmetry`: 不透明領域bboxの中心軸基準の対称性スコア(0〜1)。`color` は完全色一致率(透明同士は一致扱い)、`silhouette` は不透明/透明パターンの一致率。全透明時は `null`。
 * `dominant_regions`: 同色4連結成分をピクセル数降順で上位5件(同数時は走査順で決定的)。総数は `dominant_region_count`。bboxはキャンバス絶対座標。
@@ -405,7 +407,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 * **rect**: `--fill` なしは1px枠。幅・高さ1以上。キャンバス外にはみ出す部分はクリップ(エラーにしない)。ただし始点自体が完全に範囲外ならエラーでなく `changed_pixels: 0`。
 * **flood fill**: 4連結・スキャンライン方式。開始点が範囲外の場合のみ `OUT_OF_BOUNDS`。
 * **pixel / get pixel**: 範囲外は `OUT_OF_BOUNDS` エラー(座標間違いをエージェントに明示的に伝える)。
-* **region系(copy/move/mirror/recolor)**: §3.2の境界ポリシー(全体がキャンバス内でなければ `OUT_OF_BOUNDS`)。moveは「複製→移動元矩形を透明化」の順で実装し、重なりも正しく処理する。
+* **region系(copy/move/mirror/recolor/scale)**: §3.2の境界ポリシー(全体がキャンバス内でなければ `OUT_OF_BOUNDS`)。moveは「複製→移動元矩形を透明化」の順で実装し、重なりも正しく処理する。scaleは移動元を事前バッファに読んでから書くため自己重なりも安全。
 * **合成(export/preview/merge/analyze/diff)**: 下層から順に、`visible=true` のレイヤーを opacity を乗じたalpha overで合成。背景は透明(PNGはRGBAで出力)。
 * **拡大**: nearest neighbor、整数倍率のみ。
 
@@ -447,8 +449,9 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 5. **grid付きpreview**(spec §9.3、実装済み): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。セルは scale×scale のまま保ち、セル間と外周に1pxのグリッド線を挿入する(色情報は欠けない)。上端・左端の余白に3x5ビットマップ数字で座標ラベルを描き、重なる場合は2冪間隔で間引く(ラベル位置の線は濃色)。既定scaleは通常previewの既定と8の大きい方(出力長辺16384pxに収まるよう減少)。MCPの `preview` ツールも `grid` パラメータで同機能。
 6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
 7. **analyze拡張**(実装済み): エッジ情報(輪郭=透明隣接・色境界=異色隣接の不透明ピクセル数)、対称性(不透明bbox中心軸基準の色一致率・シルエット一致率、左右/上下)、主要領域推定(同色4連結成分のピクセル数上位5件、色・bbox・palette_name付き)。analyze出力に常時含める(§3.4)。`--region` 指定時はregion内に限定。
-8. **region scale**、パレットインデックスモード・減色、スプライトシート、アニメーションフレーム(spec §14)。
-9. **操作ログ出力**: 全コマンドをJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。
+8. **region scale / 減色・パレットインデックス**(実装済み): `region scale` = nearest neighborの任意サイズ拡縮(copy型・移動元保持)。`quantize` = パレット最近傍色(RGB距離)への減色、完全透明は保持。パレットインデックスは観察系(analyzeの色分布・主要領域、get pixel)へ `palette_index` として常時付与。いずれもMCPツール(`region_scale` / `quantize`)とbatch(`region.scale` / `quantize`)でも利用可能。
+9. スプライトシート、アニメーションフレーム(spec §14)。
+10. **操作ログ出力**: 全コマンドをJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。
 
 ---
 
@@ -473,6 +476,6 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 | batch script | Phase 2 | 単一undoエントリ・全成功時のみ保存として設計済み(§6) |
 | palette制約モード | Phase 2 | limited=警告 / locked=エラーと具体化(§6) |
 | region rotate | Phase 2 | 非正方領域の90/270度時の配置規則を定義(§6) |
-| region scale | 将来 | 提案通り |
+| region scale | **実装済み** | 任意サイズ指定(`--to-width/--to-height`)のnearest neighbor拡縮に拡張。copy型で移動元保持(§6) |
 | semantic region | Phase 3 | 提案通り(自動認識なし) |
 | MCP状態保持型 | 採用 | 既存の後続フェーズ方針と一致 |
