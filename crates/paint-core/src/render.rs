@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::canvas::Layer;
 use crate::color::Color;
 use crate::error::{PaintError, Result};
@@ -134,6 +136,127 @@ pub fn preview_png(
     let scaled = scale_pixels(&view, w, h, scale);
     write_png(path, &scaled, w * scale, h * scale)?;
     Ok((w * scale, h * scale, scale))
+}
+
+/// スプライトシートの配置情報。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct SheetLayout {
+    pub frame_count: usize,
+    pub columns: u32,
+    pub rows: u32,
+    /// 出力画像サイズ(scale適用後)。
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+}
+
+/// 全フレームの合成結果を左上から行優先で並べたスプライトシートを作る。
+/// `columns` 省略時は全フレーム横一列。フレーム数を超える `columns` は切り詰める。
+/// 端数セルは透明のまま。
+pub fn sheet_pixels(project: &Project, columns: Option<u32>) -> Result<(Vec<Color>, u32, u32)> {
+    let frame_count = project.frames.len() as u32;
+    let columns = match columns {
+        Some(0) => return Err(PaintError::invalid_argument("columns must be >= 1")),
+        Some(c) => c.min(frame_count),
+        None => frame_count,
+    };
+    let rows = frame_count.div_ceil(columns);
+    let (fw, fh) = (project.width, project.height);
+    let (sheet_w, sheet_h) = (fw * columns, fh * rows);
+    let mut out = vec![Color::TRANSPARENT; (sheet_w as u64 * sheet_h as u64) as usize];
+    for (i, frame) in project.frames.iter().enumerate() {
+        let composed = composite_layers(&frame.layers, fw, fh);
+        let (cell_x, cell_y) = (i as u32 % columns, i as u32 / columns);
+        for y in 0..fh as usize {
+            let src = y * fw as usize;
+            let dst = (cell_y as usize * fh as usize + y) * sheet_w as usize
+                + cell_x as usize * fw as usize;
+            out[dst..dst + fw as usize].copy_from_slice(&composed[src..src + fw as usize]);
+        }
+    }
+    Ok((out, columns, rows))
+}
+
+/// スプライトシートを PNG 出力する。
+pub fn sheet_export_png(
+    project: &Project,
+    path: &Path,
+    columns: Option<u32>,
+    scale: Option<u32>,
+) -> Result<SheetLayout> {
+    let (bytes, layout) = sheet_encode_png(project, columns, scale)?;
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, bytes)?;
+    Ok(layout)
+}
+
+/// スプライトシートを PNG バイト列にエンコードする(MCPのbase64返却用)。
+pub fn sheet_encode_png(
+    project: &Project,
+    columns: Option<u32>,
+    scale: Option<u32>,
+) -> Result<(Vec<u8>, SheetLayout)> {
+    let (pixels, columns, rows) = sheet_pixels(project, columns)?;
+    let (sheet_w, sheet_h) = (project.width * columns, project.height * rows);
+    let scale = validate_scale(sheet_w, sheet_h, scale.unwrap_or(1))?;
+    let scaled = scale_pixels(&pixels, sheet_w, sheet_h, scale);
+    let (w, h) = (sheet_w * scale, sheet_h * scale);
+    let bytes = encode_png(&scaled, w, h)?;
+    Ok((
+        bytes,
+        SheetLayout {
+            frame_count: project.frames.len(),
+            columns,
+            rows,
+            width: w,
+            height: h,
+            scale,
+        },
+    ))
+}
+
+/// 全フレームを APNG として書き出す。フレームごとの duration_ms を反映する。
+/// `loops` は再生回数(0 = 無限ループ)。出力サイズを返す。
+pub fn animate_export_png(
+    project: &Project,
+    path: &Path,
+    scale: Option<u32>,
+    loops: u32,
+) -> Result<(u32, u32)> {
+    let scale = validate_scale(project.width, project.height, scale.unwrap_or(1))?;
+    let (w, h) = (project.width * scale, project.height * scale);
+    let apng_err = |e: png::EncodingError| {
+        PaintError::invalid_argument(format!("apng encode failed: {e}"))
+    };
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .set_animated(project.frames.len() as u32, loops)
+        .map_err(apng_err)?;
+    let mut writer = encoder.write_header().map_err(apng_err)?;
+    for frame in &project.frames {
+        // fcTL の delay は秒の分数。duration_ms は u16::MAX 以下を保証済み。
+        writer
+            .set_frame_delay(frame.duration_ms as u16, 1000)
+            .map_err(apng_err)?;
+        let composed = composite_layers(&frame.layers, project.width, project.height);
+        let scaled = scale_pixels(&composed, project.width, project.height, scale);
+        let mut raw = Vec::with_capacity(scaled.len() * 4);
+        for p in &scaled {
+            raw.extend_from_slice(&[p.r, p.g, p.b, p.a]);
+        }
+        writer.write_image_data(&raw).map_err(apng_err)?;
+    }
+    writer.finish().map_err(apng_err)?;
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, out)?;
+    Ok((w, h))
 }
 
 /// PNG を出力する全コマンド(export / preview / diff)共通の scale 検証。
@@ -298,6 +421,81 @@ mod tests {
         let (w, h, scale) = preview_png(&p, &path, None, Some("part")).unwrap();
         assert_eq!(scale, 64); // 4*64=256
         assert_eq!((w, h), (256, 256));
+    }
+
+    #[test]
+    fn sheet_lays_frames_row_major() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sheet.png");
+        let mut p = Project::new(2, 1, None).unwrap();
+        p.layers[0].pixels[0] = R; // frame 0
+        p.frame_add(None, None, None).unwrap();
+        p.layers[0].pixels[0] = B; // frame 1
+        p.frame_add(None, None, None).unwrap(); // frame 2 (透明)
+        // 2列 → 2行、最終セルは空き(透明)
+        let layout = sheet_export_png(&p, &path, Some(2), None).unwrap();
+        assert_eq!(layout.frame_count, 3);
+        assert_eq!((layout.columns, layout.rows), (2, 2));
+        assert_eq!((layout.width, layout.height), (4, 2));
+        let (w, h, pixels) = read_png(&path);
+        assert_eq!((w, h), (4, 2));
+        assert_eq!(pixels[0], R); // frame 0 左上
+        assert_eq!(pixels[2], B); // frame 1 左上
+        assert_eq!(pixels[4], T); // frame 2 左上(2行目)
+        assert_eq!(pixels[6], T); // 空きセル
+    }
+
+    #[test]
+    fn sheet_defaults_to_single_row_and_clamps_columns() {
+        let mut p = Project::new(2, 1, None).unwrap();
+        p.frame_add(None, None, None).unwrap();
+        let (_, columns, rows) = sheet_pixels(&p, None).unwrap();
+        assert_eq!((columns, rows), (2, 1));
+        let (_, columns, rows) = sheet_pixels(&p, Some(10)).unwrap();
+        assert_eq!((columns, rows), (2, 1)); // フレーム数へ切り詰め
+        assert_eq!(
+            sheet_pixels(&p, Some(0)).unwrap_err().code(),
+            "INVALID_ARGUMENT"
+        );
+    }
+
+    #[test]
+    fn sheet_scale_applies_to_whole_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sheet-scaled.png");
+        let mut p = Project::new(2, 2, None).unwrap();
+        p.frame_add(None, None, None).unwrap();
+        let layout = sheet_export_png(&p, &path, None, Some(3)).unwrap();
+        assert_eq!((layout.width, layout.height), (12, 6));
+        assert_eq!(layout.scale, 3);
+    }
+
+    #[test]
+    fn apng_holds_all_frames_with_delay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("anim.png");
+        let mut p = Project::new(2, 1, None).unwrap();
+        p.layers[0].pixels[0] = R;
+        p.frame_add(None, None, Some(200)).unwrap();
+        p.layers[0].pixels[0] = B;
+        let (w, h) = animate_export_png(&p, &path, Some(2), 0).unwrap();
+        assert_eq!((w, h), (4, 2));
+        // デコードして2フレーム・delay・ピクセルを確認する
+        let decoder = png::Decoder::new(std::fs::File::open(&path).unwrap());
+        let mut reader = decoder.read_info().unwrap();
+        let actl = reader.info().animation_control.expect("animated png");
+        assert_eq!(actl.num_frames, 2);
+        assert_eq!(actl.num_plays, 0); // 無限ループ
+        let mut buf = vec![0; reader.output_buffer_size()];
+        reader.next_frame(&mut buf).unwrap();
+        assert_eq!(&buf[0..4], &[255, 0, 0, 255]); // frame 0 = R
+        let fctl = reader.info().frame_control.expect("frame control");
+        assert_eq!(fctl.delay_num, 100); // frame 0 は既定 100ms
+        assert_eq!(fctl.delay_den, 1000);
+        reader.next_frame(&mut buf).unwrap();
+        assert_eq!(&buf[0..4], &[0, 0, 255, 255]); // frame 1 = B
+        let fctl = reader.info().frame_control.expect("frame control");
+        assert_eq!(fctl.delay_num, 200);
     }
 
     #[test]

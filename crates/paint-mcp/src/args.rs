@@ -353,3 +353,70 @@ pub struct BatchOpSpec {
     #[serde(default)]
     pub args: serde_json::Map<String, serde_json::Value>,
 }
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameAddArgs {
+    /// 挿入位置(0起点。省略時は末尾)
+    #[serde(default)]
+    pub index: Option<usize>,
+    /// 指定フレームの完全な複製(ピクセル込み)を作る
+    #[serde(default)]
+    pub copy_from: Option<usize>,
+    /// 表示時間ミリ秒(省略時は複製元/アクティブフレームの値を引き継ぐ)
+    #[serde(default)]
+    pub duration_ms: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameIndexArgs {
+    /// フレーム番号(0起点)
+    pub index: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameMoveArgs {
+    /// 移動するフレーム番号(0起点)
+    pub index: usize,
+    /// 移動先の番号
+    pub to: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameDurationArgs {
+    /// 表示時間(ミリ秒、1〜65535)
+    pub ms: u32,
+    /// 対象フレーム番号(省略時はアクティブフレーム)
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SheetExportArgs {
+    /// 出力先PNGパス(省略時はファイル出力せずbase64画像で返す)
+    #[serde(default)]
+    pub output: Option<String>,
+    /// 1行あたりのフレーム数(省略時は全フレーム横一列)
+    #[serde(default)]
+    pub columns: Option<u32>,
+    /// 拡大倍率(省略時は1)
+    #[serde(default)]
+    pub scale: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnimateExportArgs {
+    /// 出力先APNGパス
+    pub output: String,
+    /// 拡大倍率(省略時は1)
+    #[serde(default)]
+    pub scale: Option<u32>,
+    /// 再生回数(省略時は0=無限ループ)
+    #[serde(default)]
+    pub loops: Option<u32>,
+}

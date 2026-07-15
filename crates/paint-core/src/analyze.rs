@@ -85,6 +85,9 @@ pub struct AnalyzeData {
     /// 分析対象を絞った名前付きregion(--region 指定時のみ)。座標は絶対座標。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<NamedRegion>,
+    /// 分析対象はアクティブフレーム(のレイヤー/合成結果)
+    pub active_frame: usize,
+    pub frame_count: usize,
     pub active_layer: String,
     pub layers: Vec<LayerInfo>,
     /// 登録済みの名前付きregion一覧
@@ -366,6 +369,8 @@ pub fn analyze(
         },
         target,
         region: named,
+        active_frame: project.active_frame_index(),
+        frame_count: project.frames.len(),
         active_layer: project.active_layer_ref().name.clone(),
         layers: layer_infos(project),
         regions: project.regions.clone(),

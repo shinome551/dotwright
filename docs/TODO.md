@@ -81,4 +81,4 @@
 - [x] analyze拡張(エッジ=輪郭/色境界ピクセル数・対称性=bbox中心軸の色/シルエット一致率・主要領域=同色4連結成分上位5件)
 - [x] region scale(任意サイズnearest neighbor拡縮、copy型)/ quantize(パレット最近傍減色)/ 観察系へのpalette_index付与
 - [x] 操作ログ(JSONL)出力と高レベルAPI抽出(`<project>.log.jsonl` へ全コマンド常時記録、batchは操作単位+batch_id、MCPも記録、`paint log analyze` で頻度・頻出シーケンス集計)
-- [ ] スプライトシート・アニメーションフレーム管理
+- [x] スプライトシート・アニメーションフレーム管理(フレーム=独立レイヤースタック、format_version 3、`frame add/select/list/remove/move/duration`、`sheet export`(--columns折返し)、`animate export`(APNG・duration_ms反映)、MCPツール+batch対応)

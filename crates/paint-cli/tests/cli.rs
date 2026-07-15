@@ -778,3 +778,98 @@ fn log_analyze_sequences_and_errors() {
         "INVALID_ARGUMENT"
     );
 }
+
+/// フレームワークフロー: frame add → 描画 → sheet/animate export → undo
+#[test]
+fn frame_workflow_with_sheet_and_apng() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("canvas.paint");
+
+    ok(&file, &["new", "--width", "2", "--height", "1"]);
+    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+
+    // フレーム追加(構造引き継ぎ・透明)→ 2枚目に別色を描く
+    let data = ok(&file, &["frame", "add", "--duration-ms", "200"]);
+    assert_eq!(data["frame"], 1);
+    assert_eq!(data["frame_count"], 2);
+    assert_eq!(data["duration_ms"], 200);
+    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#0000ff"]);
+
+    // frame list と info にフレーム情報が載る
+    let data = ok(&file, &["frame", "list"]);
+    assert_eq!(data["active_frame"], 1);
+    let frames = data["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["duration_ms"], 100);
+    assert_eq!(frames[1]["duration_ms"], 200);
+    let info = ok(&file, &["info"]);
+    assert_eq!(info["frame_count"], 2);
+
+    // analyze はアクティブフレームを対象にする
+    let data = ok(&file, &["analyze"]);
+    assert_eq!(data["active_frame"], 1);
+    assert_eq!(data["frame_count"], 2);
+    assert_eq!(data["color_distribution"][0]["color"], "#0000ffff");
+
+    // sheet export: 2フレーム横一列
+    let sheet = dir.path().join("sheet.png");
+    let data = ok(&file, &["sheet", "export", "--output", sheet.to_str().unwrap()]);
+    assert_eq!(data["columns"], 2);
+    assert_eq!(data["rows"], 1);
+    let (w, h, pixels) = read_png(&sheet);
+    assert_eq!((w, h), (4, 1));
+    assert_eq!(pixels[0], [255, 0, 0, 255]); // frame 0
+    assert_eq!(pixels[2], [0, 0, 255, 255]); // frame 1
+
+    // animate export: APNG(先頭フレームのIDATのみデコード確認)
+    let apng = dir.path().join("anim.png");
+    let data = ok(&file, &["animate", "export", "--output", apng.to_str().unwrap()]);
+    assert_eq!(data["frame_count"], 2);
+    let (w, h, pixels) = read_png(&apng);
+    assert_eq!((w, h), (2, 1));
+    assert_eq!(pixels[0], [255, 0, 0, 255]);
+
+    // frame select して get pixel がフレームを追従する
+    ok(&file, &["frame", "select", "--index", "0"]);
+    let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
+    assert_eq!(data["color"], "#ff0000ff");
+
+    // undo で frame select → 描画 → frame add の順に巻き戻る
+    ok(&file, &["undo", "--steps", "3"]);
+    let data = ok(&file, &["frame", "list"]);
+    assert_eq!(data["frames"].as_array().unwrap().len(), 1);
+
+    // エラー系: 最後の1枚は削除不可、範囲外 index
+    assert_eq!(err_code(&file, &["frame", "remove", "--index", "0"]), "INVALID_ARGUMENT");
+    assert_eq!(err_code(&file, &["frame", "select", "--index", "5"]), "INVALID_ARGUMENT");
+}
+
+/// batch 内での frame 操作
+#[test]
+fn batch_supports_frame_commands() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("canvas.paint");
+    ok(&file, &["new", "--width", "2", "--height", "1"]);
+
+    let script = dir.path().join("script.json");
+    std::fs::write(
+        &script,
+        serde_json::json!([
+            { "command": "draw.pixel", "args": { "x": 0, "y": 0, "color": "#ff0000" } },
+            { "command": "frame.add", "args": { "duration_ms": 150 } },
+            { "command": "draw.pixel", "args": { "x": 1, "y": 0, "color": "#00ff00" } }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let data = ok(&file, &["batch", script.to_str().unwrap()]);
+    assert_eq!(data["operations_applied"], 3);
+
+    let data = ok(&file, &["frame", "list"]);
+    assert_eq!(data["frames"].as_array().unwrap().len(), 2);
+    assert_eq!(data["active_frame"], 1);
+    // batch 全体が1エントリなので undo 1回で全部戻る
+    ok(&file, &["undo"]);
+    let data = ok(&file, &["frame", "list"]);
+    assert_eq!(data["frames"].as_array().unwrap().len(), 1);
+}

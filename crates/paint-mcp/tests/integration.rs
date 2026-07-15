@@ -524,3 +524,69 @@ async fn operation_log_records_tool_calls() {
     assert!(lines[4]["batch_id"].is_string());
     assert_eq!(lines[3]["batch_id"], lines[4]["batch_id"]);
 }
+
+#[tokio::test]
+async fn frame_tools_and_sheet_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    call_ok(&client, "new", json!({ "width": 2, "height": 1 })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "#ff0000" }),
+    )
+    .await;
+
+    // フレーム追加 → 2枚目に描画 → 一覧確認
+    let data = call_ok(&client, "frame_add", json!({ "duration_ms": 200 })).await;
+    assert_eq!(data["frame"], 1);
+    assert_eq!(data["frame_count"], 2);
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "#0000ff" }),
+    )
+    .await;
+    let data = call_ok(&client, "frame_list", json!({})).await;
+    assert_eq!(data["active_frame"], 1);
+    assert_eq!(data["frames"].as_array().unwrap().len(), 2);
+
+    // sheet_export は output 省略時に base64 PNG を返す
+    let result = call(&client, "sheet_export", json!({})).await;
+    assert_eq!(result.is_error, Some(false), "{result:?}");
+    let data = result.structured_content.clone().expect("structured");
+    assert_eq!(data["columns"], 2);
+    decode_png_content(&result);
+
+    // animate_export はAPNGファイルを出力する
+    let apng = dir.path().join("anim.png");
+    let data = call_ok(
+        &client,
+        "animate_export",
+        json!({ "output": apng.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["frame_count"], 2);
+    assert!(apng.exists());
+
+    // batch 内の frame.* も使える
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "frame.select", "args": { "index": 0 } },
+            { "command": "frame.duration", "args": { "ms": 50 } }
+        ]}),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 2);
+
+    // エラー系: 範囲外 index
+    assert_eq!(
+        call_err(&client, "frame_select", json!({ "index": 9 })).await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}

@@ -123,6 +123,7 @@ pub struct DiffResult {
 }
 
 /// checkpoint 保存時と現在の可視レイヤー合成結果を比較する。
+/// 比較対象は双方とも「それぞれの時点のアクティブフレーム」の合成結果。
 /// `region` 指定時は名前付きregionの矩形内だけを比較し、bboxは絶対座標で返す。
 pub fn diff_from_checkpoint(
     project: &Project,
@@ -131,7 +132,11 @@ pub fn diff_from_checkpoint(
 ) -> Result<DiffResult> {
     let rect = project.resolve_region(region)?;
     let snap = project.checkpoint(checkpoint)?;
-    let mut before = render::composite_layers(&snap.layers, project.width, project.height);
+    let mut before = render::composite_layers(
+        &snap.active_frame_ref().layers,
+        project.width,
+        project.height,
+    );
     let mut after = render::composite(project);
     let (width, height) = match rect {
         Some(r) => {

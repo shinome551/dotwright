@@ -64,6 +64,21 @@ pub enum Command {
         #[command(subcommand)]
         cmd: CheckpointCmd,
     },
+    /// アニメーションフレーム操作
+    Frame {
+        #[command(subcommand)]
+        cmd: FrameCmd,
+    },
+    /// スプライトシート出力
+    Sheet {
+        #[command(subcommand)]
+        cmd: SheetCmd,
+    },
+    /// アニメーション(APNG)出力
+    Animate {
+        #[command(subcommand)]
+        cmd: AnimateCmd,
+    },
     /// JSONスクリプトの操作列を一括実行する(全成功時のみ保存、単一undoエントリ)
     Batch(BatchArgs),
     /// 不透明ピクセルをパレット最近傍色へ置換する減色(アクティブレイヤー対象)
@@ -143,6 +158,23 @@ impl Command {
                     CheckpointCmd::List => "list",
                 }
             ),
+            Command::Frame { cmd } => format!(
+                "frame.{}",
+                match cmd {
+                    FrameCmd::Add(_) => "add",
+                    FrameCmd::Select(_) => "select",
+                    FrameCmd::List => "list",
+                    FrameCmd::Remove(_) => "remove",
+                    FrameCmd::Move(_) => "move",
+                    FrameCmd::Duration(_) => "duration",
+                }
+            ),
+            Command::Sheet { cmd } => match cmd {
+                SheetCmd::Export(_) => "sheet.export".into(),
+            },
+            Command::Animate { cmd } => match cmd {
+                AnimateCmd::Export(_) => "animate.export".into(),
+            },
             Command::Batch(_) => "batch".into(),
             Command::Quantize(_) => "quantize".into(),
             Command::Log { cmd } => match cmd {
@@ -206,6 +238,15 @@ impl Command {
                 CheckpointCmd::Save(a) | CheckpointCmd::Restore(a) => v(a),
                 CheckpointCmd::List => empty(),
             },
+            Command::Frame { cmd } => match cmd {
+                FrameCmd::Add(a) => v(a),
+                FrameCmd::Select(a) | FrameCmd::Remove(a) => v(a),
+                FrameCmd::Move(a) => v(a),
+                FrameCmd::Duration(a) => v(a),
+                FrameCmd::List => empty(),
+            },
+            Command::Sheet { cmd: SheetCmd::Export(a) } => v(a),
+            Command::Animate { cmd: AnimateCmd::Export(a) } => v(a),
             Command::Batch(a) => v(a),
             Command::Quantize(a) => v(a),
             Command::Log { cmd } => match cmd {
@@ -628,6 +669,98 @@ pub struct BatchArgs {
 pub struct BatchOp {
     #[command(subcommand)]
     pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum FrameCmd {
+    /// フレームを追加してアクティブにする(既定は末尾。レイヤー構造を引き継ぎ全面透明)
+    Add(FrameAddArgs),
+    /// アクティブフレームを切り替える
+    Select(FrameIndexArgs),
+    /// フレーム一覧(index・duration・レイヤー数)を表示する
+    List,
+    /// フレームを削除する(最後の1枚は削除不可)
+    Remove(FrameIndexArgs),
+    /// フレームを並べ替える
+    Move(FrameMoveArgs),
+    /// 表示時間(ミリ秒)を変更する
+    Duration(FrameDurationArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct FrameAddArgs {
+    /// 挿入位置(0起点。省略時は末尾)
+    #[arg(long)]
+    pub index: Option<usize>,
+    /// 指定フレームの完全な複製(ピクセル込み)を作る
+    #[arg(long)]
+    pub copy_from: Option<usize>,
+    /// 表示時間ミリ秒(省略時は複製元/アクティブフレームの値を引き継ぐ)
+    #[arg(long)]
+    pub duration_ms: Option<u32>,
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct FrameIndexArgs {
+    /// フレーム番号(0起点)
+    #[arg(long)]
+    pub index: usize,
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct FrameMoveArgs {
+    /// 移動するフレーム番号(0起点)
+    #[arg(long)]
+    pub index: usize,
+    /// 移動先の番号
+    #[arg(long)]
+    pub to: usize,
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct FrameDurationArgs {
+    /// 表示時間(ミリ秒、1〜65535)
+    #[arg(long)]
+    pub ms: u32,
+    /// 対象フレーム番号(省略時はアクティブフレーム)
+    #[arg(long)]
+    pub index: Option<usize>,
+}
+
+#[derive(Subcommand)]
+pub enum SheetCmd {
+    /// 全フレームを1枚のスプライトシートPNGへ出力する
+    Export(SheetExportArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct SheetExportArgs {
+    #[arg(long)]
+    pub output: PathBuf,
+    /// 1行あたりのフレーム数(省略時は全フレーム横一列)
+    #[arg(long)]
+    pub columns: Option<u32>,
+    /// 拡大倍率(省略時は1)
+    #[arg(long)]
+    pub scale: Option<u32>,
+}
+
+#[derive(Subcommand)]
+pub enum AnimateCmd {
+    /// 全フレームをAPNG(アニメーションPNG)へ出力する
+    Export(AnimateExportArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct AnimateExportArgs {
+    #[arg(long)]
+    pub output: PathBuf,
+    /// 拡大倍率(省略時は1)
+    #[arg(long)]
+    pub scale: Option<u32>,
+    /// 再生回数(省略時は0=無限ループ)
+    #[arg(long, default_value_t = 0)]
+    pub loops: u32,
 }
 
 #[derive(Subcommand)]

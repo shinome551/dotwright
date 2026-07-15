@@ -8,6 +8,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **JSON固定出力**: 成功・失敗ともに stdout へ JSON(`ok` / `error.code`)。exit 0 / 1
 - **プロジェクトファイル方式**: 状態は単一の `.paint` ファイル(JSON、ピクセルはdeflate+base64)に保存
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
+- **アニメーション**: フレームごとに独立したレイヤースタック。スプライトシートPNG・APNG出力
 - **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 - **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録。`log analyze` で高レベルAPI候補となる頻出操作列を集計
@@ -58,6 +59,7 @@ paint export --output final.png --scale 8
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview` |
 | palette | `palette add / remove / list / mode`, `quantize`(パレット最近傍減色) |
+| frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
 | batch | `batch <script.json>`(一括実行・単一undoエントリ) |
 | log | `log analyze`(操作ログの頻度・頻出シーケンス集計) |

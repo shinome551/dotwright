@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::canvas::{Layer, LayerId};
 use crate::color::Color;
 use crate::error::{PaintError, Result};
+use crate::frame::{Frame, FrameId};
 use crate::palette::PaletteEntry;
 use crate::project::Project;
 
@@ -15,9 +16,19 @@ pub const DEFAULT_HISTORY_LIMIT: usize = 50;
 /// あるため、undo/redo と違い差分化しない。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
-    pub layers: Vec<Layer>,
-    pub active_layer: LayerId,
+    pub frames: Vec<Frame>,
+    pub active_frame: FrameId,
     pub palette: Vec<PaletteEntry>,
+}
+
+impl Snapshot {
+    /// スナップショット側のアクティブフレーム(diff の比較対象)。
+    pub fn active_frame_ref(&self) -> &Frame {
+        self.frames
+            .iter()
+            .find(|f| f.id == self.active_frame)
+            .expect("snapshot active frame must exist")
+    }
 }
 
 /// 変更されたフィールドの両方向の値。undo は before、redo は after を適用する。
@@ -112,12 +123,42 @@ pub enum LayersDelta {
     Replace { before: Vec<Layer>, after: Vec<Layer> },
 }
 
+/// フレーム1枚に対する変更。id で対応付ける。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameChange {
+    /// 操作で追加された(undo: id で削除 / redo: index へ挿入)。
+    Added { index: usize, frame: Frame },
+    /// 操作で削除された(undo: index へ挿入 / redo: id で削除)。
+    Removed { index: usize, frame: Frame },
+    /// 同一 id フレームの属性・レイヤー変更。
+    Modified {
+        id: FrameId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<FieldChange<u32>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_layer: Option<FieldChange<LayerId>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layers: Option<LayersDelta>,
+    },
+}
+
+/// フレーム列全体の差分。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum FramesDelta {
+    /// フレーム単位の変更列(空 = フレーム変更なし)。
+    Patch { changes: Vec<FrameChange> },
+    /// 両側に存在するフレームの相対順序が変わった場合(frame move)のフォールバック。
+    Replace { before: Vec<Frame>, after: Vec<Frame> },
+}
+
 /// 1操作分の可逆差分。undo は before 側、redo は after 側を適用する。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HistoryEntry {
-    pub layers: LayersDelta,
+    pub frames: FramesDelta,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_layer: Option<FieldChange<LayerId>>,
+    pub active_frame: Option<FieldChange<FrameId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<FieldChange<Vec<PaletteEntry>>>,
 }
@@ -126,10 +167,10 @@ impl HistoryEntry {
     /// 操作前スナップショットと操作後の現在状態から差分を計算する。
     pub fn diff(before: &Snapshot, after: &Project) -> HistoryEntry {
         HistoryEntry {
-            layers: diff_layers(&before.layers, &after.layers),
-            active_layer: (before.active_layer != after.active_layer).then_some(FieldChange {
-                before: before.active_layer,
-                after: after.active_layer,
+            frames: diff_frames(&before.frames, &after.frames),
+            active_frame: (before.active_frame != after.active_frame).then_some(FieldChange {
+                before: before.active_frame,
+                after: after.active_frame,
             }),
             palette: (before.palette != after.palette).then(|| FieldChange {
                 before: before.palette.clone(),
@@ -137,6 +178,49 @@ impl HistoryEntry {
             }),
         }
     }
+}
+
+fn diff_frames(before: &[Frame], after: &[Frame]) -> FramesDelta {
+    let common = |xs: &[Frame], ys: &[Frame]| -> Vec<FrameId> {
+        xs.iter()
+            .map(|f| f.id)
+            .filter(|id| ys.iter().any(|y| y.id == *id))
+            .collect()
+    };
+    if common(before, after) != common(after, before) {
+        return FramesDelta::Replace {
+            before: before.to_vec(),
+            after: after.to_vec(),
+        };
+    }
+    let mut changes = Vec::new();
+    for (index, b) in before.iter().enumerate() {
+        if !after.iter().any(|a| a.id == b.id) {
+            changes.push(FrameChange::Removed { index, frame: b.clone() });
+        }
+    }
+    for (index, a) in after.iter().enumerate() {
+        let Some(b) = before.iter().find(|b| b.id == a.id) else {
+            changes.push(FrameChange::Added { index, frame: a.clone() });
+            continue;
+        };
+        let duration_ms = (b.duration_ms != a.duration_ms).then_some(FieldChange {
+            before: b.duration_ms,
+            after: a.duration_ms,
+        });
+        let active_layer = (b.active_layer != a.active_layer).then_some(FieldChange {
+            before: b.active_layer,
+            after: a.active_layer,
+        });
+        let layers = match diff_layers(&b.layers, &a.layers) {
+            LayersDelta::Patch { changes } if changes.is_empty() => None,
+            delta => Some(delta),
+        };
+        if duration_ms.is_some() || active_layer.is_some() || layers.is_some() {
+            changes.push(FrameChange::Modified { id: a.id, duration_ms, active_layer, layers });
+        }
+    }
+    FramesDelta::Patch { changes }
 }
 
 fn diff_layers(before: &[Layer], after: &[Layer]) -> LayersDelta {
@@ -259,8 +343,8 @@ impl Project {
     /// 現在の編集状態のスナップショットを作る。
     pub fn take_snapshot(&self) -> Snapshot {
         Snapshot {
-            layers: self.layers.clone(),
-            active_layer: self.active_layer,
+            frames: self.frames.clone(),
+            active_frame: self.active_frame,
             palette: self.palette.clone(),
         }
     }
@@ -273,8 +357,8 @@ impl Project {
     }
 
     fn apply_snapshot(&mut self, snap: Snapshot) {
-        self.layers = snap.layers;
-        self.active_layer = snap.active_layer;
+        self.frames = snap.frames;
+        self.active_frame = snap.active_frame;
         self.palette = snap.palette;
     }
 
@@ -290,110 +374,103 @@ impl Project {
     }
 
     fn try_apply_entry(&mut self, entry: &HistoryEntry, dir: Dir) -> Result<()> {
-        match &entry.layers {
-            LayersDelta::Replace { before, after } => {
-                self.layers = match dir {
+        match &entry.frames {
+            FramesDelta::Replace { before, after } => {
+                self.frames = match dir {
                     Dir::Undo => before,
                     Dir::Redo => after,
                 }
                 .clone();
             }
-            LayersDelta::Patch { changes } => self.apply_layer_patch(changes, dir)?,
+            FramesDelta::Patch { changes } => self.apply_frame_patch(changes, dir)?,
         }
-        if let Some(change) = &entry.active_layer {
-            self.active_layer = *pick(dir, change);
+        if let Some(change) = &entry.active_frame {
+            self.active_frame = *pick(dir, change);
         }
         if let Some(change) = &entry.palette {
             self.palette = pick(dir, change).clone();
         }
         // 適用後の不変条件。破れていたら履歴が壊れている。
-        if self.layers.is_empty() {
+        if self.frames.is_empty() {
+            return Err(corrupt("no frames remain after apply"));
+        }
+        let active_frame = self.active_frame;
+        let Some(frame) = self.frames.iter().find(|f| f.id == active_frame) else {
+            return Err(corrupt(format!(
+                "active_frame id {active_frame} does not exist after apply"
+            )));
+        };
+        if frame.layers.is_empty() {
             return Err(corrupt("no layers remain after apply"));
         }
-        if !self.layers.iter().any(|l| l.id == self.active_layer) {
+        if !frame.layers.iter().any(|l| l.id == frame.active_layer) {
             return Err(corrupt(format!(
                 "active_layer id {} does not exist after apply",
-                self.active_layer
+                frame.active_layer
             )));
         }
         Ok(())
     }
 
-    fn apply_layer_patch(&mut self, changes: &[LayerChange], dir: Dir) -> Result<()> {
-        // 削除を先に済ませ、挿入は記録された index の昇順で行うと元の並びが再現できる。
-        let mut insertions: Vec<(usize, &Layer)> = Vec::new();
+    fn apply_frame_patch(&mut self, changes: &[FrameChange], dir: Dir) -> Result<()> {
+        // レイヤーと同じ手順: 削除を先に済ませ、挿入は index の昇順で行う。
+        let mut insertions: Vec<(usize, &Frame)> = Vec::new();
         for change in changes {
             let removal = match (change, dir) {
-                (LayerChange::Added { layer, .. }, Dir::Undo) => Some(layer.id),
-                (LayerChange::Removed { layer, .. }, Dir::Redo) => Some(layer.id),
-                (LayerChange::Added { index, layer }, Dir::Redo)
-                | (LayerChange::Removed { index, layer }, Dir::Undo) => {
-                    insertions.push((*index, layer));
+                (FrameChange::Added { frame, .. }, Dir::Undo) => Some(frame.id),
+                (FrameChange::Removed { frame, .. }, Dir::Redo) => Some(frame.id),
+                (FrameChange::Added { index, frame }, Dir::Redo)
+                | (FrameChange::Removed { index, frame }, Dir::Undo) => {
+                    insertions.push((*index, frame));
                     None
                 }
-                (LayerChange::Modified { .. }, _) => None,
+                (FrameChange::Modified { .. }, _) => None,
             };
             if let Some(id) = removal {
                 let pos = self
-                    .layers
+                    .frames
                     .iter()
-                    .position(|l| l.id == id)
-                    .ok_or_else(|| corrupt(format!("layer id {id} to remove does not exist")))?;
-                self.layers.remove(pos);
+                    .position(|f| f.id == id)
+                    .ok_or_else(|| corrupt(format!("frame id {id} to remove does not exist")))?;
+                self.frames.remove(pos);
             }
         }
         insertions.sort_by_key(|(index, _)| *index);
-        for (index, layer) in insertions {
-            if index > self.layers.len() {
+        for (index, frame) in insertions {
+            if index > self.frames.len() {
                 return Err(corrupt(format!(
-                    "insert index {index} exceeds layer count {}",
-                    self.layers.len()
+                    "insert index {index} exceeds frame count {}",
+                    self.frames.len()
                 )));
             }
-            self.layers.insert(index, layer.clone());
+            self.frames.insert(index, frame.clone());
         }
         for change in changes {
-            let LayerChange::Modified { id, attrs, pixels } = change else {
+            let FrameChange::Modified { id, duration_ms, active_layer, layers } = change else {
                 continue;
             };
-            let layer = self
-                .layers
+            let frame = self
+                .frames
                 .iter_mut()
-                .find(|l| l.id == *id)
-                .ok_or_else(|| corrupt(format!("modified layer id {id} does not exist")))?;
-            if let Some(change) = attrs {
-                pick(dir, change).apply(layer);
+                .find(|f| f.id == *id)
+                .ok_or_else(|| corrupt(format!("modified frame id {id} does not exist")))?;
+            if let Some(change) = duration_ms {
+                frame.duration_ms = *pick(dir, change);
             }
-            match pixels {
+            if let Some(change) = active_layer {
+                frame.active_layer = *pick(dir, change);
+            }
+            match layers {
                 None => {}
-                Some(PixelDelta::Sparse { edits }) => {
-                    for edit in edits {
-                        let i = edit.index as usize;
-                        if i >= layer.pixels.len() {
-                            return Err(corrupt(format!(
-                                "pixel index {i} exceeds buffer length {}",
-                                layer.pixels.len()
-                            )));
-                        }
-                        layer.pixels[i] = match dir {
-                            Dir::Undo => edit.before,
-                            Dir::Redo => edit.after,
-                        };
-                    }
-                }
-                Some(PixelDelta::Dense { before, after }) => {
-                    let src = match dir {
+                Some(LayersDelta::Replace { before, after }) => {
+                    frame.layers = match dir {
                         Dir::Undo => before,
                         Dir::Redo => after,
-                    };
-                    if src.len() != layer.pixels.len() {
-                        return Err(corrupt(format!(
-                            "dense buffer length {} does not match layer length {}",
-                            src.len(),
-                            layer.pixels.len()
-                        )));
                     }
-                    layer.pixels = src.clone();
+                    .clone();
+                }
+                Some(LayersDelta::Patch { changes }) => {
+                    apply_layer_patch(&mut frame.layers, changes, dir)?;
                 }
             }
         }
@@ -472,6 +549,86 @@ impl Project {
     }
 }
 
+/// レイヤー単位の変更列を1フレーム分のレイヤー列へ適用する。
+fn apply_layer_patch(layers: &mut Vec<Layer>, changes: &[LayerChange], dir: Dir) -> Result<()> {
+    // 削除を先に済ませ、挿入は記録された index の昇順で行うと元の並びが再現できる。
+    let mut insertions: Vec<(usize, &Layer)> = Vec::new();
+    for change in changes {
+        let removal = match (change, dir) {
+            (LayerChange::Added { layer, .. }, Dir::Undo) => Some(layer.id),
+            (LayerChange::Removed { layer, .. }, Dir::Redo) => Some(layer.id),
+            (LayerChange::Added { index, layer }, Dir::Redo)
+            | (LayerChange::Removed { index, layer }, Dir::Undo) => {
+                insertions.push((*index, layer));
+                None
+            }
+            (LayerChange::Modified { .. }, _) => None,
+        };
+        if let Some(id) = removal {
+            let pos = layers
+                .iter()
+                .position(|l| l.id == id)
+                .ok_or_else(|| corrupt(format!("layer id {id} to remove does not exist")))?;
+            layers.remove(pos);
+        }
+    }
+    insertions.sort_by_key(|(index, _)| *index);
+    for (index, layer) in insertions {
+        if index > layers.len() {
+            return Err(corrupt(format!(
+                "insert index {index} exceeds layer count {}",
+                layers.len()
+            )));
+        }
+        layers.insert(index, layer.clone());
+    }
+    for change in changes {
+        let LayerChange::Modified { id, attrs, pixels } = change else {
+            continue;
+        };
+        let layer = layers
+            .iter_mut()
+            .find(|l| l.id == *id)
+            .ok_or_else(|| corrupt(format!("modified layer id {id} does not exist")))?;
+        if let Some(change) = attrs {
+            pick(dir, change).apply(layer);
+        }
+        match pixels {
+            None => {}
+            Some(PixelDelta::Sparse { edits }) => {
+                for edit in edits {
+                    let i = edit.index as usize;
+                    if i >= layer.pixels.len() {
+                        return Err(corrupt(format!(
+                            "pixel index {i} exceeds buffer length {}",
+                            layer.pixels.len()
+                        )));
+                    }
+                    layer.pixels[i] = match dir {
+                        Dir::Undo => edit.before,
+                        Dir::Redo => edit.after,
+                    };
+                }
+            }
+            Some(PixelDelta::Dense { before, after }) => {
+                let src = match dir {
+                    Dir::Undo => before,
+                    Dir::Redo => after,
+                };
+                if src.len() != layer.pixels.len() {
+                    return Err(corrupt(format!(
+                        "dense buffer length {} does not match layer length {}",
+                        src.len(),
+                        layer.pixels.len()
+                    )));
+                }
+                layer.pixels = src.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
 /// PixelEdit 列の deflate+base64 コーデック。
 /// 1件 = LE index 4B + before RGBA 4B + after RGBA 4B の12バイト。
 mod edit_codec {
@@ -540,10 +697,21 @@ mod tests {
         p.active_layer_ref().pixels[0]
     }
 
+    /// 直近の undo エントリの最初のフレーム内レイヤー差分を返すテストヘルパ。
+    fn last_layers_delta(p: &Project) -> &LayersDelta {
+        let entry = p.history.undo.last().expect("undo entry");
+        let FramesDelta::Patch { changes } = &entry.frames else {
+            panic!("expected frames patch delta");
+        };
+        let FrameChange::Modified { layers: Some(delta), .. } = &changes[0] else {
+            panic!("expected modified frame with layers delta");
+        };
+        delta
+    }
+
     /// 直近の undo エントリの最初のレイヤー変更を返すテストヘルパ。
     fn last_layer_change(p: &Project) -> &LayerChange {
-        let entry = p.history.undo.last().expect("undo entry");
-        let LayersDelta::Patch { changes } = &entry.layers else {
+        let LayersDelta::Patch { changes } = last_layers_delta(p) else {
             panic!("expected patch delta");
         };
         &changes[0]
@@ -715,10 +883,7 @@ mod tests {
         let before = p.take_snapshot();
         p.layers.swap(0, 1);
         p.record_history(before);
-        assert!(matches!(
-            p.history.undo.last().unwrap().layers,
-            LayersDelta::Replace { .. }
-        ));
+        assert!(matches!(last_layers_delta(&p), LayersDelta::Replace { .. }));
         p.undo(1).unwrap();
         assert_eq!(p.layers[0].name, "background");
         p.redo(1).unwrap();
@@ -731,10 +896,17 @@ mod tests {
         draw_marker(&mut p, R);
         // 存在しないレイヤー id を指す破損エントリを注入
         p.history.undo.push(HistoryEntry {
-            layers: LayersDelta::Patch {
-                changes: vec![LayerChange::Modified { id: 99, attrs: None, pixels: None }],
+            frames: FramesDelta::Patch {
+                changes: vec![FrameChange::Modified {
+                    id: 0,
+                    duration_ms: None,
+                    active_layer: None,
+                    layers: Some(LayersDelta::Patch {
+                        changes: vec![LayerChange::Modified { id: 99, attrs: None, pixels: None }],
+                    }),
+                }],
             },
-            active_layer: None,
+            active_frame: None,
             palette: None,
         });
         let err = p.undo(1).unwrap_err();
@@ -769,6 +941,122 @@ mod tests {
         p.checkpoint_restore("cp").unwrap();
         draw_marker(&mut p, B);
         p.checkpoint_restore("cp").unwrap(); // 2回目も使える
+        assert_eq!(marker(&p), Color::TRANSPARENT);
+    }
+
+    #[test]
+    fn frame_add_and_remove_undo_redo() {
+        let mut p = Project::new(2, 2, None).unwrap();
+        draw_marker(&mut p, R);
+        let before = p.take_snapshot();
+        p.frame_add(None, None, None).unwrap();
+        p.record_history(before);
+        draw_marker(&mut p, B);
+        assert_eq!(p.frames.len(), 2);
+        // フレーム2の描画 → フレーム追加 の順に戻る
+        p.undo(2).unwrap();
+        assert_eq!(p.frames.len(), 1);
+        assert_eq!(p.active_frame_index(), 0);
+        assert_eq!(marker(&p), R);
+        // redo で追加と描画が復元される
+        p.redo(2).unwrap();
+        assert_eq!(p.frames.len(), 2);
+        assert_eq!(p.active_frame_index(), 1);
+        assert_eq!(marker(&p), B);
+        // 追加系の差分は FrameChange::Added になっている
+        let entry = &p.history.undo[p.history.undo.len() - 2];
+        let FramesDelta::Patch { changes } = &entry.frames else {
+            panic!("expected frames patch");
+        };
+        assert!(matches!(changes[0], FrameChange::Added { index: 1, .. }));
+    }
+
+    #[test]
+    fn frame_remove_undo_restores_pixels() {
+        let mut p = Project::new(2, 2, None).unwrap();
+        draw_marker(&mut p, R);
+        let before = p.take_snapshot();
+        p.frame_add(None, Some(0), None).unwrap();
+        p.record_history(before);
+        let before = p.take_snapshot();
+        p.frame_remove(0).unwrap();
+        p.record_history(before);
+        assert_eq!(p.frames.len(), 1);
+        p.undo(1).unwrap();
+        assert_eq!(p.frames.len(), 2);
+        assert_eq!(p.frames[0].layers[0].pixels[0], R);
+    }
+
+    #[test]
+    fn frame_move_falls_back_to_replace_and_undoes() {
+        let mut p = Project::new(2, 2, None).unwrap();
+        draw_marker(&mut p, R); // frame 0 に印
+        let before = p.take_snapshot();
+        p.frame_add(None, None, None).unwrap();
+        p.record_history(before);
+        let before = p.take_snapshot();
+        p.frame_move(0, 1).unwrap();
+        p.record_history(before);
+        assert!(matches!(
+            p.history.undo.last().unwrap().frames,
+            FramesDelta::Replace { .. }
+        ));
+        assert_eq!(p.frames[1].layers[0].pixels[0], R);
+        p.undo(1).unwrap();
+        assert_eq!(p.frames[0].layers[0].pixels[0], R);
+        p.redo(1).unwrap();
+        assert_eq!(p.frames[1].layers[0].pixels[0], R);
+    }
+
+    #[test]
+    fn frame_duration_and_select_diff_as_modified() {
+        let mut p = Project::new(2, 2, None).unwrap();
+        let before = p.take_snapshot();
+        p.frame_set_duration(None, 250).unwrap();
+        p.record_history(before);
+        let FramesDelta::Patch { changes } = &p.history.undo.last().unwrap().frames else {
+            panic!("expected frames patch");
+        };
+        assert!(matches!(
+            changes[0],
+            FrameChange::Modified {
+                duration_ms: Some(FieldChange { before: 100, after: 250 }),
+                active_layer: None,
+                layers: None,
+                ..
+            }
+        ));
+        p.undo(1).unwrap();
+        assert_eq!(p.duration_ms, 100);
+        // frame select は active_frame の FieldChange として記録される
+        let before = p.take_snapshot();
+        p.frame_add(None, None, None).unwrap();
+        p.record_history(before);
+        let before = p.take_snapshot();
+        p.frame_select(0).unwrap();
+        p.record_history(before);
+        let entry = p.history.undo.last().unwrap();
+        assert!(matches!(entry.frames, FramesDelta::Patch { ref changes } if changes.is_empty()));
+        assert_eq!(
+            entry.active_frame,
+            Some(FieldChange { before: 1, after: 0 })
+        );
+        p.undo(1).unwrap();
+        assert_eq!(p.active_frame_index(), 1);
+    }
+
+    #[test]
+    fn checkpoint_restores_all_frames() {
+        let mut p = Project::new(2, 2, None).unwrap();
+        draw_marker(&mut p, R);
+        p.frame_add(None, None, None).unwrap();
+        p.checkpoint_save("cp").unwrap();
+        p.frame_remove(0).unwrap();
+        draw_marker(&mut p, B);
+        p.checkpoint_restore("cp").unwrap();
+        assert_eq!(p.frames.len(), 2);
+        assert_eq!(p.frames[0].layers[0].pixels[0], R);
+        assert_eq!(p.active_frame_index(), 1);
         assert_eq!(marker(&p), Color::TRANSPARENT);
     }
 

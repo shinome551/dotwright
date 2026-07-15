@@ -97,11 +97,22 @@ CLI引数解析
 struct Project {
     width: u32,
     height: u32,
-    layers: Vec<Layer>,        // index 0 が最下層
-    active_layer: LayerId,
+    frames: Vec<Frame>,        // アニメーションフレーム列(1枚以上)
+    active_frame: FrameId,     // id参照(並べ替えに追従)
     palette: Vec<PaletteEntry>,
     history: History,
     metadata: Metadata,
+}
+
+// 各フレームが独立したレイヤースタックを持つ。パレット・named region・履歴は
+// プロジェクト全体で共有。描画・観察は常にアクティブフレームが対象で、
+// Project は Deref/DerefMut でアクティブフレームへ委譲する
+// (project.layers / project.active_layer で従来どおりアクセスできる)。
+struct Frame {
+    id: FrameId,               // 連番u32
+    duration_ms: u32,          // アニメーション表示時間(既定100、1〜65535)
+    active_layer: LayerId,
+    layers: Vec<Layer>,        // index 0 が最下層
 }
 
 struct Layer {
@@ -128,16 +139,33 @@ struct History {
 
 // checkpoint専用の完全スナップショット(名前でランダムアクセスされるため差分化しない)
 struct Snapshot {
-    layers: Vec<Layer>,
-    active_layer: LayerId,
+    frames: Vec<Frame>,
+    active_frame: FrameId,
     palette: Vec<PaletteEntry>,
 }
 
 // 1操作分の可逆差分。undoはbefore側、redoはafter側を適用する
 struct HistoryEntry {
-    layers: LayersDelta,
-    active_layer: Option<FieldChange<LayerId>>,
+    frames: FramesDelta,
+    active_frame: Option<FieldChange<FrameId>>,
     palette: Option<FieldChange<Vec<PaletteEntry>>>,
+}
+
+// フレーム列の差分。レイヤーと同じ構造で、Modified の中に LayersDelta が入れ子になる
+enum FramesDelta {
+    Patch { changes: Vec<FrameChange> },            // 通常経路
+    Replace { before: Vec<Frame>, after: Vec<Frame> }, // 並べ替え(frame move)時のフォールバック
+}
+
+enum FrameChange {
+    Added { index: usize, frame: Frame },
+    Removed { index: usize, frame: Frame },
+    Modified {
+        id: FrameId,
+        duration_ms: Option<FieldChange<u32>>,
+        active_layer: Option<FieldChange<LayerId>>,
+        layers: Option<LayersDelta>,
+    },
 }
 
 enum LayersDelta {
@@ -172,23 +200,30 @@ enum PixelDelta {
 * 上限超過時は最古のundo差分を破棄。
 * キャンバスサイズは上限 1024x1024 とする(checkpoint容量の暴走防止)。
 
-### 2.4 プロジェクトファイル形式(.paint / format_version 2)
+### 2.4 プロジェクトファイル形式(.paint / format_version 3)
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "width": 32,
   "height": 32,
-  "active_layer": 1,
-  "layers": [
+  "active_frame": 0,
+  "frames": [
     {
       "id": 0,
-      "name": "background",
-      "visible": true,
-      "opacity": 255,
-      "semantic_tag": null,
-      "description": null,
-      "pixels": "<base64(deflate(RGBA連続バイト列))>"
+      "duration_ms": 100,
+      "active_layer": 1,
+      "layers": [
+        {
+          "id": 0,
+          "name": "background",
+          "visible": true,
+          "opacity": 255,
+          "semantic_tag": null,
+          "description": null,
+          "pixels": "<base64(deflate(RGBA連続バイト列))>"
+        }
+      ]
     }
   ],
   "palette": [
@@ -198,14 +233,16 @@ enum PixelDelta {
     "limit": 50,
     "undo": [
       {
-        "layers": {
+        "frames": {
           "patch": {
             "changes": [
-              { "modified": { "id": 0, "pixels": { "sparse": { "edits": "<base64(deflate(12Bレコード列))>" } } } }
+              { "modified": { "id": 0, "layers": { "patch": { "changes": [
+                { "modified": { "id": 0, "pixels": { "sparse": { "edits": "<base64(deflate(12Bレコード列))>" } } } }
+              ] } } } }
             ]
           }
         },
-        "active_layer": { "before": 0, "after": 1 }
+        "active_frame": { "before": 0, "after": 1 }
       }
     ],
     "redo": [],
@@ -220,7 +257,7 @@ enum PixelDelta {
 ```
 
 * `format_version` が未知の場合は読み込みを拒否し、明確なエラーを返す。
-* version 1(完全スナップショット履歴)は読み込み時に undo/redo を破棄して移行する。checkpoint はスナップショット形式のまま互換なので引き継ぎ、保存時に version 2 として書き出す。
+* version 1 / 2(単一レイヤースタック)は読み込み時に undo/redo を破棄し、レイヤースタックを1フレーム(id 0, duration 100ms)へ包んで移行する。checkpoint(v1/v2とも `{layers, active_layer, palette}` 形式)は同じ変換で引き継ぎ、保存時に version 3 として書き出す。
 * 後方互換の範囲(省略可能フィールド追加。例: `palette_mode`)はversionを上げずserdeのdefaultで吸収し、非互換変更時のみversionを上げる。
 * ピクセル列は行優先(y=0の行から順にx昇順)。疎差分のレコードは1件12バイト(LE index 4B + before RGBA 4B + after RGBA 4B)。
 
@@ -308,6 +345,21 @@ enum PixelDelta {
 | `paint palette remove` | `--name` |
 | `paint palette list` | – |
 | `paint quantize` | `[--region <name>] [--x --y --width --height]` | 領域内(省略時はアクティブレイヤー全体)の不透明ピクセルをパレット最近傍色(RGBユークリッド距離、同距離は登録順先勝ち)へ置換する減色。完全透明(a=0)は保持。パレットが空なら `INVALID_ARGUMENT` |
+
+#### frame / sheet / animate
+
+| コマンド | 引数 | 動作 |
+|---|---|---|
+| `paint frame add` | `[--index <n>] [--copy-from <n>] [--duration-ms <ms>]` | フレーム追加(既定は末尾)+アクティブ化。既定はアクティブフレームのレイヤー構造(名前・表示状態・メタデータ)を引き継ぎ全面透明。`--copy-from` でピクセル込み複製。duration は複製元を引き継ぐ |
+| `paint frame select` | `--index <n>` | アクティブフレーム切替。以後の描画・観察はこのフレームが対象 |
+| `paint frame list` | – | index / duration_ms / active / layer_count の一覧 |
+| `paint frame remove` | `--index <n>` | 削除。最後の1枚は削除不可。アクティブを消したら直前へ切替 |
+| `paint frame move` | `--index <n> --to <n>` | 並べ替え(履歴上は FramesDelta::Replace) |
+| `paint frame duration` | `--ms <n> [--index <n>]` | 表示時間変更(1〜65535ms。APNGのfcTL delayがu16分数のため) |
+| `paint sheet export` | `--output <path> [--columns <n>] [--scale <n>]` | 全フレームの合成結果を行優先で並べたスプライトシートPNG。既定は横一列。`columns` はフレーム数へ切り詰め、端数セルは透明 |
+| `paint animate export` | `--output <path> [--scale <n>] [--loops <n>]` | APNG出力。フレームごとの duration_ms を反映。`loops` 省略時は0=無限ループ |
+
+フレーム操作は通常のundo履歴に乗る。checkpoint は全フレームを保存・復元し、diff は「双方のアクティブフレーム」の合成結果を比較する。
 
 #### history
 
@@ -450,7 +502,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
 7. **analyze拡張**(実装済み): エッジ情報(輪郭=透明隣接・色境界=異色隣接の不透明ピクセル数)、対称性(不透明bbox中心軸基準の色一致率・シルエット一致率、左右/上下)、主要領域推定(同色4連結成分のピクセル数上位5件、色・bbox・palette_name付き)。analyze出力に常時含める(§3.4)。`--region` 指定時はregion内に限定。
 8. **region scale / 減色・パレットインデックス**(実装済み): `region scale` = nearest neighborの任意サイズ拡縮(copy型・移動元保持)。`quantize` = パレット最近傍色(RGB距離)への減色、完全透明は保持。パレットインデックスは観察系(analyzeの色分布・主要領域、get pixel)へ `palette_index` として常時付与。いずれもMCPツール(`region_scale` / `quantize`)とbatch(`region.scale` / `quantize`)でも利用可能。
-9. スプライトシート、アニメーションフレーム(spec §14)。
+9. **スプライトシート・アニメーションフレーム**(spec §14、実装済み): フレーム=独立レイヤースタック方式(§2.2)。`frame add/select/list/remove/move/duration` + `sheet export`(横一列・`--columns` 折返し)+ `animate export`(APNG、pngクレートの `set_animated` / `set_frame_delay`)。format_version 3 へ移行(§2.4)。MCPツール(`frame_*` / `sheet_export` / `animate_export`。`sheet_export` は output 省略でbase64画像返却)とbatch(`frame.*`)にも対応。
 10. **操作ログ出力と高レベルAPI抽出**(実装済み): 全コマンド・全MCPツール呼び出しを `<project>.log.jsonl`(プロジェクトファイル隣接、常時追記)へJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。実装は paint-core の `oplog` モジュール。
     * 1行 = 1操作: `ts`(RFC3339 UTC)/ `source`(`cli` | `mcp` | `batch`)/ `command`(CLI形式。MCPツール名は最初の `_` を `.` に置換して正規化)/ `args`(未指定のOption引数は省く)/ `ok` / `error_code` / `error` / `changed_pixels` / `batch_id`。観察系・失敗した操作も記録する。
     * batch はスクリプト全体のエントリ(source: cli / mcp)に加えて内部の各操作を `source: "batch"` + 共通の `batch_id` で記録する。途中失敗時、成功として記録済みの先行操作はロールバックされている(親エントリの `ok` で判別)。

@@ -242,6 +242,33 @@ paint checkpoint restore --name before-shading  # restore自体もundo可能
 paint checkpoint list
 ```
 
+### frame / sheet / animate(アニメーション)
+
+各フレームは独立したレイヤースタックを持つ。パレット・named region・undo履歴は
+プロジェクト全体で共有。描画・観察(draw / region / analyze / preview / diff /
+export など)は常に**アクティブフレーム**が対象。
+
+```sh
+paint frame add                          # 末尾に追加してアクティブ化(レイヤー構造を引き継ぎ全面透明)
+paint frame add --copy-from 0            # ピクセル込みの複製(duration も引き継ぐ)
+paint frame add --index 1 --duration-ms 150  # 挿入位置・表示時間の指定
+paint frame select --index 0             # アクティブフレーム切替
+paint frame list                         # index・duration_ms・active・layer_count
+paint frame remove --index 2             # 最後の1枚は削除不可
+paint frame move --index 0 --to 2        # 並べ替え
+paint frame duration --ms 80             # アクティブフレームの表示時間(1〜65535ms)
+```
+
+```sh
+paint sheet export --output sheet.png                # 全フレーム横一列のスプライトシート
+paint sheet export --output sheet.png --columns 4    # 4列で折り返し(端数セルは透明)
+paint animate export --output anim.png               # APNG出力(duration_ms反映、既定は無限ループ)
+paint animate export --output anim.png --scale 8 --loops 3
+```
+
+- フレーム操作は通常のundo履歴に乗る(`frame add` → `undo` で追加が取り消される)
+- checkpoint は全フレームを保存・復元する。diff は「双方のアクティブフレーム」の合成結果を比較する
+
 ### 操作ログ(log)
 
 全コマンド(観察系・失敗した操作・MCPツール呼び出し含む)は自動で
@@ -336,7 +363,8 @@ claude mcp add paint -- /path/to/paint-mcp --file ./canvas.paint
 - 応答はCLIの `data` 相当がstructured contentで返る(変更系は `changed_pixels` / `undo_depth` / `warnings` も同様)。
   エラーはツールエラーとして `code` / `message` が返る。
 - `preview` / `diff` はPNGファイルを書かず **base64画像コンテンツ** で返す(`diff` は `image: false` で統計のみ)。
-  `export` のみファイル出力。
+  `export` / `animate_export` はファイル出力。`sheet_export` は `output` 省略時にbase64画像で返る
+  (全フレームの見た目を一度に確認する用途に便利)。
 - `batch` はスクリプトファイルではなく `operations` 配列を直接渡す
   (中身の形式はCLIのbatchスクリプトと同一: `{"command": "draw.pixel", "args": {...}}`)。
 

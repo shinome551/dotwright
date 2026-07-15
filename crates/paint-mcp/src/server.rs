@@ -434,6 +434,46 @@ fn op_palette_remove(p: &mut Project, a: NameArgs) -> paint_core::Result<Value> 
     Ok(json!({ "removed": a.name }))
 }
 
+fn op_frame_add(p: &mut Project, a: FrameAddArgs) -> paint_core::Result<Value> {
+    let index = p.frame_add(a.index, a.copy_from, a.duration_ms)?;
+    Ok(json!({
+        "frame": index,
+        "frame_count": p.frames.len(),
+        "duration_ms": p.frames[index].duration_ms,
+        "copied_from": a.copy_from,
+        "active": true,
+    }))
+}
+
+fn op_frame_select(p: &mut Project, a: FrameIndexArgs) -> paint_core::Result<Value> {
+    p.frame_select(a.index)?;
+    Ok(json!({ "active_frame": a.index }))
+}
+
+fn op_frame_remove(p: &mut Project, a: FrameIndexArgs) -> paint_core::Result<Value> {
+    p.frame_remove(a.index)?;
+    Ok(json!({
+        "removed": a.index,
+        "frame_count": p.frames.len(),
+        "active_frame": p.active_frame_index(),
+    }))
+}
+
+fn op_frame_move(p: &mut Project, a: FrameMoveArgs) -> paint_core::Result<Value> {
+    p.frame_move(a.index, a.to)?;
+    Ok(json!({
+        "moved": a.index,
+        "to": a.to,
+        "active_frame": p.active_frame_index(),
+    }))
+}
+
+fn op_frame_duration(p: &mut Project, a: FrameDurationArgs) -> paint_core::Result<Value> {
+    p.frame_set_duration(a.index, a.ms)?;
+    let index = a.index.unwrap_or_else(|| p.active_frame_index());
+    Ok(json!({ "frame": index, "duration_ms": a.ms }))
+}
+
 /// batch内の1操作をディスパッチする。CLIのbatchスクリプトと同じコマンド名を受ける。
 fn exec_batch_op(
     p: &mut Project,
@@ -470,9 +510,14 @@ fn exec_batch_op(
         "layer.merge" => op_layer_merge(p, de(args)?),
         "palette.add" => op_palette_add(p, de(args)?),
         "palette.remove" => op_palette_remove(p, de(args)?),
+        "frame.add" => op_frame_add(p, de(args)?),
+        "frame.select" => op_frame_select(p, de(args)?),
+        "frame.remove" => op_frame_remove(p, de(args)?),
+        "frame.move" => op_frame_move(p, de(args)?),
+        "frame.duration" => op_frame_duration(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / region / layer / palette.add / palette.remove / quantize)"
+             (only draw / fill / region / layer / palette.add / palette.remove / frame / quantize)"
         ))),
     }
 }
@@ -520,6 +565,9 @@ impl PaintServer {
                 "file": self.file.display().to_string(),
                 "width": p.width,
                 "height": p.height,
+                "frame_count": p.frames.len(),
+                "active_frame": p.active_frame_index(),
+                "frames": p.frame_list(),
                 "active_layer": p.active_layer_ref().name,
                 "layers": layer_infos(p),
                 "palette": p.palette,
@@ -920,6 +968,105 @@ impl PaintServer {
         })
     }
 
+    #[tool(
+        description = "アニメーションフレームを追加してアクティブにする(既定は末尾。レイヤー構造を引き継ぎ全面透明。copy_fromでピクセル込み複製)"
+    )]
+    fn frame_add(
+        &self,
+        Parameters(a): Parameters<FrameAddArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_frame_add(p, a))
+    }
+
+    #[tool(description = "アクティブフレームを切り替える(以後の描画・観察はこのフレームが対象)")]
+    fn frame_select(
+        &self,
+        Parameters(a): Parameters<FrameIndexArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_frame_select(p, a))
+    }
+
+    #[tool(description = "フレーム一覧(index・表示時間・レイヤー数)を返す")]
+    fn frame_list(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| {
+            Ok(ok(json!({
+                "frames": p.frame_list(),
+                "active_frame": p.active_frame_index(),
+            })))
+        })
+    }
+
+    #[tool(description = "フレームを削除する(最後の1枚は削除不可)")]
+    fn frame_remove(
+        &self,
+        Parameters(a): Parameters<FrameIndexArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_frame_remove(p, a))
+    }
+
+    #[tool(description = "フレームを並べ替える")]
+    fn frame_move(
+        &self,
+        Parameters(a): Parameters<FrameMoveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_frame_move(p, a))
+    }
+
+    #[tool(description = "フレームの表示時間(ミリ秒)を変更する")]
+    fn frame_duration(
+        &self,
+        Parameters(a): Parameters<FrameDurationArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| op_frame_duration(p, a))
+    }
+
+    #[tool(
+        description = "全フレームを1枚のスプライトシートPNGにする。output省略時はbase64画像で返す。columnsで折り返し(省略時は横一列)"
+    )]
+    fn sheet_export(
+        &self,
+        Parameters(a): Parameters<SheetExportArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| match &a.output {
+            Some(output) => {
+                let layout =
+                    render::sheet_export_png(p, &PathBuf::from(output), a.columns, a.scale)?;
+                let mut data = serde_json::to_value(layout).expect("serializable");
+                data["output"] = json!(output);
+                Ok(ok(data))
+            }
+            None => {
+                let (png, layout) = render::sheet_encode_png(p, a.columns, a.scale)?;
+                let data = serde_json::to_value(layout).expect("serializable");
+                Ok(ok_with_png(data, png))
+            }
+        })
+    }
+
+    #[tool(
+        description = "全フレームをAPNG(アニメーションPNG)ファイルへ出力する。フレームごとのduration_msを反映。loops=0で無限ループ"
+    )]
+    fn animate_export(
+        &self,
+        Parameters(a): Parameters<AnimateExportArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| {
+            let (w, h) = render::animate_export_png(
+                p,
+                &PathBuf::from(&a.output),
+                a.scale,
+                a.loops.unwrap_or(0),
+            )?;
+            Ok(ok(json!({
+                "output": a.output,
+                "width": w, "height": h,
+                "scale": a.scale.unwrap_or(1),
+                "frame_count": p.frames.len(),
+                "loops": a.loops.unwrap_or(0),
+            })))
+        })
+    }
+
     #[tool(description = "操作列を一括実行する(全成功時のみ保存、単一undoエントリ)")]
     fn batch(&self, Parameters(a): Parameters<BatchArgs>) -> Result<CallToolResult, ErrorData> {
         if a.operations.is_empty() {
@@ -1042,7 +1189,10 @@ impl ServerHandler for PaintServer {
              diff で変更確認 → 問題なければ続行、やり直すなら undo / checkpoint_restore。\
              preview / diff は base64 PNG 画像を返す。\
              region_define で意味的領域(頭・体など)を名前付きbboxとして登録すると、\
-             region系操作や analyze / diff / preview の region 引数で参照できる。",
+             region系操作や analyze / diff / preview の region 引数で参照できる。\
+             アニメーションは frame_add でフレームを増やし(各フレームが独立した\
+             レイヤースタックを持つ)、描画・観察は常にアクティブフレームが対象。\
+             sheet_export でスプライトシート、animate_export でAPNGを出力できる。",
         )
     }
 }

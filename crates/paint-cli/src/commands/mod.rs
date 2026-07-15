@@ -104,6 +104,31 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         Command::Undo(args) => cmd_undo_redo(file, args.steps, true),
         Command::Redo(args) => cmd_undo_redo(file, args.steps, false),
         Command::Checkpoint { cmd } => cmd_checkpoint(file, cmd),
+        Command::Frame { cmd } => match cmd {
+            FrameCmd::List => read_only(file, |p| {
+                Ok(json!({
+                    "frames": p.frame_list(),
+                    "active_frame": p.active_frame_index(),
+                }))
+            }),
+            cmd => mutate(file, |p, _| cmd_frame(p, cmd)),
+        },
+        Command::Sheet { cmd: SheetCmd::Export(args) } => read_only(file, |p| {
+            let layout = render::sheet_export_png(p, &args.output, args.columns, args.scale)?;
+            let mut data = serde_json::to_value(layout).expect("serializable");
+            data["output"] = json!(args.output.display().to_string());
+            Ok(data)
+        }),
+        Command::Animate { cmd: AnimateCmd::Export(args) } => read_only(file, |p| {
+            let (w, h) = render::animate_export_png(p, &args.output, args.scale, args.loops)?;
+            Ok(json!({
+                "output": args.output.display().to_string(),
+                "width": w, "height": h,
+                "scale": args.scale.unwrap_or(1),
+                "frame_count": p.frames.len(),
+                "loops": args.loops,
+            }))
+        }),
         Command::Batch(args) => {
             let batch_id = batch_id.expect("run() generates a batch_id for batch");
             cmd_batch(file, args, batch_id)
@@ -211,6 +236,9 @@ fn cmd_info(project: &Project) -> Result<Value> {
         "format_version": FORMAT_VERSION,
         "width": project.width,
         "height": project.height,
+        "frame_count": project.frames.len(),
+        "active_frame": project.active_frame_index(),
+        "frames": project.frame_list(),
         "active_layer": project.active_layer_ref().name,
         "layers": layer_infos(project),
         "palette": project.palette,
@@ -275,6 +303,47 @@ fn cmd_layer(project: &mut Project, cmd: LayerCmd) -> Result<Value> {
             }))
         }
         LayerCmd::List => unreachable!("handled as read-only"),
+    }
+}
+
+fn cmd_frame(project: &mut Project, cmd: FrameCmd) -> Result<Value> {
+    match cmd {
+        FrameCmd::Add(args) => {
+            let index = project.frame_add(args.index, args.copy_from, args.duration_ms)?;
+            Ok(json!({
+                "frame": index,
+                "frame_count": project.frames.len(),
+                "duration_ms": project.frames[index].duration_ms,
+                "copied_from": args.copy_from,
+                "active": true,
+            }))
+        }
+        FrameCmd::Select(args) => {
+            project.frame_select(args.index)?;
+            Ok(json!({ "active_frame": args.index }))
+        }
+        FrameCmd::Remove(args) => {
+            project.frame_remove(args.index)?;
+            Ok(json!({
+                "removed": args.index,
+                "frame_count": project.frames.len(),
+                "active_frame": project.active_frame_index(),
+            }))
+        }
+        FrameCmd::Move(args) => {
+            project.frame_move(args.index, args.to)?;
+            Ok(json!({
+                "moved": args.index,
+                "to": args.to,
+                "active_frame": project.active_frame_index(),
+            }))
+        }
+        FrameCmd::Duration(args) => {
+            project.frame_set_duration(args.index, args.ms)?;
+            let index = args.index.unwrap_or_else(|| project.active_frame_index());
+            Ok(json!({ "frame": index, "duration_ms": args.ms }))
+        }
+        FrameCmd::List => unreachable!("handled as read-only"),
     }
 }
 
@@ -720,7 +789,8 @@ fn exec_batch_op(
         }
         Command::Region { cmd: RegionCmd::List }
         | Command::Layer { cmd: LayerCmd::List }
-        | Command::Palette { cmd: PaletteCmd::List } => Err(PaintError::invalid_argument(
+        | Command::Palette { cmd: PaletteCmd::List }
+        | Command::Frame { cmd: FrameCmd::List } => Err(PaintError::invalid_argument(
             "read-only commands are not allowed in batch",
         )),
         Command::Region { cmd } => cmd_region(project, cmd, warnings),
@@ -729,9 +799,10 @@ fn exec_batch_op(
             "'palette.mode' is not allowed in batch",
         )),
         Command::Palette { cmd } => cmd_palette(project, cmd),
+        Command::Frame { cmd } => cmd_frame(project, cmd),
         Command::Quantize(args) => cmd_quantize(project, args),
         _ => Err(PaintError::invalid_argument(
-            "only draw / fill / region / layer / palette / quantize commands are allowed in batch",
+            "only draw / fill / region / layer / palette / frame / quantize commands are allowed in batch",
         )),
     }
 }

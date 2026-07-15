@@ -5,10 +5,13 @@ use serde::{Deserialize, Serialize};
 use crate::canvas::{Layer, LayerId};
 use crate::color::Color;
 use crate::error::{PaintError, Result};
-use crate::history::{History, HistoryEntry, LayerChange, LayersDelta, PixelDelta, Snapshot};
+use crate::frame::{Frame, FrameId, DEFAULT_FRAME_DURATION_MS};
+use crate::history::{
+    FrameChange, FramesDelta, History, HistoryEntry, LayerChange, LayersDelta, PixelDelta,
+};
 use crate::palette::PaletteEntry;
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 pub const MAX_CANVAS_SIZE: u32 = 1024;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -24,8 +27,9 @@ pub struct Project {
     pub format_version: u32,
     pub width: u32,
     pub height: u32,
-    pub active_layer: LayerId,
-    pub layers: Vec<Layer>,
+    /// アクティブフレームの id(index ではない。並べ替えに追従する)。
+    pub active_frame: FrameId,
+    pub frames: Vec<Frame>,
     pub palette: Vec<PaletteEntry>,
     #[serde(default)]
     pub palette_mode: crate::palette::PaletteMode,
@@ -49,14 +53,8 @@ impl Project {
             format_version: FORMAT_VERSION,
             width,
             height,
-            active_layer: 0,
-            layers: vec![Layer::filled(
-                0,
-                "background",
-                width,
-                height,
-                background.unwrap_or(Color::TRANSPARENT),
-            )],
+            active_frame: 0,
+            frames: vec![Frame::new(0, width, height, background)],
             palette: Vec::new(),
             palette_mode: crate::palette::PaletteMode::Free,
             regions: Vec::new(),
@@ -85,18 +83,17 @@ impl Project {
         let project: Project = match head.get("format_version").and_then(|v| v.as_u64()) {
             Some(v) if v == FORMAT_VERSION as u64 => serde_json::from_slice(&bytes)
                 .map_err(|e| PaintError::invalid_format(e.to_string()))?,
-            // v1(完全スナップショット履歴)は undo/redo のみ破棄して移行する。
-            // checkpoint はスナップショット形式のまま互換なので引き継ぐ。
-            Some(1) => {
-                head["format_version"] = serde_json::json!(FORMAT_VERSION);
-                head["history"]["undo"] = serde_json::json!([]);
-                head["history"]["redo"] = serde_json::json!([]);
+            // v1(完全スナップショット履歴)/ v2(単一レイヤースタック)は
+            // undo/redo を破棄し、レイヤースタックを1フレームへ包んで移行する。
+            // checkpoint は同じ変換で引き継ぐ。
+            Some(1) | Some(2) => {
+                migrate_pre_v3(&mut head)?;
                 serde_json::from_value(head)
                     .map_err(|e| PaintError::invalid_format(e.to_string()))?
             }
             Some(v) => {
                 return Err(PaintError::invalid_format(format!(
-                    "unsupported format_version {v} (supported: 1, {FORMAT_VERSION})"
+                    "unsupported format_version {v} (supported: 1..{FORMAT_VERSION})"
                 )))
             }
             None => {
@@ -138,9 +135,6 @@ impl Project {
                 self.width, self.height
             )));
         }
-        if self.layers.is_empty() {
-            return Err(PaintError::invalid_format("project has no layers"));
-        }
         let expected = (self.width * self.height) as usize;
         let check_layers = |layers: &[Layer], ctx: &str| -> Result<()> {
             for layer in layers {
@@ -154,26 +148,57 @@ impl Project {
             }
             Ok(())
         };
-        check_layers(&self.layers, "layers")?;
-        // スナップショットは checkpoint restore でそのまま現在状態になるため、
-        // active_layer の整合もここで検証しないと復元後の操作が panic する。
-        let check_snapshot = |snap: &Snapshot, ctx: &str| -> Result<()> {
-            check_layers(&snap.layers, ctx)?;
-            if snap.layers.is_empty() {
-                return Err(PaintError::invalid_format(format!("{ctx}: no layers")));
+        // フレーム列の整合(レイヤー数・active_layer・名前/id の一意性)。
+        // checkpoint restore でそのまま現在状態になるスナップショットにも同じ検証を掛ける。
+        let check_frames = |frames: &[Frame], active: FrameId, ctx: &str| -> Result<()> {
+            if frames.is_empty() {
+                return Err(PaintError::invalid_format(format!("{ctx}: no frames")));
             }
-            if !snap.layers.iter().any(|l| l.id == snap.active_layer) {
+            if !frames.iter().any(|f| f.id == active) {
                 return Err(PaintError::invalid_format(format!(
-                    "{ctx}: active_layer id {} does not exist",
-                    snap.active_layer
+                    "{ctx}: active_frame id {active} does not exist"
                 )));
+            }
+            for (i, f) in frames.iter().enumerate() {
+                if frames[..i].iter().any(|o| o.id == f.id) {
+                    return Err(PaintError::invalid_format(format!(
+                        "{ctx}: duplicate frame id {}",
+                        f.id
+                    )));
+                }
+                let fctx = format!("{ctx}: frame {i}");
+                check_layers(&f.layers, &fctx)?;
+                if f.layers.is_empty() {
+                    return Err(PaintError::invalid_format(format!("{fctx}: no layers")));
+                }
+                if !f.layers.iter().any(|l| l.id == f.active_layer) {
+                    return Err(PaintError::invalid_format(format!(
+                        "{fctx}: active_layer id {} does not exist",
+                        f.active_layer
+                    )));
+                }
+                for (j, a) in f.layers.iter().enumerate() {
+                    if f.layers[..j].iter().any(|b| b.name == a.name) {
+                        return Err(PaintError::invalid_format(format!(
+                            "{fctx}: duplicate layer name '{}'",
+                            a.name
+                        )));
+                    }
+                    if f.layers[..j].iter().any(|b| b.id == a.id) {
+                        return Err(PaintError::invalid_format(format!(
+                            "{fctx}: duplicate layer id {}",
+                            a.id
+                        )));
+                    }
+                }
             }
             Ok(())
         };
+        check_frames(&self.frames, self.active_frame, "frames")?;
         // 差分エントリは静的に検証できる範囲(バッファ長・ピクセル index)のみ確認する。
-        // レイヤー id の整合など適用順に依存する破損は適用時にエラーとして検出される。
-        let check_entry = |entry: &HistoryEntry, ctx: &str| -> Result<()> {
-            let changes = match &entry.layers {
+        // レイヤー/フレーム id の整合など適用順に依存する破損は適用時にエラーとして検出される。
+        let check_layers_delta = |delta: &LayersDelta, ctx: &str| -> Result<()> {
+            let changes = match delta {
                 LayersDelta::Replace { before, after } => {
                     check_layers(before, ctx)?;
                     check_layers(after, ctx)?;
@@ -210,31 +235,38 @@ impl Project {
             }
             Ok(())
         };
+        let check_entry = |entry: &HistoryEntry, ctx: &str| -> Result<()> {
+            let changes = match &entry.frames {
+                FramesDelta::Replace { before, after } => {
+                    for f in before.iter().chain(after) {
+                        check_layers(&f.layers, ctx)?;
+                    }
+                    return Ok(());
+                }
+                FramesDelta::Patch { changes } => changes,
+            };
+            for change in changes {
+                match change {
+                    FrameChange::Added { frame, .. } | FrameChange::Removed { frame, .. } => {
+                        check_layers(&frame.layers, ctx)?;
+                    }
+                    FrameChange::Modified { layers: Some(delta), .. } => {
+                        check_layers_delta(delta, ctx)?;
+                    }
+                    FrameChange::Modified { .. } => {}
+                }
+            }
+            Ok(())
+        };
         for entry in self.history.undo.iter().chain(self.history.redo.iter()) {
             check_entry(entry, "history")?;
         }
         for (name, snap) in &self.history.checkpoints {
-            check_snapshot(snap, &format!("checkpoint '{name}'"))?;
-        }
-        if !self.layers.iter().any(|l| l.id == self.active_layer) {
-            return Err(PaintError::invalid_format(format!(
-                "active_layer id {} does not exist",
-                self.active_layer
-            )));
-        }
-        for (i, a) in self.layers.iter().enumerate() {
-            if self.layers[..i].iter().any(|b| b.name == a.name) {
-                return Err(PaintError::invalid_format(format!(
-                    "duplicate layer name '{}'",
-                    a.name
-                )));
-            }
-            if self.layers[..i].iter().any(|b| b.id == a.id) {
-                return Err(PaintError::invalid_format(format!(
-                    "duplicate layer id {}",
-                    a.id
-                )));
-            }
+            check_frames(
+                &snap.frames,
+                snap.active_frame,
+                &format!("checkpoint '{name}'"),
+            )?;
         }
         for (i, e) in self.palette.iter().enumerate() {
             if self.palette[..i].iter().any(|o| o.name == e.name) {
@@ -297,6 +329,79 @@ impl Project {
             .max()
             .unwrap_or(0)
     }
+
+    pub fn active_frame_ref(&self) -> &Frame {
+        self.frames
+            .iter()
+            .find(|f| f.id == self.active_frame)
+            .expect("active frame must exist")
+    }
+
+    pub fn active_frame_mut(&mut self) -> &mut Frame {
+        let id = self.active_frame;
+        self.frames
+            .iter_mut()
+            .find(|f| f.id == id)
+            .expect("active frame must exist")
+    }
+}
+
+/// 描画・レイヤー操作はすべてアクティブフレームを対象とするため、
+/// `project.layers` / `project.active_layer` をアクティブフレームへ委譲する。
+/// フレームをまたぐ処理だけが `project.frames` を直接触る。
+impl std::ops::Deref for Project {
+    type Target = Frame;
+    fn deref(&self) -> &Frame {
+        self.active_frame_ref()
+    }
+}
+
+impl std::ops::DerefMut for Project {
+    fn deref_mut(&mut self) -> &mut Frame {
+        self.active_frame_mut()
+    }
+}
+
+/// v1 / v2 のプロジェクトJSONを v3 へ移行する。
+/// レイヤースタックを1フレーム(id 0)へ包み、undo/redo は形式非互換のため破棄する。
+/// checkpoint(v1/v2 とも `{layers, active_layer, palette}` 形式)は同じ変換で引き継ぐ。
+fn migrate_pre_v3(head: &mut serde_json::Value) -> Result<()> {
+    let wrap = |obj: &mut serde_json::Value| -> Result<()> {
+        let (Some(layers), Some(active_layer)) =
+            (obj.get("layers").cloned(), obj.get("active_layer").cloned())
+        else {
+            return Err(PaintError::invalid_format(
+                "missing layers/active_layer in pre-v3 data",
+            ));
+        };
+        let map = obj.as_object_mut().expect("checked above");
+        map.remove("layers");
+        map.remove("active_layer");
+        map.insert(
+            "frames".into(),
+            serde_json::json!([{
+                "id": 0,
+                "duration_ms": DEFAULT_FRAME_DURATION_MS,
+                "active_layer": active_layer,
+                "layers": layers,
+            }]),
+        );
+        map.insert("active_frame".into(), serde_json::json!(0));
+        Ok(())
+    };
+    wrap(head)?;
+    head["format_version"] = serde_json::json!(FORMAT_VERSION);
+    head["history"]["undo"] = serde_json::json!([]);
+    head["history"]["redo"] = serde_json::json!([]);
+    if let Some(checkpoints) = head["history"]
+        .get_mut("checkpoints")
+        .and_then(|c| c.as_object_mut())
+    {
+        for snap in checkpoints.values_mut() {
+            wrap(snap)?;
+        }
+    }
+    Ok(())
 }
 
 /// ピクセルバッファの deflate + base64 コーデック。
@@ -488,7 +593,7 @@ mod tests {
         let path = dir.path().join("bad-snap.paint");
         let mut p = Project::new(2, 2, None).unwrap();
         p.checkpoint_save("cp").unwrap();
-        p.history.checkpoints.get_mut("cp").unwrap().active_layer = 99;
+        p.history.checkpoints.get_mut("cp").unwrap().frames[0].active_layer = 99;
         std::fs::write(&path, serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
     }
@@ -504,20 +609,27 @@ mod tests {
         // 疎差分の index をキャンバス外に書き換える
         let mut v = serde_json::to_value(&p).unwrap();
         let bogus = serde_json::to_value(HistoryEntry {
-            layers: LayersDelta::Patch {
-                changes: vec![LayerChange::Modified {
+            frames: FramesDelta::Patch {
+                changes: vec![FrameChange::Modified {
                     id: 0,
-                    attrs: None,
-                    pixels: Some(PixelDelta::Sparse {
-                        edits: vec![crate::history::PixelEdit {
-                            index: 999,
-                            before: Color::TRANSPARENT,
-                            after: Color::rgb(1, 2, 3),
+                    duration_ms: None,
+                    active_layer: None,
+                    layers: Some(LayersDelta::Patch {
+                        changes: vec![LayerChange::Modified {
+                            id: 0,
+                            attrs: None,
+                            pixels: Some(PixelDelta::Sparse {
+                                edits: vec![crate::history::PixelEdit {
+                                    index: 999,
+                                    before: Color::TRANSPARENT,
+                                    after: Color::rgb(1, 2, 3),
+                                }],
+                            }),
                         }],
                     }),
                 }],
             },
-            active_layer: None,
+            active_frame: None,
             palette: None,
         })
         .unwrap();
@@ -526,28 +638,64 @@ mod tests {
         assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
     }
 
+    /// v1/v2 共通の「単一レイヤースタック」形式の JSON を合成する。
+    /// v1 と v2 の違いは履歴の中身だけで、移行処理はどちらも同じ経路を通る。
+    fn pre_v3_json(version: u32, marker: Color) -> serde_json::Value {
+        let mut layer = Layer::new(0, "background", 2, 2);
+        layer.pixels[0] = marker;
+        let layers = serde_json::json!([{
+            "id": 0,
+            "name": "background",
+            "visible": true,
+            "opacity": 255,
+            "semantic_tag": null,
+            "description": null,
+            "pixels": pixel_codec::encode(&layer.pixels),
+        }]);
+        serde_json::json!({
+            "format_version": version,
+            "width": 2,
+            "height": 2,
+            "active_layer": 0,
+            "layers": layers,
+            "palette": [],
+            "history": {
+                "limit": 50,
+                // 旧形式の undo/redo は破棄されるので中身は読まれない
+                "undo": [{ "opaque": "old-entry" }],
+                "redo": [],
+                "checkpoints": {
+                    "cp": { "layers": layers, "active_layer": 0, "palette": [] }
+                }
+            },
+            "metadata": {
+                "created_at": "2026-07-12T00:00:00Z",
+                "updated_at": "2026-07-12T00:00:00Z",
+                "app_version": "0.1.0"
+            }
+        })
+    }
+
     #[test]
-    fn load_migrates_v1_dropping_undo_history() {
+    fn load_migrates_v1_and_v2_to_single_frame() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v1.paint");
-        let mut p = Project::new(2, 2, None).unwrap();
-        p.layers[0].pixels[0] = Color::rgb(255, 0, 0);
-        p.checkpoint_save("cp").unwrap();
-        // v1 相当の JSON を合成: 履歴は完全スナップショットの配列
-        let mut v = serde_json::to_value(&p).unwrap();
-        v["format_version"] = serde_json::json!(1);
-        v["history"]["undo"] =
-            serde_json::json!([serde_json::to_value(p.take_snapshot()).unwrap()]);
-        v["history"]["redo"] =
-            serde_json::json!([serde_json::to_value(p.take_snapshot()).unwrap()]);
-        std::fs::write(&path, v.to_string()).unwrap();
-        let loaded = Project::load(&path).unwrap();
-        // undo/redo は破棄、キャンバス内容と checkpoint は引き継ぐ
-        assert_eq!(loaded.format_version, FORMAT_VERSION);
-        assert!(loaded.history.undo.is_empty());
-        assert!(loaded.history.redo.is_empty());
-        assert_eq!(loaded.layers[0].pixels[0], Color::rgb(255, 0, 0));
-        assert!(loaded.history.checkpoints.contains_key("cp"));
+        for version in [1u32, 2] {
+            let path = dir.path().join(format!("v{version}.paint"));
+            let marker = Color::rgb(255, 0, 0);
+            std::fs::write(&path, pre_v3_json(version, marker).to_string()).unwrap();
+            let loaded = Project::load(&path).unwrap();
+            // undo/redo は破棄、キャンバス内容と checkpoint は1フレームに包んで引き継ぐ
+            assert_eq!(loaded.format_version, FORMAT_VERSION);
+            assert!(loaded.history.undo.is_empty());
+            assert!(loaded.history.redo.is_empty());
+            assert_eq!(loaded.frames.len(), 1);
+            assert_eq!(loaded.frames[0].duration_ms, DEFAULT_FRAME_DURATION_MS);
+            assert_eq!(loaded.active_frame_index(), 0);
+            assert_eq!(loaded.layers[0].pixels[0], marker);
+            let cp = &loaded.history.checkpoints["cp"];
+            assert_eq!(cp.frames.len(), 1);
+            assert_eq!(cp.frames[0].layers[0].pixels[0], marker);
+        }
     }
 
     #[test]
