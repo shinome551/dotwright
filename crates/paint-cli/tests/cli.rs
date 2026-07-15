@@ -417,6 +417,137 @@ fn batch_failure_rolls_back_everything() {
     );
 }
 
+/// named region: define → 参照(recolor / analyze / diff / preview)→ undefine
+#[test]
+fn named_region_workflow() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    ok(&file, &["new", "--width", "8", "--height", "8"]);
+
+    // define は undo 履歴に乗らない
+    let data = ok(
+        &file,
+        &["region", "define", "--name", "head", "--x", "2", "--y", "1",
+          "--width", "4", "--height", "3"],
+    );
+    assert_eq!(data["region"]["name"], "head");
+    assert_eq!(data["region"]["x"], 2);
+    assert!(data.get("undo_depth").is_none());
+    let data = ok(&file, &["info"]);
+    assert_eq!(data["history"]["undo_depth"], 0);
+    assert_eq!(data["regions"][0]["name"], "head");
+
+    let data = ok(&file, &["region", "list"]);
+    assert_eq!(data["regions"].as_array().unwrap().len(), 1);
+
+    // region内を塗ってから名前参照で recolor
+    ok(&file, &["draw", "rect", "--x", "2", "--y", "1", "--width", "4", "--height", "3",
+                "--color", "#ff0000", "--fill"]);
+    let data = ok(
+        &file,
+        &["region", "recolor", "--region", "head", "--from-color", "#ff0000",
+          "--to-color", "#00ff00"],
+    );
+    assert_eq!(data["changed_pixels"], 12);
+
+    // analyze --region: 統計はregion内のみ、bboxは絶対座標
+    let data = ok(&file, &["analyze", "--region", "head"]);
+    assert_eq!(data["region"]["name"], "head");
+    assert_eq!(data["color_count"], 1);
+    assert_eq!(data["non_transparent_bbox"]["x"], 2);
+    assert_eq!(data["non_transparent_bbox"]["width"], 4);
+    assert_eq!(data["regions"].as_array().unwrap().len(), 1);
+
+    // diff --region: region外の変更は数えない
+    ok(&file, &["checkpoint", "save", "--name", "cp"]);
+    ok(&file, &["draw", "pixel", "--x", "3", "--y", "2", "--color", "#0000ff"]);
+    ok(&file, &["draw", "pixel", "--x", "7", "--y", "7", "--color", "#0000ff"]);
+    let data = ok(&file, &["diff", "--from", "cp", "--region", "head"]);
+    assert_eq!(data["changed_pixels"], 1);
+    assert_eq!(data["bbox"]["x"], 3);
+    assert_eq!(data["bbox"]["y"], 2);
+
+    // preview --region: region矩形サイズで切り抜き
+    let out = dir.path().join("r.png");
+    let data = ok(
+        &file,
+        &["preview", "--output", out.to_str().unwrap(), "--region", "head", "--scale", "2"],
+    );
+    assert_eq!(data["region"], "head");
+    let (w, h, pixels) = read_png(&out);
+    assert_eq!((w, h), (8, 6));
+    assert_eq!(pixels[0], [0, 255, 0, 255]); // (2,1) の緑
+
+    // 名前参照の move(regionのbboxは移動に追従しない=静的)
+    let data = ok(&file, &["region", "move", "--region", "head", "--to-x", "2", "--to-y", "5"]);
+    assert!(data["changed_pixels"].as_u64().unwrap() > 0);
+    let data = ok(&file, &["region", "list"]);
+    assert_eq!(data["regions"][0]["y"], 1);
+
+    // undefine 後は参照エラー
+    let data = ok(&file, &["region", "undefine", "--name", "head"]);
+    assert_eq!(data["removed"], "head");
+    assert_eq!(err_code(&file, &["analyze", "--region", "head"]), "UNKNOWN_REGION");
+}
+
+#[test]
+fn named_region_errors_and_batch() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    ok(&file, &["new", "--width", "8", "--height", "8"]);
+
+    // キャンバス外の define
+    assert_eq!(
+        err_code(&file, &["region", "define", "--name", "big", "--x", "5", "--y", "5",
+                          "--width", "8", "--height", "8"]),
+        "OUT_OF_BOUNDS"
+    );
+    // 未知region参照
+    assert_eq!(
+        err_code(&file, &["region", "mirror", "--axis", "h", "--region", "nope"]),
+        "UNKNOWN_REGION"
+    );
+    // --region と座標の併用は不可
+    ok(&file, &["region", "define", "--name", "head", "--x", "0", "--y", "0",
+                "--width", "2", "--height", "2"]);
+    assert_eq!(
+        err_code(&file, &["region", "copy", "--region", "head", "--x", "0", "--y", "0",
+                          "--width", "2", "--height", "2", "--to-x", "4", "--to-y", "4"]),
+        "INVALID_ARGUMENT"
+    );
+    // copy はどちらかの指定が必須
+    assert_eq!(
+        err_code(&file, &["region", "copy", "--to-x", "4", "--to-y", "4"]),
+        "INVALID_ARGUMENT"
+    );
+
+    // batch 内で define と名前参照が使える(region.list は不可)
+    let script = dir.path().join("ops.json");
+    std::fs::write(
+        &script,
+        serde_json::json!([
+            { "command": "region.define",
+              "args": { "name": "body", "x": 0, "y": 4, "width": 4, "height": 4 } },
+            { "command": "draw.rect",
+              "args": { "x": 0, "y": 4, "width": 4, "height": 4, "color": "#ff0000", "fill": true } },
+            { "command": "region.mirror", "args": { "axis": "h", "region": "body" } }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let data = ok(&file, &["batch", script.to_str().unwrap()]);
+    assert_eq!(data["operations_applied"], 3);
+    let data = ok(&file, &["region", "list"]);
+    assert_eq!(data["regions"].as_array().unwrap().len(), 2);
+
+    std::fs::write(
+        &script,
+        serde_json::json!([{ "command": "region.list", "args": {} }]).to_string(),
+    )
+    .unwrap();
+    assert_eq!(err_code(&file, &["batch", script.to_str().unwrap()]), "INVALID_ARGUMENT");
+}
+
 #[test]
 fn preview_default_scale() {
     let dir = TempDir::new().unwrap();

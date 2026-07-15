@@ -109,17 +109,44 @@ pub fn diff_image(before: &[Color], after: &[Color]) -> Vec<Color> {
         .collect()
 }
 
+/// `diff_from_checkpoint` の結果。region指定時、合成バッファは切り抜き済みで
+/// width/height はその矩形サイズになる。
+#[derive(Debug)]
+pub struct DiffResult {
+    pub stats: DiffStats,
+    /// checkpoint側の合成結果
+    pub before: Vec<Color>,
+    /// 現在側の合成結果
+    pub after: Vec<Color>,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// checkpoint 保存時と現在の可視レイヤー合成結果を比較する。
-/// 戻り値は (統計, checkpoint側合成, 現在側合成)。
+/// `region` 指定時は名前付きregionの矩形内だけを比較し、bboxは絶対座標で返す。
 pub fn diff_from_checkpoint(
     project: &Project,
     checkpoint: &str,
-) -> Result<(DiffStats, Vec<Color>, Vec<Color>)> {
+    region: Option<&str>,
+) -> Result<DiffResult> {
+    let rect = project.resolve_region(region)?;
     let snap = project.checkpoint(checkpoint)?;
-    let before = render::composite_layers(&snap.layers, project.width, project.height);
-    let after = render::composite(project);
-    let stats = diff_stats(&before, &after, project.width);
-    Ok((stats, before, after))
+    let mut before = render::composite_layers(&snap.layers, project.width, project.height);
+    let mut after = render::composite(project);
+    let (width, height) = match rect {
+        Some(r) => {
+            before = render::crop_pixels(&before, project.width, r);
+            after = render::crop_pixels(&after, project.width, r);
+            (r.width, r.height)
+        }
+        None => (project.width, project.height),
+    };
+    let mut stats = diff_stats(&before, &after, width);
+    if let (Some(r), Some(bbox)) = (rect, &mut stats.bbox) {
+        bbox.x += r.x as u32;
+        bbox.y += r.y as u32;
+    }
+    Ok(DiffResult { stats, before, after, width, height })
 }
 
 #[cfg(test)]
@@ -191,14 +218,34 @@ mod tests {
         p.add_layer("hidden", None).unwrap();
         p.layers[1].pixels[1] = G;
         p.set_layer_visible("hidden", false).unwrap();
-        let (stats, before, after) = diff_from_checkpoint(&p, "cp").unwrap();
-        assert_eq!(before, vec![T, T]);
-        assert_eq!(after, vec![R, T]);
-        assert_eq!(stats.added_pixels, 1);
-        assert_eq!(stats.changed_pixels, 1);
+        let r = diff_from_checkpoint(&p, "cp", None).unwrap();
+        assert_eq!((r.width, r.height), (2, 1));
+        assert_eq!(r.before, vec![T, T]);
+        assert_eq!(r.after, vec![R, T]);
+        assert_eq!(r.stats.added_pixels, 1);
+        assert_eq!(r.stats.changed_pixels, 1);
         assert_eq!(
-            diff_from_checkpoint(&p, "nope").unwrap_err().code(),
+            diff_from_checkpoint(&p, "nope", None).unwrap_err().code(),
             "UNKNOWN_CHECKPOINT"
+        );
+    }
+
+    #[test]
+    fn diff_region_restricts_and_offsets_bbox() {
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.region_define("head", 2, 2, 3, 3).unwrap();
+        p.checkpoint_save("cp").unwrap();
+        p.layers[0].pixels[3 * 8 + 3] = R; // (3,3) region内
+        p.layers[0].pixels[7 * 8 + 7] = G; // (7,7) region外
+        let r = diff_from_checkpoint(&p, "cp", Some("head")).unwrap();
+        assert_eq!((r.width, r.height), (3, 3));
+        assert_eq!(r.before.len(), 9);
+        assert_eq!(r.after.len(), 9);
+        assert_eq!(r.stats.changed_pixels, 1); // region外の変更は数えない
+        assert_eq!(r.stats.bbox, Some(BBox { x: 3, y: 3, width: 1, height: 1 }));
+        assert_eq!(
+            diff_from_checkpoint(&p, "cp", Some("nope")).unwrap_err().code(),
+            "UNKNOWN_REGION"
         );
     }
 }

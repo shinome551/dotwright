@@ -104,6 +104,9 @@ impl Command {
                     RegionCmd::Mirror(_) => "mirror",
                     RegionCmd::Recolor(_) => "recolor",
                     RegionCmd::Rotate(_) => "rotate",
+                    RegionCmd::Define(_) => "define",
+                    RegionCmd::List => "list",
+                    RegionCmd::Undefine(_) => "undefine",
                 }
             ),
             Command::Get { cmd } => match cmd {
@@ -289,6 +292,26 @@ pub enum RegionCmd {
     Recolor(RegionRecolorArgs),
     /// 時計回りに回転する(領域省略時はレイヤー全体。左上起点配置)
     Rotate(RegionRotateArgs),
+    /// 名前付きregionを登録する(同名は上書き。undo対象外)
+    Define(RegionDefineArgs),
+    /// 登録済みの名前付きregion一覧を表示する
+    List,
+    /// 名前付きregionを削除する(undo対象外)
+    Undefine(LayerNameArgs),
+}
+
+#[derive(Args)]
+pub struct RegionDefineArgs {
+    #[arg(long)]
+    pub name: String,
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    #[arg(long)]
+    pub width: u32,
+    #[arg(long)]
+    pub height: u32,
 }
 
 #[derive(Args)]
@@ -296,6 +319,9 @@ pub struct RegionRotateArgs {
     /// 回転角度(90 / 180 / 270)
     #[arg(long)]
     pub degrees: u32,
+    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
+    #[arg(long)]
+    pub region: Option<String>,
     #[arg(long, allow_negative_numbers = true)]
     pub x: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -308,14 +334,17 @@ pub struct RegionRotateArgs {
 
 #[derive(Args)]
 pub struct RegionCopyArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
+    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
     #[arg(long)]
-    pub width: u32,
+    pub region: Option<String>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: Option<i64>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: Option<i64>,
     #[arg(long)]
-    pub height: u32,
+    pub width: Option<u32>,
+    #[arg(long)]
+    pub height: Option<u32>,
     #[arg(long, allow_negative_numbers = true)]
     pub to_x: i64,
     #[arg(long, allow_negative_numbers = true)]
@@ -334,6 +363,9 @@ pub enum Axis {
 pub struct RegionMirrorArgs {
     #[arg(long, value_enum)]
     pub axis: Axis,
+    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
+    #[arg(long)]
+    pub region: Option<String>,
     #[arg(long, allow_negative_numbers = true)]
     pub x: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -350,6 +382,9 @@ pub struct RegionRecolorArgs {
     pub from_color: String,
     #[arg(long)]
     pub to_color: String,
+    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
+    #[arg(long)]
+    pub region: Option<String>,
     #[arg(long, allow_negative_numbers = true)]
     pub x: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -381,6 +416,9 @@ pub struct AnalyzeArgs {
     /// 分析対象レイヤー(省略時は可視レイヤーの合成結果)
     #[arg(long)]
     pub layer: Option<String>,
+    /// 名前付きregionの矩形内だけを分析する
+    #[arg(long)]
+    pub region: Option<String>,
     /// 色分布の上位件数
     #[arg(long, default_value_t = 16)]
     pub top_colors: usize,
@@ -391,6 +429,9 @@ pub struct DiffArgs {
     /// 比較元checkpoint名
     #[arg(long)]
     pub from: String,
+    /// 名前付きregionの矩形内だけを比較する
+    #[arg(long)]
+    pub region: Option<String>,
     /// 差分可視化PNGの出力先
     #[arg(long)]
     pub output: Option<PathBuf>,
@@ -412,6 +453,9 @@ pub struct ExportArgs {
 pub struct PreviewArgs {
     #[arg(long)]
     pub output: PathBuf,
+    /// 名前付きregionの矩形に切り抜いて出力する(--grid時のラベルは絶対座標)
+    #[arg(long)]
+    pub region: Option<String>,
     /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。--grid時は最低8)
     #[arg(long)]
     pub scale: Option<u32>,

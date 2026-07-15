@@ -108,12 +108,30 @@ pub struct FillArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegionCopyArgs {
+    /// 対象矩形を名前付きregionで指定する(x等の座標指定と排他)
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[serde(default)]
+    pub y: Option<i64>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    pub to_x: i64,
+    pub to_y: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegionDefineArgs {
+    /// region名(例: head)。同名は上書き
+    pub name: String,
     pub x: i64,
     pub y: i64,
     pub width: u32,
     pub height: u32,
-    pub to_x: i64,
-    pub to_y: i64,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -130,6 +148,9 @@ pub enum AxisArg {
 pub struct RegionMirrorArgs {
     /// 反転軸(h=左右 / v=上下)
     pub axis: AxisArg,
+    /// 対象矩形を名前付きregionで指定する(x等の座標指定と排他)
+    #[serde(default)]
+    pub region: Option<String>,
     #[serde(default)]
     pub x: Option<i64>,
     #[serde(default)]
@@ -147,6 +168,9 @@ pub struct RegionRecolorArgs {
     pub from_color: String,
     /// 置換後の色
     pub to_color: String,
+    /// 対象矩形を名前付きregionで指定する(x等の座標指定と排他)
+    #[serde(default)]
+    pub region: Option<String>,
     #[serde(default)]
     pub x: Option<i64>,
     #[serde(default)]
@@ -162,6 +186,9 @@ pub struct RegionRecolorArgs {
 pub struct RegionRotateArgs {
     /// 時計回りの回転角度(90 / 180 / 270)
     pub degrees: u32,
+    /// 対象矩形を名前付きregionで指定する(x等の座標指定と排他)
+    #[serde(default)]
+    pub region: Option<String>,
     #[serde(default)]
     pub x: Option<i64>,
     #[serde(default)]
@@ -188,6 +215,9 @@ pub struct AnalyzeArgs {
     /// 分析対象レイヤー(省略時は可視レイヤーの合成結果)
     #[serde(default)]
     pub layer: Option<String>,
+    /// 名前付きregionの矩形内だけを分析する
+    #[serde(default)]
+    pub region: Option<String>,
     /// 色分布の上位件数(省略時は16)
     #[serde(default)]
     pub top_colors: Option<usize>,
@@ -198,6 +228,9 @@ pub struct AnalyzeArgs {
 pub struct DiffArgs {
     /// 比較元checkpoint名
     pub from: String,
+    /// 名前付きregionの矩形内だけを比較する
+    #[serde(default)]
+    pub region: Option<String>,
     /// 差分可視化PNG(base64)を応答に含める(省略時はtrue)
     #[serde(default)]
     pub image: Option<bool>,
@@ -219,6 +252,9 @@ pub struct ExportArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewArgs {
+    /// 名前付きregionの矩形に切り抜いて出力する(grid時のラベルは絶対座標)
+    #[serde(default)]
+    pub region: Option<String>,
     /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。grid時は最低8)
     #[serde(default)]
     pub scale: Option<u32>,

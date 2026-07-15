@@ -30,7 +30,7 @@
 | `FILE_NOT_FOUND` | プロジェクトファイルがない(先に `new`) |
 | `INVALID_FORMAT` | ファイル破損・未知の `format_version` |
 | `OUT_OF_BOUNDS` | 座標・矩形がキャンバス外 |
-| `UNKNOWN_LAYER` / `UNKNOWN_COLOR` / `UNKNOWN_CHECKPOINT` | 未登録の名前を指定 |
+| `UNKNOWN_LAYER` / `UNKNOWN_COLOR` / `UNKNOWN_CHECKPOINT` / `UNKNOWN_REGION` | 未登録の名前を指定 |
 | `NOTHING_TO_UNDO` / `NOTHING_TO_REDO` | 履歴が空 |
 | `DUPLICATE_NAME` | レイヤー・パレットの名前重複 |
 | `INVALID_ARGUMENT` | 引数不正(サイズ0、既存ファイルへの `new` など) |
@@ -90,16 +90,43 @@ paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/
 - `rotate` の90/270度は幅高さが入れ替わる。回転結果は元矩形の**左上起点**に置かれ、
   キャンバスに収まらなければ `OUT_OF_BOUNDS`。元矩形の残りは透明化される。
 
+### 名前付きregion(semantic region)
+
+意味的領域(頭・体など)を名前付きbboxとして登録し、以後は座標の代わりに名前で参照する。
+
+```sh
+paint region define --name head --x 8 --y 2 --width 12 --height 10   # 同名は上書き
+paint region list
+paint region undefine --name head
+```
+
+登録後は region系操作と観察系コマンドの `--region <name>` で参照できる:
+
+```sh
+paint region recolor --region head --from-color "#ff0000" --to-color "#cc3333"
+paint region move --region head --to-x 10 --to-y 2
+paint analyze --region head          # 統計をregion内に限定
+paint diff --from cp --region head   # region内の変更だけ数える
+paint preview --output head.png --region head [--grid]   # regionを切り抜き
+```
+
+- `--region` と座標指定(`--x` 等)の併用はエラー。`copy` / `move` はどちらか一方が必須。
+- **bboxは静的**: `region move` などでピクセルを動かしても登録済みbboxは追従しない。
+  動かした後は `region define` で再登録する。
+- 登録・削除は undo 履歴に乗らず、checkpoint restore でも変化しない(checkpointと同じメタデータ扱い)。
+- 自動認識は行わない。領域の同定と登録は常にエージェント側の責任。
+
 ### 観察・取得
 
 ```sh
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
-paint analyze [--layer body] [--top-colors 16]
-paint diff --from <checkpoint> [--output diff.png] [--scale <n>]
+paint analyze [--layer body] [--region head] [--top-colors 16]
+paint diff --from <checkpoint> [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
-paint preview --output preview.png [--scale <n>] [--grid]
+paint preview --output preview.png [--region head] [--scale <n>] [--grid]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
+    # --region: 名前付きregionの矩形に切り抜き(--gridのラベルは絶対座標のまま)
 ```
 
 `analyze` の data(画像を見ずに状態を把握するための構造化情報):
@@ -110,6 +137,7 @@ paint preview --output preview.png [--scale <n>] [--grid]
   "target": "composite",
   "active_layer": "body",
   "layers": [ { "name": "body", "visible": true, "semantic_tag": "character_body", "..." : "..." } ],
+  "regions": [ { "name": "head", "x": 8, "y": 2, "width": 12, "height": 10 } ],
   "non_transparent_bbox": { "x": 5, "y": 3, "width": 22, "height": 26 },
   "transparent_ratio": 0.43,
   "color_count": 12,
@@ -119,6 +147,8 @@ paint preview --output preview.png [--scale <n>] [--grid]
 ```
 
 - 全透明なら `non_transparent_bbox` は `null`。色分布は透明を除き出現数降順で上位N件(既定16)。
+- `--region` 指定時は統計がregion内に限定され、`region` フィールドに対象のbboxが入る
+  (`non_transparent_bbox` はキャンバス絶対座標のまま)。
 
 `diff` の data(checkpoint保存時と現在の合成結果の比較):
 
@@ -167,7 +197,8 @@ paint batch ops.json
 ]
 ```
 
-- 使用可能なのは変更系のみ: `draw.*` / `fill` / `region.*` / `layer.*` / `palette.add` / `palette.remove`。
+- 使用可能なのは変更系のみ: `draw.*` / `fill` / `region.*`(`region.define` / `region.undefine` 含む)/
+  `layer.*` / `palette.add` / `palette.remove`。
 - **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
   失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。
 - undo 履歴にはバッチ全体が**1エントリ**で乗る(`undo` 1回で全部戻る)。
@@ -239,6 +270,8 @@ paint layer merge --name effects --into body
 - 各操作後の `changed_pixels` を必ず確認する。0 は「効いていない」シグナル。
 - 大きな編集の前には必ず `checkpoint save`。undo は50回で最古から消える。
 - 座標に迷ったら `analyze` の `non_transparent_bbox` と `get pixel` で確かめてから描く。
+- パーツ単位で作業するなら最初に `region define` で名前付きbboxを登録し、
+  以後の編集・確認(`--region`)を名前参照にすると座標ミスが減る。移動したら再登録を忘れずに。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
 - 座標を正確に読みたいときは `preview --grid`(MCPでは `grid: true`)。ピクセルがグリッド線で区切られ、上端・左端に座標ラベルが付く。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。

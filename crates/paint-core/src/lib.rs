@@ -17,3 +17,4 @@ pub use error::{PaintError, Result};
 pub use history::{History, Snapshot};
 pub use palette::{PaletteEntry, PaletteMode};
 pub use project::Project;
+pub use region::NamedRegion;

@@ -4,6 +4,7 @@ use crate::canvas::Layer;
 use crate::color::Color;
 use crate::error::{PaintError, Result};
 use crate::project::Project;
+use crate::region::Rect;
 
 /// preview の既定倍率の基準: 長辺がこのピクセル数以上になる最小の整数倍率。
 pub const PREVIEW_TARGET_LONG_EDGE: u32 = 256;
@@ -33,6 +34,16 @@ pub fn composite_pixel(layers: &[Layer], width: u32, x: u32, y: u32) -> Color {
     let mut out = Color::TRANSPARENT;
     for layer in layers.iter().filter(|l| l.visible) {
         out = layer.pixels[i].over(out, layer.opacity);
+    }
+    out
+}
+
+/// 行優先バッファから矩形領域を切り出す。rect はキャンバス内に収まっていること。
+pub fn crop_pixels(pixels: &[Color], canvas_w: u32, rect: Rect) -> Vec<Color> {
+    let mut out = Vec::with_capacity((rect.width * rect.height) as usize);
+    for dy in 0..rect.height as usize {
+        let start = (rect.y as usize + dy) * canvas_w as usize + rect.x as usize;
+        out.extend_from_slice(&pixels[start..start + rect.width as usize]);
     }
     out
 }
@@ -93,40 +104,50 @@ pub fn write_png(path: &Path, pixels: &[Color], width: u32, height: u32) -> Resu
 
 /// 合成結果を `scale` 倍(省略時1)で PNG 出力する。出力サイズを返す。
 pub fn export_png(project: &Project, path: &Path, scale: Option<u32>) -> Result<(u32, u32)> {
-    let scale = validate_scale(project, scale.unwrap_or(1))?;
-    render_scaled(project, path, scale)
+    let scale = validate_scale(project.width, project.height, scale.unwrap_or(1))?;
+    let composed = composite(project);
+    let scaled = scale_pixels(&composed, project.width, project.height, scale);
+    let (w, h) = (project.width * scale, project.height * scale);
+    write_png(path, &scaled, w, h)?;
+    Ok((w, h))
 }
 
 /// preview: 既定 scale は長辺256px以上になる最小整数倍率。
-pub fn preview_png(project: &Project, path: &Path, scale: Option<u32>) -> Result<(u32, u32, u32)> {
+/// `region` 指定時は名前付きregionの矩形に切り抜いてから拡大する。
+pub fn preview_png(
+    project: &Project,
+    path: &Path,
+    scale: Option<u32>,
+    region: Option<&str>,
+) -> Result<(u32, u32, u32)> {
+    let rect = project.resolve_region(region)?;
+    let (w, h) = rect.map_or((project.width, project.height), |r| (r.width, r.height));
     let scale = match scale {
-        Some(s) => validate_scale(project, s)?,
-        None => default_preview_scale(project.width, project.height),
+        Some(s) => validate_scale(w, h, s)?,
+        None => default_preview_scale(w, h),
     };
-    let (w, h) = render_scaled(project, path, scale)?;
-    Ok((w, h, scale))
+    let composed = composite(project);
+    let view = match rect {
+        Some(r) => crop_pixels(&composed, project.width, r),
+        None => composed,
+    };
+    let scaled = scale_pixels(&view, w, h, scale);
+    write_png(path, &scaled, w * scale, h * scale)?;
+    Ok((w * scale, h * scale, scale))
 }
 
 /// PNG を出力する全コマンド(export / preview / diff)共通の scale 検証。
-pub fn validate_scale(project: &Project, scale: u32) -> Result<u32> {
+pub fn validate_scale(width: u32, height: u32, scale: u32) -> Result<u32> {
     if scale == 0 {
         return Err(PaintError::invalid_argument("scale must be >= 1"));
     }
-    let long_edge = project.width.max(project.height) as u64 * scale as u64;
+    let long_edge = width.max(height) as u64 * scale as u64;
     if long_edge > MAX_OUTPUT_LONG_EDGE {
         return Err(PaintError::invalid_argument(format!(
             "scaled output long edge {long_edge}px exceeds limit {MAX_OUTPUT_LONG_EDGE}px"
         )));
     }
     Ok(scale)
-}
-
-fn render_scaled(project: &Project, path: &Path, scale: u32) -> Result<(u32, u32)> {
-    let composed = composite(project);
-    let scaled = scale_pixels(&composed, project.width, project.height, scale);
-    let (w, h) = (project.width * scale, project.height * scale);
-    write_png(path, &scaled, w, h)?;
-    Ok((w, h))
 }
 
 #[cfg(test)]
@@ -232,11 +253,51 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preview.png");
         let p = Project::new(32, 16, None).unwrap();
-        let (w, h, scale) = preview_png(&p, &path, None).unwrap();
+        let (w, h, scale) = preview_png(&p, &path, None, None).unwrap();
         assert_eq!(scale, 8);
         assert_eq!((w, h), (256, 128));
         let (rw, rh, _) = read_png(&path);
         assert_eq!((rw, rh), (256, 128));
+    }
+
+    #[test]
+    fn crop_pixels_extracts_subrect() {
+        // 4x3 のバッファから (1,1) 2x2 を切り出す
+        let mut pixels = vec![T; 12];
+        pixels[5] = R; // (1,1)
+        pixels[10] = B; // (2,2)
+        let cropped = crop_pixels(&pixels, 4, Rect::new(1, 1, 2, 2));
+        assert_eq!(cropped, vec![R, T, T, B]);
+    }
+
+    #[test]
+    fn preview_png_crops_to_named_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("region.png");
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.layers[0].pixels[2 * 8 + 3] = R; // (3,2)
+        p.region_define("head", 3, 2, 2, 2).unwrap();
+        let (w, h, scale) = preview_png(&p, &path, Some(1), Some("head")).unwrap();
+        assert_eq!((w, h, scale), (2, 2, 1));
+        let (_, _, pixels) = read_png(&path);
+        assert_eq!(pixels[0], R);
+        assert_eq!(pixels[1], T);
+        assert_eq!(
+            preview_png(&p, &path, None, Some("nope")).unwrap_err().code(),
+            "UNKNOWN_REGION"
+        );
+    }
+
+    #[test]
+    fn preview_default_scale_follows_region_size() {
+        // region が小さければ既定scaleは region 基準で大きくなる
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("region-scale.png");
+        let mut p = Project::new(256, 256, None).unwrap();
+        p.region_define("part", 0, 0, 4, 4).unwrap();
+        let (w, h, scale) = preview_png(&p, &path, None, Some("part")).unwrap();
+        assert_eq!(scale, 64); // 4*64=256
+        assert_eq!((w, h), (256, 256));
     }
 
     #[test]

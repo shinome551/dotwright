@@ -27,6 +27,9 @@ pub enum PaintError {
     #[error("unknown checkpoint: {name}")]
     UnknownCheckpoint { name: String },
 
+    #[error("unknown region: {name}")]
+    UnknownRegion { name: String },
+
     #[error("duplicate name: {name}")]
     DuplicateName { name: String },
 
@@ -61,6 +64,7 @@ impl PaintError {
             PaintError::NothingToUndo => "NOTHING_TO_UNDO",
             PaintError::NothingToRedo => "NOTHING_TO_REDO",
             PaintError::UnknownCheckpoint { .. } => "UNKNOWN_CHECKPOINT",
+            PaintError::UnknownRegion { .. } => "UNKNOWN_REGION",
             PaintError::DuplicateName { .. } => "DUPLICATE_NAME",
             PaintError::InvalidArgument { .. } => "INVALID_ARGUMENT",
             PaintError::PaletteViolation { .. } => "PALETTE_VIOLATION",

@@ -27,10 +27,25 @@ pub fn run(cli: Cli) -> Result<Value> {
             let changed = draw::flood_fill(p.active_layer_mut(), w, h, args.x, args.y, color)?;
             Ok(changed_data(p, changed))
         }),
-        Command::Region { cmd } => mutate(file, |p, warnings| cmd_region(p, cmd, warnings)),
+        Command::Region { cmd } => match cmd {
+            RegionCmd::List => read_only(file, |p| Ok(json!({ "regions": p.regions }))),
+            // define / undefine は checkpoint save と同様の履歴外メタデータ操作
+            cmd @ (RegionCmd::Define(_) | RegionCmd::Undefine(_)) => {
+                let mut project = Project::load(file)?;
+                let data = cmd_region(&mut project, cmd, &mut Vec::new())?;
+                project.save(file)?;
+                Ok(data)
+            }
+            cmd => mutate(file, |p, warnings| cmd_region(p, cmd, warnings)),
+        },
         Command::Get { cmd: GetCmd::Pixel(args) } => read_only(file, |p| cmd_get_pixel(p, args)),
         Command::Analyze(args) => read_only(file, |p| {
-            let data = analyze::analyze(p, args.layer.as_deref(), args.top_colors)?;
+            let data = analyze::analyze(
+                p,
+                args.layer.as_deref(),
+                args.top_colors,
+                args.region.as_deref(),
+            )?;
             Ok(serde_json::to_value(data).expect("serializable"))
         }),
         Command::Diff(args) => read_only(file, |p| cmd_diff(p, args)),
@@ -43,17 +58,22 @@ pub fn run(cli: Cli) -> Result<Value> {
             }))
         }),
         Command::Preview(args) => read_only(file, |p| {
+            let region = args.region.as_deref();
             let (w, h, scale) = if args.grid {
-                let (pixels, w, h, scale) = grid::grid_preview(p, args.scale)?;
+                let (pixels, w, h, scale) = grid::grid_preview(p, args.scale, region)?;
                 render::write_png(&args.output, &pixels, w, h)?;
                 (w, h, scale)
             } else {
-                render::preview_png(p, &args.output, args.scale)?
+                render::preview_png(p, &args.output, args.scale, region)?
             };
-            Ok(json!({
+            let mut data = json!({
                 "output": args.output.display().to_string(),
                 "width": w, "height": h, "scale": scale, "grid": args.grid,
-            }))
+            });
+            if let Some(name) = region {
+                data["region"] = json!(name);
+            }
+            Ok(data)
         }),
         Command::Palette { cmd } => match cmd {
             PaletteCmd::List => read_only(file, |p| Ok(json!({ "palette": p.palette }))),
@@ -148,6 +168,7 @@ fn cmd_info(project: &Project) -> Result<Value> {
         "active_layer": project.active_layer_ref().name,
         "layers": layer_infos(project),
         "palette": project.palette,
+        "regions": project.regions,
         "history": {
             "undo_depth": project.history.undo.len(),
             "redo_depth": project.history.redo.len(),
@@ -278,6 +299,39 @@ fn optional_rect(
     }
 }
 
+/// `--region <名前>` と座標指定の排他解決。どちらも省略可(None)。
+fn named_or_coords_rect(
+    project: &Project,
+    region: Option<&str>,
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<Rect>> {
+    match (region, optional_rect(x, y, width, height)?) {
+        (Some(name), None) => Ok(Some(project.named_region(name)?.rect())),
+        (Some(_), Some(_)) => Err(PaintError::invalid_argument(
+            "--region cannot be combined with --x/--y/--width/--height",
+        )),
+        (None, rect) => Ok(rect),
+    }
+}
+
+/// copy / move の対象矩形: `--region` か座標4点のどちらか一方が必須。
+fn required_rect(project: &Project, args: &RegionCopyArgs) -> Result<Rect> {
+    named_or_coords_rect(
+        project,
+        args.region.as_deref(),
+        args.x,
+        args.y,
+        args.width,
+        args.height,
+    )?
+    .ok_or_else(|| {
+        PaintError::invalid_argument("specify --region or all of --x --y --width --height")
+    })
+}
+
 fn cmd_region(
     project: &mut Project,
     cmd: RegionCmd,
@@ -285,24 +339,35 @@ fn cmd_region(
 ) -> Result<Value> {
     let (w, h) = (project.width, project.height);
     let changed = match cmd {
-        RegionCmd::Copy(args) => region::copy(
-            project.active_layer_mut(),
-            w,
-            h,
-            Rect::new(args.x, args.y, args.width, args.height),
-            args.to_x,
-            args.to_y,
-        )?,
-        RegionCmd::Move(args) => region::move_rect(
-            project.active_layer_mut(),
-            w,
-            h,
-            Rect::new(args.x, args.y, args.width, args.height),
-            args.to_x,
-            args.to_y,
-        )?,
+        RegionCmd::Define(args) => {
+            let region =
+                project.region_define(&args.name, args.x, args.y, args.width, args.height)?;
+            return Ok(json!({ "region": region }));
+        }
+        RegionCmd::Undefine(args) => {
+            project.region_undefine(&args.name)?;
+            return Ok(json!({
+                "removed": args.name,
+                "regions": project.regions.iter().map(|r| &r.name).collect::<Vec<_>>(),
+            }));
+        }
+        RegionCmd::Copy(args) => {
+            let src = required_rect(project, &args)?;
+            region::copy(project.active_layer_mut(), w, h, src, args.to_x, args.to_y)?
+        }
+        RegionCmd::Move(args) => {
+            let src = required_rect(project, &args)?;
+            region::move_rect(project.active_layer_mut(), w, h, src, args.to_x, args.to_y)?
+        }
         RegionCmd::Mirror(args) => {
-            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            let rect = named_or_coords_rect(
+                project,
+                args.region.as_deref(),
+                args.x,
+                args.y,
+                args.width,
+                args.height,
+            )?;
             let axis = match args.axis {
                 Axis::H => MirrorAxis::Horizontal,
                 Axis::V => MirrorAxis::Vertical,
@@ -310,17 +375,32 @@ fn cmd_region(
             region::mirror(project.active_layer_mut(), w, h, axis, rect)?
         }
         RegionCmd::Recolor(args) => {
-            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            let rect = named_or_coords_rect(
+                project,
+                args.region.as_deref(),
+                args.x,
+                args.y,
+                args.width,
+                args.height,
+            )?;
             // from は既存ピクセルの照合対象なので制約チェックは to のみ
             let from = project.resolve_color(&args.from_color)?;
             let to = resolve_draw_color(project, &args.to_color, warnings)?;
             region::recolor(project.active_layer_mut(), w, h, from, to, rect)?
         }
         RegionCmd::Rotate(args) => {
-            let rect = optional_rect(args.x, args.y, args.width, args.height)?;
+            let rect = named_or_coords_rect(
+                project,
+                args.region.as_deref(),
+                args.x,
+                args.y,
+                args.width,
+                args.height,
+            )?;
             let rotation = Rotation::from_degrees(args.degrees)?;
             region::rotate(project.active_layer_mut(), w, h, rotation, rect)?
         }
+        RegionCmd::List => unreachable!("handled as read-only"),
     };
     Ok(changed_data(project, changed))
 }
@@ -355,18 +435,21 @@ fn cmd_get_pixel(project: &Project, args: GetPixelArgs) -> Result<Value> {
 }
 
 fn cmd_diff(project: &Project, args: DiffArgs) -> Result<Value> {
-    let (stats, before, after) = diff::diff_from_checkpoint(project, &args.from)?;
-    let mut data = serde_json::to_value(&stats).expect("serializable");
+    let result = diff::diff_from_checkpoint(project, &args.from, args.region.as_deref())?;
+    let mut data = serde_json::to_value(&result.stats).expect("serializable");
     data["from"] = json!(args.from);
+    if let Some(region) = &args.region {
+        data["region"] = json!(region);
+    }
     if let Some(output) = &args.output {
         // export / preview と同じ検証を通す(scale 0 の panic と巨大出力を防ぐ)
         let scale = match args.scale {
-            Some(s) => render::validate_scale(project, s)?,
-            None => render::default_preview_scale(project.width, project.height),
+            Some(s) => render::validate_scale(result.width, result.height, s)?,
+            None => render::default_preview_scale(result.width, result.height),
         };
-        let image = diff::diff_image(&before, &after);
-        let scaled = render::scale_pixels(&image, project.width, project.height, scale);
-        render::write_png(output, &scaled, project.width * scale, project.height * scale)?;
+        let image = diff::diff_image(&result.before, &result.after);
+        let scaled = render::scale_pixels(&image, result.width, result.height, scale);
+        render::write_png(output, &scaled, result.width * scale, result.height * scale)?;
         data["output"] = json!(output.display().to_string());
         data["scale"] = json!(scale);
     }
@@ -541,12 +624,12 @@ fn exec_batch_op(
                 draw::flood_fill(project.active_layer_mut(), w, h, args.x, args.y, color)?;
             Ok(changed_data(project, changed))
         }
+        Command::Region { cmd: RegionCmd::List }
+        | Command::Layer { cmd: LayerCmd::List }
+        | Command::Palette { cmd: PaletteCmd::List } => Err(PaintError::invalid_argument(
+            "read-only commands are not allowed in batch",
+        )),
         Command::Region { cmd } => cmd_region(project, cmd, warnings),
-        Command::Layer { cmd: LayerCmd::List } | Command::Palette { cmd: PaletteCmd::List } => {
-            Err(PaintError::invalid_argument(
-                "read-only commands are not allowed in batch",
-            ))
-        }
         Command::Layer { cmd } => cmd_layer(project, cmd),
         Command::Palette { cmd: PaletteCmd::Mode(_) } => Err(PaintError::invalid_argument(
             "'palette.mode' is not allowed in batch",

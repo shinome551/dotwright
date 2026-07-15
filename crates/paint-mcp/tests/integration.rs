@@ -242,6 +242,118 @@ async fn full_workflow() {
 }
 
 #[tokio::test]
+async fn named_regions_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+
+    // 新ツールが公開されている
+    let tools = client.list_all_tools().await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
+    for expected in ["region_define", "region_list", "region_undefine"] {
+        assert!(names.contains(&expected), "missing tool: {expected}");
+    }
+
+    call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
+
+    // define は undo 履歴に乗らない
+    let data = call_ok(
+        &client,
+        "region_define",
+        json!({ "name": "head", "x": 2, "y": 1, "width": 4, "height": 3 }),
+    )
+    .await;
+    assert_eq!(data["region"]["name"], "head");
+    let info = call_ok(&client, "info", json!({})).await;
+    assert_eq!(info["history"]["undo_depth"], 0);
+    assert_eq!(info["regions"][0]["name"], "head");
+
+    // 名前参照の描画系: region内を塗って recolor
+    call_ok(
+        &client,
+        "draw_rect",
+        json!({ "x": 2, "y": 1, "width": 4, "height": 3, "color": "#ff0000", "fill": true }),
+    )
+    .await;
+    let data = call_ok(
+        &client,
+        "region_recolor",
+        json!({ "region": "head", "from_color": "#ff0000", "to_color": "#00ff00" }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 12);
+
+    // analyze の region 絞り込み(bboxは絶対座標)
+    let data = call_ok(&client, "analyze", json!({ "region": "head" })).await;
+    assert_eq!(data["region"]["name"], "head");
+    assert_eq!(data["non_transparent_bbox"]["x"], 2);
+    assert_eq!(data["color_count"], 1);
+
+    // preview の region 切り抜き
+    let result = call(
+        &client,
+        "preview",
+        json!({ "region": "head", "scale": 1 }),
+    )
+    .await;
+    assert_eq!(result.is_error, Some(false));
+    let data = result.structured_content.clone().unwrap();
+    assert_eq!(data["width"], 4);
+    assert_eq!(data["height"], 3);
+    decode_png_content(&result);
+
+    // diff の region 絞り込み(region外の変更は数えない)
+    call_ok(&client, "checkpoint_save", json!({ "name": "cp" })).await;
+    call_ok(&client, "draw_pixel", json!({ "x": 3, "y": 2, "color": "#0000ff" })).await;
+    call_ok(&client, "draw_pixel", json!({ "x": 7, "y": 7, "color": "#0000ff" })).await;
+    let data = call_ok(
+        &client,
+        "diff",
+        json!({ "from": "cp", "region": "head", "image": false }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 1);
+    assert_eq!(data["bbox"]["x"], 3);
+
+    // region と座標の併用・未知region参照はエラー
+    assert_eq!(
+        call_err(
+            &client,
+            "region_copy",
+            json!({ "region": "head", "x": 0, "y": 0, "width": 2, "height": 2,
+                    "to_x": 4, "to_y": 4 }),
+        )
+        .await,
+        "INVALID_ARGUMENT"
+    );
+    assert_eq!(
+        call_err(&client, "analyze", json!({ "region": "nope" })).await,
+        "UNKNOWN_REGION"
+    );
+
+    // batch 内 define + 名前参照
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "region.define", "args": { "name": "body", "x": 0, "y": 4, "width": 4, "height": 4 } },
+            { "command": "region.mirror", "args": { "axis": "h", "region": "body" } },
+        ] }),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 2);
+
+    // undefine 後は参照エラー
+    call_ok(&client, "region_undefine", json!({ "name": "head" })).await;
+    let data = call_ok(&client, "region_list", json!({})).await;
+    let regions = data["regions"].as_array().unwrap();
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0]["name"], "body");
+
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn palette_constraints_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("canvas.paint");

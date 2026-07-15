@@ -1,7 +1,10 @@
+use serde::{Deserialize, Serialize};
+
 use crate::canvas::Layer;
 use crate::color::Color;
 use crate::draw::idx;
 use crate::error::{PaintError, Result};
+use crate::project::Project;
 
 /// region 系コマンドの対象矩形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +18,88 @@ pub struct Rect {
 impl Rect {
     pub fn new(x: i64, y: i64, width: u32, height: u32) -> Rect {
         Rect { x, y, width, height }
+    }
+}
+
+/// 名前付きregion(semantic region): エージェントが意味的領域(頭・体など)を
+/// bboxとして登録し、以後は座標の代わりに名前で参照する。
+/// 自動認識は行わず、登録は常にエージェント側の責任(extend.md §9.3)。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NamedRegion {
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl NamedRegion {
+    pub fn rect(&self) -> Rect {
+        Rect::new(self.x as i64, self.y as i64, self.width, self.height)
+    }
+}
+
+/// 名前付きregionの登録・参照。undo履歴外のメタデータであり、
+/// checkpoint restore でも変化しない。ピクセルを動かしてもbboxは追従しない(静的)。
+impl Project {
+    /// 登録する。checkpoint save と同様に同名は上書き。矩形はキャンバス内必須。
+    pub fn region_define(
+        &mut self,
+        name: &str,
+        x: i64,
+        y: i64,
+        width: u32,
+        height: u32,
+    ) -> Result<&NamedRegion> {
+        if name.is_empty() {
+            return Err(PaintError::invalid_argument("region name must not be empty"));
+        }
+        check_rect(
+            self.width,
+            self.height,
+            Rect::new(x, y, width, height),
+            &format!("region '{name}'"),
+        )?;
+        let region = NamedRegion {
+            name: name.to_string(),
+            x: x as u32,
+            y: y as u32,
+            width,
+            height,
+        };
+        match self.regions.iter().position(|r| r.name == name) {
+            Some(i) => {
+                self.regions[i] = region;
+                Ok(&self.regions[i])
+            }
+            None => {
+                self.regions.push(region);
+                Ok(self.regions.last().expect("just pushed"))
+            }
+        }
+    }
+
+    pub fn region_undefine(&mut self, name: &str) -> Result<()> {
+        let i = self
+            .regions
+            .iter()
+            .position(|r| r.name == name)
+            .ok_or_else(|| PaintError::UnknownRegion { name: name.into() })?;
+        self.regions.remove(i);
+        Ok(())
+    }
+
+    pub fn named_region(&self, name: &str) -> Result<&NamedRegion> {
+        self.regions
+            .iter()
+            .find(|r| r.name == name)
+            .ok_or_else(|| PaintError::UnknownRegion { name: name.into() })
+    }
+
+    /// `--region <name>` 型の省略可能引数を Rect へ解決する共通ヘルパー。
+    pub fn resolve_region(&self, name: Option<&str>) -> Result<Option<Rect>> {
+        name.map(|n| self.named_region(n).map(NamedRegion::rect))
+            .transpose()
     }
 }
 
@@ -280,6 +365,45 @@ mod tests {
 
     fn px(l: &Layer, w: u32, h: u32, x: i64, y: i64) -> Color {
         get_pixel(l, w, h, x, y).unwrap()
+    }
+
+    #[test]
+    fn named_region_define_resolve_undefine() {
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.region_define("head", 2, 1, 4, 3).unwrap();
+        assert_eq!(p.named_region("head").unwrap().rect(), Rect::new(2, 1, 4, 3));
+        assert_eq!(p.resolve_region(Some("head")).unwrap(), Some(Rect::new(2, 1, 4, 3)));
+        assert_eq!(p.resolve_region(None).unwrap(), None);
+        // 同名は上書き
+        p.region_define("head", 0, 0, 2, 2).unwrap();
+        assert_eq!(p.regions.len(), 1);
+        assert_eq!(p.named_region("head").unwrap().rect(), Rect::new(0, 0, 2, 2));
+        p.region_undefine("head").unwrap();
+        assert!(p.regions.is_empty());
+        assert_eq!(p.named_region("head").unwrap_err().code(), "UNKNOWN_REGION");
+        assert_eq!(p.region_undefine("head").unwrap_err().code(), "UNKNOWN_REGION");
+    }
+
+    #[test]
+    fn named_region_define_validates() {
+        let mut p = Project::new(8, 8, None).unwrap();
+        assert_eq!(
+            p.region_define("", 0, 0, 1, 1).unwrap_err().code(),
+            "INVALID_ARGUMENT"
+        );
+        assert_eq!(
+            p.region_define("head", 5, 5, 4, 4).unwrap_err().code(),
+            "OUT_OF_BOUNDS"
+        );
+        assert_eq!(
+            p.region_define("head", -1, 0, 2, 2).unwrap_err().code(),
+            "OUT_OF_BOUNDS"
+        );
+        assert_eq!(
+            p.region_define("head", 0, 0, 0, 1).unwrap_err().code(),
+            "INVALID_ARGUMENT"
+        );
+        assert!(p.regions.is_empty());
     }
 
     #[test]

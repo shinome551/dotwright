@@ -198,6 +198,24 @@ fn optional_rect(
     }
 }
 
+/// `region: <名前>` と座標指定の排他解決。どちらも省略可(None)。
+fn named_or_coords_rect(
+    project: &Project,
+    region: Option<&str>,
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> paint_core::Result<Option<Rect>> {
+    match (region, optional_rect(x, y, width, height)?) {
+        (Some(name), None) => Ok(Some(project.named_region(name)?.rect())),
+        (Some(_), Some(_)) => Err(PaintError::invalid_argument(
+            "region cannot be combined with x / y / width / height",
+        )),
+        (None, rect) => Ok(rect),
+    }
+}
+
 // ---- 操作本体(直接ツールと batch の両方から呼ぶ) ----
 
 fn op_draw_pixel(
@@ -271,7 +289,10 @@ fn op_fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> paint_co
 
 fn op_region_copy(p: &mut Project, a: RegionCopyArgs, mv: bool) -> paint_core::Result<Value> {
     let (w, h) = (p.width, p.height);
-    let rect = Rect::new(a.x, a.y, a.width, a.height);
+    let rect = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?
+        .ok_or_else(|| {
+            PaintError::invalid_argument("specify region or all of x / y / width / height")
+        })?;
     let changed = if mv {
         region::move_rect(p.active_layer_mut(), w, h, rect, a.to_x, a.to_y)?
     } else {
@@ -281,7 +302,7 @@ fn op_region_copy(p: &mut Project, a: RegionCopyArgs, mv: bool) -> paint_core::R
 }
 
 fn op_region_mirror(p: &mut Project, a: RegionMirrorArgs) -> paint_core::Result<Value> {
-    let rect = optional_rect(a.x, a.y, a.width, a.height)?;
+    let rect = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?;
     let axis = match a.axis {
         AxisArg::H => MirrorAxis::Horizontal,
         AxisArg::V => MirrorAxis::Vertical,
@@ -296,7 +317,7 @@ fn op_region_recolor(
     a: RegionRecolorArgs,
     warnings: &mut Vec<String>,
 ) -> paint_core::Result<Value> {
-    let rect = optional_rect(a.x, a.y, a.width, a.height)?;
+    let rect = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?;
     // from は既存ピクセルの照合対象なので制約チェックは to のみ
     let from = p.resolve_color(&a.from_color)?;
     let to = resolve_draw_color(p, &a.to_color, warnings)?;
@@ -306,11 +327,24 @@ fn op_region_recolor(
 }
 
 fn op_region_rotate(p: &mut Project, a: RegionRotateArgs) -> paint_core::Result<Value> {
-    let rect = optional_rect(a.x, a.y, a.width, a.height)?;
+    let rect = named_or_coords_rect(p, a.region.as_deref(), a.x, a.y, a.width, a.height)?;
     let rotation = Rotation::from_degrees(a.degrees)?;
     let (w, h) = (p.width, p.height);
     let changed = region::rotate(p.active_layer_mut(), w, h, rotation, rect)?;
     Ok(changed_data(p, changed))
+}
+
+fn op_region_define(p: &mut Project, a: RegionDefineArgs) -> paint_core::Result<Value> {
+    let region = p.region_define(&a.name, a.x, a.y, a.width, a.height)?;
+    Ok(json!({ "region": region }))
+}
+
+fn op_region_undefine(p: &mut Project, a: NameArgs) -> paint_core::Result<Value> {
+    p.region_undefine(&a.name)?;
+    Ok(json!({
+        "removed": a.name,
+        "regions": p.regions.iter().map(|r| &r.name).collect::<Vec<_>>(),
+    }))
 }
 
 fn op_layer_add(p: &mut Project, a: LayerAddArgs) -> paint_core::Result<Value> {
@@ -393,6 +427,8 @@ fn exec_batch_op(
         "region.mirror" => op_region_mirror(p, de(args)?),
         "region.recolor" => op_region_recolor(p, de(args)?, warnings),
         "region.rotate" => op_region_rotate(p, de(args)?),
+        "region.define" => op_region_define(p, de(args)?),
+        "region.undefine" => op_region_undefine(p, de(args)?),
         "layer.add" => op_layer_add(p, de(args)?),
         "layer.select" => op_layer_select(p, de(args)?),
         "layer.show" => op_layer_visible(p, de(args)?, true),
@@ -456,6 +492,7 @@ impl PaintServer {
                 "layers": layer_infos(p),
                 "palette": p.palette,
                 "palette_mode": p.palette_mode.as_str(),
+                "regions": p.regions,
                 "history": {
                     "undo_depth": p.history.undo.len(),
                     "redo_depth": p.history.redo.len(),
@@ -591,6 +628,30 @@ impl PaintServer {
         self.mutate(|p, _| op_region_rotate(p, a))
     }
 
+    #[tool(
+        description = "名前付きregion(意味的領域のbbox)を登録する(同名は上書き)。以後 region 引数で参照できる。undo対象外"
+    )]
+    fn region_define(
+        &self,
+        Parameters(a): Parameters<RegionDefineArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        // checkpoint_save と同様の履歴外メタデータ操作
+        self.mutate_no_history(|p| op_region_define(p, a))
+    }
+
+    #[tool(description = "登録済みの名前付きregion一覧を返す")]
+    fn region_list(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(json!({ "regions": p.regions }))))
+    }
+
+    #[tool(description = "名前付きregionを削除する(undo対象外)")]
+    fn region_undefine(
+        &self,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| op_region_undefine(p, a))
+    }
+
     #[tool(description = "指定位置の色を返す(layer省略時は合成結果)")]
     fn get_pixel(
         &self,
@@ -621,30 +682,42 @@ impl PaintServer {
         })
     }
 
-    #[tool(description = "構造化状態分析(bbox・透明率・色分布)を返す")]
+    #[tool(
+        description = "構造化状態分析(bbox・透明率・色分布・登録済みregion一覧)を返す。region指定でその矩形内のみ分析"
+    )]
     fn analyze(&self, Parameters(a): Parameters<AnalyzeArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let data = analyze::analyze(p, a.layer.as_deref(), a.top_colors.unwrap_or(16))?;
+            let data = analyze::analyze(
+                p,
+                a.layer.as_deref(),
+                a.top_colors.unwrap_or(16),
+                a.region.as_deref(),
+            )?;
             Ok(ok(serde_json::to_value(data).expect("serializable")))
         })
     }
 
-    #[tool(description = "checkpointと現在の合成結果を比較し、統計と差分可視化PNG(base64)を返す")]
+    #[tool(
+        description = "checkpointと現在の合成結果を比較し、統計と差分可視化PNG(base64)を返す。region指定でその矩形内のみ比較"
+    )]
     fn diff(&self, Parameters(a): Parameters<DiffArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let (stats, before, after) = diff::diff_from_checkpoint(p, &a.from)?;
-            let mut data = serde_json::to_value(&stats).expect("serializable");
+            let result = diff::diff_from_checkpoint(p, &a.from, a.region.as_deref())?;
+            let mut data = serde_json::to_value(&result.stats).expect("serializable");
             data["from"] = json!(a.from);
+            if let Some(region) = &a.region {
+                data["region"] = json!(region);
+            }
             if !a.image.unwrap_or(true) {
                 return Ok(ok(data));
             }
             let scale = match a.scale {
-                Some(s) => render::validate_scale(p, s)?,
-                None => render::default_preview_scale(p.width, p.height),
+                Some(s) => render::validate_scale(result.width, result.height, s)?,
+                None => render::default_preview_scale(result.width, result.height),
             };
-            let image = diff::diff_image(&before, &after);
-            let scaled = render::scale_pixels(&image, p.width, p.height, scale);
-            let png = render::encode_png(&scaled, p.width * scale, p.height * scale)?;
+            let image = diff::diff_image(&result.before, &result.after);
+            let scaled = render::scale_pixels(&image, result.width, result.height, scale);
+            let png = render::encode_png(&scaled, result.width * scale, result.height * scale)?;
             data["scale"] = json!(scale);
             Ok(ok_with_png(data, png))
         })
@@ -664,27 +737,35 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region指定でその矩形に切り抜き(gridラベルは絶対座標)"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
             let grid = a.grid.unwrap_or(false);
+            let region = a.region.as_deref();
             let (pixels, w, h, scale) = if grid {
-                paint_core::grid::grid_preview(p, a.scale)?
+                paint_core::grid::grid_preview(p, a.scale, region)?
             } else {
+                let rect = p.resolve_region(region)?;
+                let (vw, vh) = rect.map_or((p.width, p.height), |r| (r.width, r.height));
                 let scale = match a.scale {
-                    Some(s) => render::validate_scale(p, s)?,
-                    None => render::default_preview_scale(p.width, p.height),
+                    Some(s) => render::validate_scale(vw, vh, s)?,
+                    None => render::default_preview_scale(vw, vh),
                 };
                 let composed = render::composite(p);
-                let scaled = render::scale_pixels(&composed, p.width, p.height, scale);
-                (scaled, p.width * scale, p.height * scale, scale)
+                let view = match rect {
+                    Some(r) => render::crop_pixels(&composed, p.width, r),
+                    None => composed,
+                };
+                let scaled = render::scale_pixels(&view, vw, vh, scale);
+                (scaled, vw * scale, vh * scale, scale)
             };
             let png = render::encode_png(&pixels, w, h)?;
-            Ok(ok_with_png(
-                json!({ "width": w, "height": h, "scale": scale, "grid": grid }),
-                png,
-            ))
+            let mut data = json!({ "width": w, "height": h, "scale": scale, "grid": grid });
+            if let Some(name) = region {
+                data["region"] = json!(name);
+            }
+            Ok(ok_with_png(data, png))
         })
     }
 
@@ -835,7 +916,9 @@ impl ServerHandler for PaintServer {
              ファイルが無い場合は最初に 'new' でキャンバスを作成する。\
              典型ワークフロー: checkpoint_save → 編集(draw/fill/region/layer)→ \
              diff で変更確認 → 問題なければ続行、やり直すなら undo / checkpoint_restore。\
-             preview / diff は base64 PNG 画像を返す。",
+             preview / diff は base64 PNG 画像を返す。\
+             region_define で意味的領域(頭・体など)を名前付きbboxとして登録すると、\
+             region系操作や analyze / diff / preview の region 引数で参照できる。",
         )
     }
 }

@@ -29,6 +29,9 @@ pub struct Project {
     pub palette: Vec<PaletteEntry>,
     #[serde(default)]
     pub palette_mode: crate::palette::PaletteMode,
+    /// 名前付きregion(semantic region)。undo履歴・checkpointの対象外。
+    #[serde(default)]
+    pub regions: Vec<crate::region::NamedRegion>,
     pub history: History,
     pub metadata: Metadata,
 }
@@ -56,6 +59,7 @@ impl Project {
             )],
             palette: Vec::new(),
             palette_mode: crate::palette::PaletteMode::Free,
+            regions: Vec::new(),
             history: History::default(),
             metadata: Metadata {
                 created_at: now.clone(),
@@ -237,6 +241,20 @@ impl Project {
                 return Err(PaintError::invalid_format(format!(
                     "duplicate palette name '{}'",
                     e.name
+                )));
+            }
+        }
+        for (i, r) in self.regions.iter().enumerate() {
+            if self.regions[..i].iter().any(|o| o.name == r.name) {
+                return Err(PaintError::invalid_format(format!(
+                    "duplicate region name '{}'",
+                    r.name
+                )));
+            }
+            if crate::region::check_rect(self.width, self.height, r.rect(), "region").is_err() {
+                return Err(PaintError::invalid_format(format!(
+                    "region '{}' ({}, {}) {}x{} does not fit in canvas",
+                    r.name, r.x, r.y, r.width, r.height
                 )));
             }
         }
@@ -541,6 +559,41 @@ mod tests {
         p.palette.push(entry.clone());
         p.palette.push(PaletteEntry { color: Color::rgb(4, 5, 6), ..entry });
         std::fs::write(&path, serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
+    }
+
+    #[test]
+    fn regions_roundtrip_and_v1_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regions.paint");
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.region_define("head", 2, 1, 4, 3).unwrap();
+        p.save(&path).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        assert_eq!(loaded.regions, p.regions);
+        // regions フィールドのない既存ファイルは空として読める
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("regions");
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert!(Project::load(&path).unwrap().regions.is_empty());
+    }
+
+    #[test]
+    fn load_rejects_invalid_regions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad-regions.paint");
+        let mut p = Project::new(4, 4, None).unwrap();
+        p.region_define("head", 0, 0, 2, 2).unwrap();
+        // 重複名
+        let mut dup = p.clone();
+        dup.regions.push(dup.regions[0].clone());
+        std::fs::write(&path, serde_json::to_string(&dup).unwrap()).unwrap();
+        assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
+        // キャンバス外
+        let mut oob = p.clone();
+        oob.regions[0].width = 100;
+        std::fs::write(&path, serde_json::to_string(&oob).unwrap()).unwrap();
         assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
     }
 

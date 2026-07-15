@@ -77,7 +77,7 @@
 ## Phase 3以降(優先順)
 - [x] MCPサーバ(`paint-mcp`、stdio、メモリ保持+操作ごと保存、preview/diffはbase64返却)
 - [x] grid付きpreview(ピクセル境界・座標ラベル)
-- [ ] semantic region(名前付きbbox登録・参照)
+- [x] semantic region(名前付きbbox登録・参照: `region define/list/undefine`、region系+analyze/diff/previewの`--region`)
 - [ ] analyze拡張(エッジ・対称性・主要領域推定)
 - [ ] region scale / パレットインデックスモード・減色
 - [ ] 操作ログ(JSONL)出力と高レベルAPI抽出
