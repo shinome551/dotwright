@@ -683,7 +683,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "構造化状態分析(bbox・透明率・色分布・登録済みregion一覧)を返す。region指定でその矩形内のみ分析"
+        description = "構造化状態分析(bbox・透明率・色分布・輪郭/色境界ピクセル数・対称性スコア・同色連結成分上位・登録済みregion一覧)を返す。region指定でその矩形内のみ分析"
     )]
     fn analyze(&self, Parameters(a): Parameters<AnalyzeArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {

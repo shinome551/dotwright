@@ -78,7 +78,7 @@
 - [x] MCPサーバ(`paint-mcp`、stdio、メモリ保持+操作ごと保存、preview/diffはbase64返却)
 - [x] grid付きpreview(ピクセル境界・座標ラベル)
 - [x] semantic region(名前付きbbox登録・参照: `region define/list/undefine`、region系+analyze/diff/previewの`--region`)
-- [ ] analyze拡張(エッジ・対称性・主要領域推定)
+- [x] analyze拡張(エッジ=輪郭/色境界ピクセル数・対称性=bbox中心軸の色/シルエット一致率・主要領域=同色4連結成分上位5件)
 - [ ] region scale / パレットインデックスモード・減色
 - [ ] 操作ログ(JSONL)出力と高レベルAPI抽出
 - [ ] スプライトシート・アニメーションフレーム管理

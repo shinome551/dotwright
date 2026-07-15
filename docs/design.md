@@ -349,7 +349,17 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
     "color_distribution": [
       { "color": "#00ff00ff", "count": 120, "palette_name": "green" }
     ],
-    "other_colors_count": 3
+    "other_colors_count": 3,
+    "edges": { "outline_pixels": 48, "color_boundary_pixels": 30 },
+    "symmetry": {
+      "left_right": { "color": 0.92, "silhouette": 1.0 },
+      "top_bottom": { "color": 0.31, "silhouette": 0.45 }
+    },
+    "dominant_region_count": 9,
+    "dominant_regions": [
+      { "color": "#00ff00ff", "palette_name": "green", "pixel_count": 80,
+        "bbox": { "x": 8, "y": 4, "width": 12, "height": 10 } }
+    ]
   }
 }
 ```
@@ -357,8 +367,11 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 * `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を対象とする(`target` に反映)。
 * 全ピクセル透明の場合 `non_transparent_bbox` は `null`。
 * `color_distribution` は透明(a=0)を除き出現数降順で上位N件(`--top-colors`、既定16)。溢れた色数は `other_colors_count` に集約。RGBA自由描画では色種が発散しうるため上限を設ける。
-* パレット登録色と一致する場合は `palette_name` を付す。
-* エッジ情報・対称性・主要領域推定は将来拡張(§7)。
+* パレット登録色と一致する場合は `palette_name` を付す(`dominant_regions` も同様)。
+* `edges`: `outline_pixels` = 透明または分析範囲外に4近傍で接する不透明ピクセル数(シルエット輪郭)、`color_boundary_pixels` = 異なる色の不透明ピクセルに接する不透明ピクセル数(色境界)。両方に該当するピクセルは両方に数える。
+* `symmetry`: 不透明領域bboxの中心軸基準の対称性スコア(0〜1)。`color` は完全色一致率(透明同士は一致扱い)、`silhouette` は不透明/透明パターンの一致率。全透明時は `null`。
+* `dominant_regions`: 同色4連結成分をピクセル数降順で上位5件(同数時は走査順で決定的)。総数は `dominant_region_count`。bboxはキャンバス絶対座標。
+* `--region` 指定時はこれらの統計もregion内に限定される(範囲外は透明とみなす)。
 
 ### 3.5 diff出力仕様
 
@@ -433,7 +446,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
    * batch は `operations` 配列を直接受け、CLIのbatchスクリプトと同じドット区切りコマンド名でディスパッチ(全成功時のみ保存・単一undoエントリ)。
 5. **grid付きpreview**(spec §9.3、実装済み): `--grid` オプションでピクセル境界線・座標ラベルを拡大画像に焼き込む。セルは scale×scale のまま保ち、セル間と外周に1pxのグリッド線を挿入する(色情報は欠けない)。上端・左端の余白に3x5ビットマップ数字で座標ラベルを描き、重なる場合は2冪間隔で間引く(ラベル位置の線は濃色)。既定scaleは通常previewの既定と8の大きい方(出力長辺16384pxに収まるよう減少)。MCPの `preview` ツールも `grid` パラメータで同機能。
 6. **semantic region**(extend.md §9): 名前付きbboxオブジェクトの登録・参照。自動認識はせずエージェントが登録する。高レベルAPI抽出の基盤。
-7. **analyze拡張**: エッジ情報・対称性・主要領域推定。
+7. **analyze拡張**(実装済み): エッジ情報(輪郭=透明隣接・色境界=異色隣接の不透明ピクセル数)、対称性(不透明bbox中心軸基準の色一致率・シルエット一致率、左右/上下)、主要領域推定(同色4連結成分のピクセル数上位5件、色・bbox・palette_name付き)。analyze出力に常時含める(§3.4)。`--region` 指定時はregion内に限定。
 8. **region scale**、パレットインデックスモード・減色、スプライトシート、アニメーションフレーム(spec §14)。
 9. **操作ログ出力**: 全コマンドをJSONLで記録し、高レベルAPI抽出(spec §12.2)の材料にする。
 

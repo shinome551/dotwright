@@ -10,6 +10,7 @@ use crate::region::NamedRegion;
 use crate::render;
 
 pub const DEFAULT_TOP_COLORS: usize = 16;
+pub const DEFAULT_TOP_REGIONS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct BBox {
@@ -37,6 +38,41 @@ pub struct LayerInfo {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct EdgeStats {
+    /// 透明ピクセルまたは分析範囲外に4近傍で接する不透明ピクセル数(シルエット輪郭)
+    pub outline_pixels: u64,
+    /// 異なる色の不透明ピクセルに4近傍で接する不透明ピクセル数(色境界)。
+    /// 輪郭と両方に該当するピクセルは両方に数える。
+    pub color_boundary_pixels: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct AxisSymmetry {
+    /// 完全色一致率(透明同士は一致扱い)0.0〜1.0
+    pub color: f64,
+    /// シルエット(不透明/透明)一致率 0.0〜1.0
+    pub silhouette: f64,
+}
+
+/// 不透明領域bboxの中心軸を基準とした対称性スコア。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct SymmetryStats {
+    /// 左右対称(bbox中心の垂直軸でミラー)
+    pub left_right: AxisSymmetry,
+    /// 上下対称(bbox中心の水平軸でミラー)
+    pub top_bottom: AxisSymmetry,
+}
+
+/// 同色4連結成分(主要領域)。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DominantRegion {
+    pub color: Color,
+    pub palette_name: Option<String>,
+    pub pixel_count: u64,
+    pub bbox: BBox,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AnalyzeData {
     pub canvas: CanvasSize,
@@ -54,6 +90,13 @@ pub struct AnalyzeData {
     pub color_count: usize,
     pub color_distribution: Vec<ColorStat>,
     pub other_colors_count: usize,
+    pub edges: EdgeStats,
+    /// 全透明(bboxなし)の場合 None
+    pub symmetry: Option<SymmetryStats>,
+    /// 同色4連結成分の総数
+    pub dominant_region_count: usize,
+    /// ピクセル数上位の同色4連結成分(既定5件)。bboxは絶対座標。
+    pub dominant_regions: Vec<DominantRegion>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -104,6 +147,151 @@ pub fn non_transparent_bbox(pixels: &[Color], width: u32) -> Option<BBox> {
     })
 }
 
+/// エッジ統計。分析範囲(バッファ)の外は透明とみなす。
+pub fn edge_stats(pixels: &[Color], width: u32) -> EdgeStats {
+    let w = width as usize;
+    let mut stats = EdgeStats { outline_pixels: 0, color_boundary_pixels: 0 };
+    if w == 0 || pixels.is_empty() {
+        return stats;
+    }
+    let h = pixels.len() / w;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixels[y * w + x];
+            if p.is_transparent() {
+                continue;
+            }
+            let mut outline = false;
+            let mut boundary = false;
+            let neighbors = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ];
+            for (nx, ny) in neighbors {
+                if nx >= w || ny >= h {
+                    outline = true;
+                    continue;
+                }
+                let q = pixels[ny * w + nx];
+                if q.is_transparent() {
+                    outline = true;
+                } else if q != p {
+                    boundary = true;
+                }
+            }
+            stats.outline_pixels += outline as u64;
+            stats.color_boundary_pixels += boundary as u64;
+        }
+    }
+    stats
+}
+
+/// 透明同士は色一致とみなす(透明ピクセルのRGB値は意味を持たないため)。
+fn colors_match(a: Color, b: Color) -> bool {
+    (a.is_transparent() && b.is_transparent()) || a == b
+}
+
+/// bbox(バッファ相対座標)の中心軸を基準に対称性を計算する。
+/// スコア = ミラー位置と一致するピクセル数 / bbox内総ピクセル数。
+/// 幅・高さが奇数のとき中心軸上のピクセルは自分自身と比較され常に一致する。
+pub fn symmetry_stats(pixels: &[Color], width: u32, bbox: BBox) -> SymmetryStats {
+    let w = width as usize;
+    let total = (bbox.width as u64 * bbox.height as u64) as f64;
+    let mut lr_color = 0u64;
+    let mut lr_sil = 0u64;
+    let mut tb_color = 0u64;
+    let mut tb_sil = 0u64;
+    for y in bbox.y..bbox.y + bbox.height {
+        for x in bbox.x..bbox.x + bbox.width {
+            let p = pixels[y as usize * w + x as usize];
+            let mx = bbox.x + bbox.width - 1 - (x - bbox.x);
+            let my = bbox.y + bbox.height - 1 - (y - bbox.y);
+            let q = pixels[y as usize * w + mx as usize];
+            let r = pixels[my as usize * w + x as usize];
+            lr_color += colors_match(p, q) as u64;
+            lr_sil += (p.is_transparent() == q.is_transparent()) as u64;
+            tb_color += colors_match(p, r) as u64;
+            tb_sil += (p.is_transparent() == r.is_transparent()) as u64;
+        }
+    }
+    SymmetryStats {
+        left_right: AxisSymmetry {
+            color: lr_color as f64 / total,
+            silhouette: lr_sil as f64 / total,
+        },
+        top_bottom: AxisSymmetry {
+            color: tb_color as f64 / total,
+            silhouette: tb_sil as f64 / total,
+        },
+    }
+}
+
+/// 同色4連結成分を検出し、(ピクセル数降順・同数なら走査順の上位top件, 成分総数) を返す。
+/// bboxはバッファ相対座標、palette_nameは未設定(呼び出し側で付与)。
+pub fn dominant_regions(pixels: &[Color], width: u32, top: usize) -> (Vec<DominantRegion>, usize) {
+    let w = width as usize;
+    if w == 0 || pixels.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let h = pixels.len() / w;
+    let mut visited = vec![false; pixels.len()];
+    let mut regions: Vec<DominantRegion> = Vec::new();
+    for start in 0..pixels.len() {
+        if visited[start] || pixels[start].is_transparent() {
+            continue;
+        }
+        let color = pixels[start];
+        let mut stack = vec![start];
+        visited[start] = true;
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        let mut count = 0u64;
+        while let Some(i) = stack.pop() {
+            count += 1;
+            let (x, y) = (i % w, i / w);
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+            let mut push = |j: usize| {
+                if !visited[j] && pixels[j] == color {
+                    visited[j] = true;
+                    stack.push(j);
+                }
+            };
+            if x > 0 {
+                push(i - 1);
+            }
+            if x + 1 < w {
+                push(i + 1);
+            }
+            if y > 0 {
+                push(i - w);
+            }
+            if y + 1 < h {
+                push(i + w);
+            }
+        }
+        regions.push(DominantRegion {
+            color,
+            palette_name: None,
+            pixel_count: count,
+            bbox: BBox {
+                x: min_x as u32,
+                y: min_y as u32,
+                width: (max_x - min_x + 1) as u32,
+                height: (max_y - min_y + 1) as u32,
+            },
+        });
+    }
+    let total = regions.len();
+    // 安定ソートなので同数時は走査順(左上優先)が保たれ決定的
+    regions.sort_by_key(|r| std::cmp::Reverse(r.pixel_count));
+    regions.truncate(top);
+    (regions, total)
+}
+
 /// `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を分析する。
 /// `region` 指定時は名前付きregionの矩形内だけを分析する(bboxは絶対座標で返す)。
 pub fn analyze(
@@ -134,6 +322,17 @@ pub fn analyze(
     let total = pixels.len() as f64;
     let transparent = pixels.iter().filter(|p| p.is_transparent()).count() as f64;
 
+    let rel_bbox = non_transparent_bbox(&pixels, bbox_width);
+    let edges = edge_stats(&pixels, bbox_width);
+    let symmetry = rel_bbox.map(|b| symmetry_stats(&pixels, bbox_width, b));
+    let (mut dominant_regions, dominant_region_count) =
+        dominant_regions(&pixels, bbox_width, DEFAULT_TOP_REGIONS);
+    for r in &mut dominant_regions {
+        r.palette_name = palette::name_of(&project.palette, r.color).map(String::from);
+        r.bbox.x += off_x;
+        r.bbox.y += off_y;
+    }
+
     let mut counts: HashMap<Color, u64> = HashMap::new();
     for p in pixels.iter().filter(|p| !p.is_transparent()) {
         *counts.entry(*p).or_insert(0) += 1;
@@ -163,7 +362,7 @@ pub fn analyze(
         active_layer: project.active_layer_ref().name.clone(),
         layers: layer_infos(project),
         regions: project.regions.clone(),
-        non_transparent_bbox: non_transparent_bbox(&pixels, bbox_width).map(|b| BBox {
+        non_transparent_bbox: rel_bbox.map(|b| BBox {
             x: b.x + off_x,
             y: b.y + off_y,
             ..b
@@ -172,6 +371,10 @@ pub fn analyze(
         color_count,
         color_distribution,
         other_colors_count,
+        edges,
+        symmetry,
+        dominant_region_count,
+        dominant_regions,
     })
 }
 
@@ -273,6 +476,137 @@ mod tests {
             analyze(&p, None, 16, Some("nope")).unwrap_err().code(),
             "UNKNOWN_REGION"
         );
+    }
+
+    #[test]
+    fn empty_canvas_extended_stats() {
+        let p = Project::new(4, 4, None).unwrap();
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
+        assert_eq!(a.edges, EdgeStats { outline_pixels: 0, color_boundary_pixels: 0 });
+        assert_eq!(a.symmetry, None);
+        assert_eq!(a.dominant_region_count, 0);
+        assert!(a.dominant_regions.is_empty());
+    }
+
+    #[test]
+    fn edge_stats_outline_and_boundary() {
+        // 4x4キャンバス中央に2x2の赤+右隣に縦2の緑
+        // .RRG
+        // .RRG
+        let mut p = Project::new(4, 4, None).unwrap();
+        for y in 0..2 {
+            p.layers[0].pixels[y * 4 + 1] = R;
+            p.layers[0].pixels[y * 4 + 2] = R;
+            p.layers[0].pixels[y * 4 + 3] = G;
+        }
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
+        // 全6ピクセルが透明かキャンバス端に接する
+        assert_eq!(a.edges.outline_pixels, 6);
+        // 色境界: x=2の赤2つとx=3の緑2つ
+        assert_eq!(a.edges.color_boundary_pixels, 4);
+    }
+
+    #[test]
+    fn edge_stats_interior_pixel_not_outline() {
+        // 3x3全面同色: 周囲8が輪郭、中心は非輪郭、色境界なし
+        let mut p = Project::new(3, 3, None).unwrap();
+        p.layers[0].pixels = vec![R; 9];
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
+        assert_eq!(a.edges, EdgeStats { outline_pixels: 8, color_boundary_pixels: 0 });
+    }
+
+    #[test]
+    fn symmetry_perfect_off_center() {
+        // 左右対称な形をキャンバス右下に寄せて配置(bbox基準なので1.0になる)
+        // .G.
+        // GGG
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.layers[0].pixels[5 * 8 + 5] = G;
+        for x in 4..7 {
+            p.layers[0].pixels[6 * 8 + x] = G;
+        }
+        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap().symmetry.unwrap();
+        assert_eq!(s.left_right.color, 1.0);
+        assert_eq!(s.left_right.silhouette, 1.0);
+        // 上下は非対称: 6ピクセル中、一致は G/G の中央列2つ + 透明/透明 0 = 2/6
+        assert!((s.top_bottom.silhouette - 2.0 / 6.0).abs() < 1e-9);
+        assert!((s.top_bottom.color - 2.0 / 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn symmetry_silhouette_vs_color() {
+        // シルエットは左右対称だが色が異なる: RG → silhouette 1.0, color 0.0
+        let mut p = Project::new(2, 1, None).unwrap();
+        p.layers[0].pixels = vec![R, G];
+        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap().symmetry.unwrap();
+        assert_eq!(s.left_right.silhouette, 1.0);
+        assert_eq!(s.left_right.color, 0.0);
+        // 高さ1なので上下は自明に対称
+        assert_eq!(s.top_bottom.color, 1.0);
+    }
+
+    #[test]
+    fn dominant_regions_order_and_split() {
+        // 同色でも非連結なら別領域。サイズ降順で返る
+        // RR.G
+        // RR.G
+        // ....
+        // R...
+        let mut p = Project::new(4, 4, None).unwrap();
+        for y in 0..2 {
+            p.layers[0].pixels[y * 4] = R;
+            p.layers[0].pixels[y * 4 + 1] = R;
+            p.layers[0].pixels[y * 4 + 3] = G;
+        }
+        p.layers[0].pixels[3 * 4] = R;
+        p.palette.push(PaletteEntry { name: "red".into(), color: R });
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
+        assert_eq!(a.dominant_region_count, 3);
+        assert_eq!(a.dominant_regions.len(), 3);
+        let r0 = &a.dominant_regions[0];
+        assert_eq!(r0.color, R);
+        assert_eq!(r0.pixel_count, 4);
+        assert_eq!(r0.bbox, BBox { x: 0, y: 0, width: 2, height: 2 });
+        assert_eq!(r0.palette_name.as_deref(), Some("red"));
+        assert_eq!(a.dominant_regions[1].color, G);
+        assert_eq!(a.dominant_regions[1].pixel_count, 2);
+        assert_eq!(a.dominant_regions[2].pixel_count, 1);
+        assert_eq!(
+            a.dominant_regions[2].bbox,
+            BBox { x: 0, y: 3, width: 1, height: 1 }
+        );
+    }
+
+    #[test]
+    fn dominant_regions_truncated_to_top_n() {
+        // 6色バラバラ → 総数6、上位5件のみ
+        let mut p = Project::new(6, 1, None).unwrap();
+        for i in 0..6 {
+            p.layers[0].pixels[i] = Color::rgb(i as u8 * 40, 0, 0);
+        }
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
+        assert_eq!(a.dominant_region_count, 6);
+        assert_eq!(a.dominant_regions.len(), DEFAULT_TOP_REGIONS);
+    }
+
+    #[test]
+    fn extended_stats_respect_region_crop() {
+        // region外のピクセルは無視され、bboxは絶対座標
+        let mut p = Project::new(8, 8, None).unwrap();
+        p.layers[0].pixels[2 * 8 + 3] = R; // (3,2) region内
+        p.layers[0].pixels[7 * 8 + 7] = G; // (7,7) region外
+        p.region_define("head", 2, 1, 4, 4).unwrap();
+        let a = analyze(&p, None, DEFAULT_TOP_COLORS, Some("head")).unwrap();
+        assert_eq!(a.edges.outline_pixels, 1);
+        assert_eq!(a.dominant_region_count, 1);
+        assert_eq!(
+            a.dominant_regions[0].bbox,
+            BBox { x: 3, y: 2, width: 1, height: 1 }
+        );
+        // bboxが1x1なので対称性は自明に1.0
+        let s = a.symmetry.unwrap();
+        assert_eq!(s.left_right.color, 1.0);
+        assert_eq!(s.top_bottom.color, 1.0);
     }
 
     #[test]

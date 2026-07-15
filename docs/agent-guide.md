@@ -142,13 +142,29 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
   "transparent_ratio": 0.43,
   "color_count": 12,
   "color_distribution": [ { "color": "#00ff00ff", "count": 120, "palette_name": "green" } ],
-  "other_colors_count": 3
+  "other_colors_count": 3,
+  "edges": { "outline_pixels": 48, "color_boundary_pixels": 30 },
+  "symmetry": {
+    "left_right": { "color": 0.92, "silhouette": 1.0 },
+    "top_bottom": { "color": 0.31, "silhouette": 0.45 }
+  },
+  "dominant_region_count": 9,
+  "dominant_regions": [
+    { "color": "#00ff00ff", "palette_name": "green", "pixel_count": 80,
+      "bbox": { "x": 8, "y": 4, "width": 12, "height": 10 } }
+  ]
 }
 ```
 
 - 全透明なら `non_transparent_bbox` は `null`。色分布は透明を除き出現数降順で上位N件(既定16)。
+- `edges.outline_pixels` = 透明に接する不透明ピクセル数(シルエット輪郭)、
+  `edges.color_boundary_pixels` = 異なる色に接する不透明ピクセル数(色境界、ディテール量の指標)。
+- `symmetry` は不透明領域bboxの中心軸基準の対称度(0〜1)。`silhouette` が高く `color` が低ければ
+  「形は対称だが配色が非対称」。全透明なら `null`。
+- `dominant_regions` は同色4連結の塊をピクセル数降順で上位5件(総数は `dominant_region_count`)。
+  「帽子の赤い塊」のような局所参照や、意図しない飛び地の検出に使える。
 - `--region` 指定時は統計がregion内に限定され、`region` フィールドに対象のbboxが入る
-  (`non_transparent_bbox` はキャンバス絶対座標のまま)。
+  (`non_transparent_bbox` や `dominant_regions` のbboxはキャンバス絶対座標のまま)。
 
 `diff` の data(checkpoint保存時と現在の合成結果の比較):
 
