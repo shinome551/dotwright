@@ -17,7 +17,12 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(x: i64, y: i64, width: u32, height: u32) -> Rect {
-        Rect { x, y, width, height }
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 }
 
@@ -52,7 +57,9 @@ impl Project {
         height: u32,
     ) -> Result<&NamedRegion> {
         if name.is_empty() {
-            return Err(PaintError::invalid_argument("region name must not be empty"));
+            return Err(PaintError::invalid_argument(
+                "region name must not be empty",
+            ));
         }
         check_rect(
             self.width,
@@ -176,7 +183,9 @@ pub fn copy(
         "destination rect",
     )?;
     let buf = read_rect(layer, canvas_w, src);
-    Ok(write_rect(layer, canvas_w, to_x, to_y, src.width, src.height, &buf))
+    Ok(write_rect(
+        layer, canvas_w, to_x, to_y, src.width, src.height, &buf,
+    ))
 }
 
 /// `region move`: 複製→移動元透明化の順で処理し、重なりも正しく扱う。
@@ -301,7 +310,9 @@ pub fn scale(
             scaled.push(buf[(sy * src.width as u64 + sx) as usize]);
         }
     }
-    Ok(write_rect(layer, canvas_w, to_x, to_y, to_width, to_height, &scaled))
+    Ok(write_rect(
+        layer, canvas_w, to_x, to_y, to_width, to_height, &scaled,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,8 +376,7 @@ pub fn rotate(
                 Rotation::R180 => (sw - 1 - dx, sh - 1 - dy),
                 Rotation::R270 => (sw - 1 - dy, dx),
             };
-            layer.pixels[idx(canvas_w, rect.x + dx, rect.y + dy)] =
-                buf[(sy * sw + sx) as usize];
+            layer.pixels[idx(canvas_w, rect.x + dx, rect.y + dy)] = buf[(sy * sw + sx) as usize];
         }
     }
     Ok(count_diff(&before, &layer.pixels))
@@ -388,7 +398,15 @@ mod tests {
     fn layer_with_rect(w: u32, h: u32, rect: Rect, color: Color) -> Layer {
         let mut l = Layer::new(0, "test", w, h);
         draw_rect(
-            &mut l, w, h, rect.x, rect.y, rect.width, rect.height, color, true,
+            &mut l,
+            w,
+            h,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            color,
+            true,
             PaintMode::Replace,
         )
         .unwrap();
@@ -403,17 +421,29 @@ mod tests {
     fn named_region_define_resolve_undefine() {
         let mut p = Project::new(8, 8, None).unwrap();
         p.region_define("head", 2, 1, 4, 3).unwrap();
-        assert_eq!(p.named_region("head").unwrap().rect(), Rect::new(2, 1, 4, 3));
-        assert_eq!(p.resolve_region(Some("head")).unwrap(), Some(Rect::new(2, 1, 4, 3)));
+        assert_eq!(
+            p.named_region("head").unwrap().rect(),
+            Rect::new(2, 1, 4, 3)
+        );
+        assert_eq!(
+            p.resolve_region(Some("head")).unwrap(),
+            Some(Rect::new(2, 1, 4, 3))
+        );
         assert_eq!(p.resolve_region(None).unwrap(), None);
         // 同名は上書き
         p.region_define("head", 0, 0, 2, 2).unwrap();
         assert_eq!(p.regions.len(), 1);
-        assert_eq!(p.named_region("head").unwrap().rect(), Rect::new(0, 0, 2, 2));
+        assert_eq!(
+            p.named_region("head").unwrap().rect(),
+            Rect::new(0, 0, 2, 2)
+        );
         p.region_undefine("head").unwrap();
         assert!(p.regions.is_empty());
         assert_eq!(p.named_region("head").unwrap_err().code(), "UNKNOWN_REGION");
-        assert_eq!(p.region_undefine("head").unwrap_err().code(), "UNKNOWN_REGION");
+        assert_eq!(
+            p.region_undefine("head").unwrap_err().code(),
+            "UNKNOWN_REGION"
+        );
     }
 
     #[test]
@@ -528,15 +558,28 @@ mod tests {
         // 4x1 のうち左2つだけ反転: [R B T T] → [B R T T]
         let mut l = Layer::new(0, "t", 4, 1);
         l.pixels = vec![R, B, T, T];
-        mirror(&mut l, 4, 1, MirrorAxis::Horizontal, Some(Rect::new(0, 0, 2, 1))).unwrap();
+        mirror(
+            &mut l,
+            4,
+            1,
+            MirrorAxis::Horizontal,
+            Some(Rect::new(0, 0, 2, 1)),
+        )
+        .unwrap();
         assert_eq!(l.pixels, vec![B, R, T, T]);
     }
 
     #[test]
     fn mirror_region_out_of_bounds() {
         let mut l = Layer::new(0, "t", 4, 4);
-        let e = mirror(&mut l, 4, 4, MirrorAxis::Horizontal, Some(Rect::new(2, 0, 3, 2)))
-            .unwrap_err();
+        let e = mirror(
+            &mut l,
+            4,
+            4,
+            MirrorAxis::Horizontal,
+            Some(Rect::new(2, 0, 3, 2)),
+        )
+        .unwrap_err();
         assert_eq!(e.code(), "OUT_OF_BOUNDS");
     }
 
@@ -595,8 +638,7 @@ mod tests {
         let mut l = Layer::new(0, "t", 4, 4);
         l.pixels[0] = R;
         l.pixels[1] = B;
-        let changed =
-            rotate(&mut l, 4, 4, Rotation::R90, Some(Rect::new(0, 0, 2, 1))).unwrap();
+        let changed = rotate(&mut l, 4, 4, Rotation::R90, Some(Rect::new(0, 0, 2, 1))).unwrap();
         // dst(0,0)=src(0,0)=R, dst(0,1)=src(1,0)=B、元の(1,0)は透明化
         assert_eq!(l.pixels[0], R);
         assert_eq!(l.pixels[4], B);
@@ -619,7 +661,10 @@ mod tests {
     #[test]
     fn rotation_from_degrees() {
         assert_eq!(Rotation::from_degrees(90).unwrap(), Rotation::R90);
-        assert_eq!(Rotation::from_degrees(45).unwrap_err().code(), "INVALID_ARGUMENT");
+        assert_eq!(
+            Rotation::from_degrees(45).unwrap_err().code(),
+            "INVALID_ARGUMENT"
+        );
     }
 
     #[test]

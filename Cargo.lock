@@ -611,6 +611,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "paint-core",
+ "paint-ops",
  "png",
  "predicates",
  "serde",
@@ -639,12 +640,24 @@ dependencies = [
  "base64",
  "clap",
  "paint-core",
+ "paint-ops",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "paint-ops"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "paint-core",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -189,7 +189,8 @@ mod tests {
     #[test]
     fn describe_layer_set_and_clear() {
         let mut p = project();
-        p.describe_layer("background", Some("bg"), Some("空の背景")).unwrap();
+        p.describe_layer("background", Some("bg"), Some("空の背景"))
+            .unwrap();
         let l = p.layer_by_name("background").unwrap();
         assert_eq!(l.semantic_tag.as_deref(), Some("bg"));
         assert_eq!(l.description.as_deref(), Some("空の背景"));

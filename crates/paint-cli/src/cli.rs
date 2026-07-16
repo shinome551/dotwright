@@ -1,6 +1,11 @@
+//! CLIのコマンド体系定義。個々の引数構造体はpaint-opsでMCPと共有し、
+//! ここではサブコマンド構造とCLI固有(ファイル出力系・log)の引数だけを定義する。
+
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
+pub use paint_ops::args::*;
+pub use paint_ops::batch::BatchOpSpec;
 
 /// AIエージェント向けピクセルアート編集CLI。全コマンドがstdoutへJSONを1オブジェクト返す。
 #[derive(Parser)]
@@ -222,7 +227,9 @@ impl Command {
                 RegionCmd::Undefine(a) => v(a),
                 RegionCmd::List => empty(),
             },
-            Command::Get { cmd: GetCmd::Pixel(a) } => v(a),
+            Command::Get {
+                cmd: GetCmd::Pixel(a),
+            } => v(a),
             Command::Analyze(a) => v(a),
             Command::Diff(a) => v(a),
             Command::Export(a) => v(a),
@@ -245,8 +252,12 @@ impl Command {
                 FrameCmd::Duration(a) => v(a),
                 FrameCmd::List => empty(),
             },
-            Command::Sheet { cmd: SheetCmd::Export(a) } => v(a),
-            Command::Animate { cmd: AnimateCmd::Export(a) } => v(a),
+            Command::Sheet {
+                cmd: SheetCmd::Export(a),
+            } => v(a),
+            Command::Animate {
+                cmd: AnimateCmd::Export(a),
+            } => v(a),
             Command::Batch(a) => v(a),
             Command::Quantize(a) => v(a),
             Command::Log { cmd } => match cmd {
@@ -256,75 +267,24 @@ impl Command {
     }
 }
 
-#[derive(Args, serde::Serialize)]
-pub struct NewArgs {
-    #[arg(long)]
-    pub width: u32,
-    #[arg(long)]
-    pub height: u32,
-    /// 背景レイヤーの初期色(省略時は透明)
-    #[arg(long)]
-    pub background: Option<String>,
-    /// 既存ファイルがあっても上書きする
-    #[arg(long)]
-    pub force: bool,
-}
-
 #[derive(Subcommand)]
 pub enum LayerCmd {
     /// 透明レイヤーを追加してアクティブにする(既定は最上層)
     Add(LayerAddArgs),
     /// アクティブレイヤーを切り替える
-    Select(LayerNameArgs),
+    Select(NameArgs),
     /// レイヤー一覧を表示する
     List,
     /// レイヤーを表示状態にする
-    Show(LayerNameArgs),
+    Show(NameArgs),
     /// レイヤーを非表示にする
-    Hide(LayerNameArgs),
+    Hide(NameArgs),
     /// 意味タグ・説明を登録/更新する(空文字でクリア)
     Describe(LayerDescribeArgs),
     /// レイヤーを削除する(最後の1枚は削除不可)
-    Remove(LayerNameArgs),
+    Remove(NameArgs),
     /// レイヤーを下のレイヤーへ合成して削除する
     Merge(LayerMergeArgs),
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct LayerAddArgs {
-    #[arg(long)]
-    pub name: String,
-    /// 挿入位置(0=最下層。省略時は最上層)
-    #[arg(long)]
-    pub index: Option<usize>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct LayerNameArgs {
-    #[arg(long)]
-    pub name: String,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct LayerDescribeArgs {
-    #[arg(long)]
-    pub name: String,
-    /// VLM向け意味タグ(例: character_head)
-    #[arg(long)]
-    pub tag: Option<String>,
-    /// VLM向け自由記述
-    #[arg(long)]
-    pub description: Option<String>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct LayerMergeArgs {
-    /// 合成元(上のレイヤー)
-    #[arg(long)]
-    pub name: String,
-    /// 合成先(下のレイヤー)
-    #[arg(long)]
-    pub into: String,
 }
 
 #[derive(Subcommand)]
@@ -335,65 +295,6 @@ pub enum DrawCmd {
     Line(DrawLineArgs),
     /// 矩形描画(既定は1px枠線)
     Rect(DrawRectArgs),
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct DrawPixelArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
-    /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
-    #[arg(long)]
-    pub color: String,
-    /// 置換ではなくalpha over合成で描画する
-    #[arg(long)]
-    pub blend: bool,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct DrawLineArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x1: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y1: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x2: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y2: i64,
-    #[arg(long)]
-    pub color: String,
-    #[arg(long)]
-    pub blend: bool,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct DrawRectArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
-    #[arg(long)]
-    pub width: u32,
-    #[arg(long)]
-    pub height: u32,
-    #[arg(long)]
-    pub color: String,
-    /// 内部も塗りつぶす(省略時は枠線のみ)
-    #[arg(long)]
-    pub fill: bool,
-    #[arg(long)]
-    pub blend: bool,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct FillArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
-    #[arg(long)]
-    pub color: String,
 }
 
 #[derive(Subcommand)]
@@ -415,132 +316,7 @@ pub enum RegionCmd {
     /// 登録済みの名前付きregion一覧を表示する
     List,
     /// 名前付きregionを削除する(undo対象外)
-    Undefine(LayerNameArgs),
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionDefineArgs {
-    #[arg(long)]
-    pub name: String,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
-    #[arg(long)]
-    pub width: u32,
-    #[arg(long)]
-    pub height: u32,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionRotateArgs {
-    /// 回転角度(90 / 180 / 270)
-    #[arg(long)]
-    pub degrees: u32,
-    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
-    #[arg(long)]
-    pub region: Option<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: Option<i64>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: Option<i64>,
-    #[arg(long)]
-    pub width: Option<u32>,
-    #[arg(long)]
-    pub height: Option<u32>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionCopyArgs {
-    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
-    #[arg(long)]
-    pub region: Option<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: Option<i64>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: Option<i64>,
-    #[arg(long)]
-    pub width: Option<u32>,
-    #[arg(long)]
-    pub height: Option<u32>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub to_x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub to_y: i64,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionScaleArgs {
-    /// 拡縮元の矩形指定(--region か --x/--y/--width/--height)と配置先座標
-    #[command(flatten)]
-    #[serde(flatten)]
-    pub target: RegionCopyArgs,
-    /// 拡縮後の幅
-    #[arg(long)]
-    pub to_width: u32,
-    /// 拡縮後の高さ
-    #[arg(long)]
-    pub to_height: u32,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct QuantizeArgs {
-    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他。省略時はレイヤー全体)
-    #[arg(long)]
-    pub region: Option<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: Option<i64>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: Option<i64>,
-    #[arg(long)]
-    pub width: Option<u32>,
-    #[arg(long)]
-    pub height: Option<u32>,
-}
-
-#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Axis {
-    /// 左右反転
-    H,
-    /// 上下反転
-    V,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionMirrorArgs {
-    #[arg(long, value_enum)]
-    pub axis: Axis,
-    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
-    #[arg(long)]
-    pub region: Option<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: Option<i64>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: Option<i64>,
-    #[arg(long)]
-    pub width: Option<u32>,
-    #[arg(long)]
-    pub height: Option<u32>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct RegionRecolorArgs {
-    #[arg(long)]
-    pub from_color: String,
-    #[arg(long)]
-    pub to_color: String,
-    /// 対象矩形を名前付きregionで指定する(--x等の座標指定と排他)
-    #[arg(long)]
-    pub region: Option<String>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: Option<i64>,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: Option<i64>,
-    #[arg(long)]
-    pub width: Option<u32>,
-    #[arg(long)]
-    pub height: Option<u32>,
+    Undefine(NameArgs),
 }
 
 #[derive(Subcommand)]
@@ -549,27 +325,60 @@ pub enum GetCmd {
     Pixel(GetPixelArgs),
 }
 
-#[derive(Args, serde::Serialize)]
-pub struct GetPixelArgs {
-    #[arg(long, allow_negative_numbers = true)]
-    pub x: i64,
-    #[arg(long, allow_negative_numbers = true)]
-    pub y: i64,
-    #[arg(long)]
-    pub layer: Option<String>,
+#[derive(Subcommand)]
+pub enum PaletteCmd {
+    /// 色を登録する
+    Add(PaletteAddArgs),
+    /// 色を削除する
+    Remove(NameArgs),
+    /// 登録色の一覧を表示する
+    List,
+    /// パレット制約モードの表示/変更
+    Mode(PaletteModeArgs),
 }
 
-#[derive(Args, serde::Serialize)]
-pub struct AnalyzeArgs {
-    /// 分析対象レイヤー(省略時は可視レイヤーの合成結果)
-    #[arg(long)]
-    pub layer: Option<String>,
-    /// 名前付きregionの矩形内だけを分析する
-    #[arg(long)]
-    pub region: Option<String>,
-    /// 色分布の上位件数
-    #[arg(long, default_value_t = 16)]
-    pub top_colors: usize,
+#[derive(Subcommand)]
+pub enum CheckpointCmd {
+    /// 現在状態を名前付きで保存する(同名は上書き)
+    Save(NameArgs),
+    /// checkpointの状態に復元する(restore自体もundo可能)
+    Restore(NameArgs),
+    /// checkpoint一覧を表示する
+    List,
+}
+
+#[derive(Subcommand)]
+pub enum FrameCmd {
+    /// フレームを追加してアクティブにする(既定は末尾。レイヤー構造を引き継ぎ全面透明)
+    Add(FrameAddArgs),
+    /// アクティブフレームを切り替える
+    Select(FrameIndexArgs),
+    /// フレーム一覧(index・duration・レイヤー数)を表示する
+    List,
+    /// フレームを削除する(最後の1枚は削除不可)
+    Remove(FrameIndexArgs),
+    /// フレームを並べ替える
+    Move(FrameMoveArgs),
+    /// 表示時間(ミリ秒)を変更する
+    Duration(FrameDurationArgs),
+}
+
+#[derive(Subcommand)]
+pub enum SheetCmd {
+    /// 全フレームを1枚のスプライトシートPNGへ出力する
+    Export(SheetExportArgs),
+}
+
+#[derive(Subcommand)]
+pub enum AnimateCmd {
+    /// 全フレームをAPNG(アニメーションPNG)へ出力する
+    Export(AnimateExportArgs),
+}
+
+#[derive(Subcommand)]
+pub enum LogCmd {
+    /// 操作ログからコマンド頻度と頻出操作シーケンス(高レベルAPI候補)を集計する
+    Analyze(LogAnalyzeArgs),
 }
 
 #[derive(Args, serde::Serialize)]
@@ -612,127 +421,6 @@ pub struct PreviewArgs {
     pub grid: bool,
 }
 
-#[derive(Subcommand)]
-pub enum PaletteCmd {
-    /// 色を登録する
-    Add(PaletteAddArgs),
-    /// 色を削除する
-    Remove(LayerNameArgs),
-    /// 登録色の一覧を表示する
-    List,
-    /// パレット制約モードの表示/変更
-    Mode(PaletteModeArgs),
-}
-
-#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PaletteModeArg {
-    /// チェックなし(既定)
-    Free,
-    /// パレット外の色使用時に警告を付す
-    Limited,
-    /// パレット外の色指定をエラーにする
-    Locked,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct PaletteModeArgs {
-    /// 設定するモード(省略時は現在のモードを表示)
-    #[arg(long, value_enum)]
-    pub set: Option<PaletteModeArg>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct PaletteAddArgs {
-    #[arg(long)]
-    pub name: String,
-    #[arg(long)]
-    pub color: String,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct StepsArgs {
-    #[arg(long, default_value_t = 1)]
-    pub steps: usize,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct BatchArgs {
-    /// 操作列を記述したJSONファイル
-    /// (形式: [{"command": "draw.pixel", "args": {"x": 1, "y": 2, "color": "#ff0000"}}, ...])
-    pub script: PathBuf,
-}
-
-/// batch スクリプト内の1操作をclapで再解析するためのラッパー。
-#[derive(Parser)]
-#[command(name = "batch-op", no_binary_name = true, disable_help_flag = true)]
-pub struct BatchOp {
-    #[command(subcommand)]
-    pub command: Command,
-}
-
-#[derive(Subcommand)]
-pub enum FrameCmd {
-    /// フレームを追加してアクティブにする(既定は末尾。レイヤー構造を引き継ぎ全面透明)
-    Add(FrameAddArgs),
-    /// アクティブフレームを切り替える
-    Select(FrameIndexArgs),
-    /// フレーム一覧(index・duration・レイヤー数)を表示する
-    List,
-    /// フレームを削除する(最後の1枚は削除不可)
-    Remove(FrameIndexArgs),
-    /// フレームを並べ替える
-    Move(FrameMoveArgs),
-    /// 表示時間(ミリ秒)を変更する
-    Duration(FrameDurationArgs),
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct FrameAddArgs {
-    /// 挿入位置(0起点。省略時は末尾)
-    #[arg(long)]
-    pub index: Option<usize>,
-    /// 指定フレームの完全な複製(ピクセル込み)を作る
-    #[arg(long)]
-    pub copy_from: Option<usize>,
-    /// 表示時間ミリ秒(省略時は複製元/アクティブフレームの値を引き継ぐ)
-    #[arg(long)]
-    pub duration_ms: Option<u32>,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct FrameIndexArgs {
-    /// フレーム番号(0起点)
-    #[arg(long)]
-    pub index: usize,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct FrameMoveArgs {
-    /// 移動するフレーム番号(0起点)
-    #[arg(long)]
-    pub index: usize,
-    /// 移動先の番号
-    #[arg(long)]
-    pub to: usize,
-}
-
-#[derive(Args, serde::Serialize)]
-pub struct FrameDurationArgs {
-    /// 表示時間(ミリ秒、1〜65535)
-    #[arg(long)]
-    pub ms: u32,
-    /// 対象フレーム番号(省略時はアクティブフレーム)
-    #[arg(long)]
-    pub index: Option<usize>,
-}
-
-#[derive(Subcommand)]
-pub enum SheetCmd {
-    /// 全フレームを1枚のスプライトシートPNGへ出力する
-    Export(SheetExportArgs),
-}
-
 #[derive(Args, serde::Serialize)]
 pub struct SheetExportArgs {
     #[arg(long)]
@@ -743,12 +431,6 @@ pub struct SheetExportArgs {
     /// 拡大倍率(省略時は1)
     #[arg(long)]
     pub scale: Option<u32>,
-}
-
-#[derive(Subcommand)]
-pub enum AnimateCmd {
-    /// 全フレームをAPNG(アニメーションPNG)へ出力する
-    Export(AnimateExportArgs),
 }
 
 #[derive(Args, serde::Serialize)]
@@ -763,10 +445,11 @@ pub struct AnimateExportArgs {
     pub loops: u32,
 }
 
-#[derive(Subcommand)]
-pub enum LogCmd {
-    /// 操作ログからコマンド頻度と頻出操作シーケンス(高レベルAPI候補)を集計する
-    Analyze(LogAnalyzeArgs),
+#[derive(Args, serde::Serialize)]
+pub struct BatchArgs {
+    /// 操作列を記述したJSONファイル
+    /// (形式: [{"command": "draw.pixel", "args": {"x": 1, "y": 2, "color": "#ff0000"}}, ...])
+    pub script: PathBuf,
 }
 
 #[derive(Args, serde::Serialize)]
@@ -780,14 +463,4 @@ pub struct LogAnalyzeArgs {
     /// 報告するシーケンスの最小出現回数
     #[arg(long, default_value_t = 2)]
     pub min_count: u64,
-}
-
-#[derive(Subcommand)]
-pub enum CheckpointCmd {
-    /// 現在状態を名前付きで保存する(同名は上書き)
-    Save(LayerNameArgs),
-    /// checkpointの状態に復元する(restore自体もundo可能)
-    Restore(LayerNameArgs),
-    /// checkpoint一覧を表示する
-    List,
 }

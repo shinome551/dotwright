@@ -18,7 +18,7 @@
 
 ### 1.1 クレート構成
 
-Cargoワークスペースとして構成し、エンジンとCLIを分離する。MCPサーバ追加時は `paint-core` を再利用する。
+Cargoワークスペースとして構成し、エンジンとCLIを分離する。CLIとMCPサーバは共有コマンド実装層 `paint-ops`(引数定義・操作関数・応答構築)を経由して `paint-core` を利用し、フロントエンド側にはロード/保存・履歴の積み方・出力形式だけが残る。
 
 ```
 paint-tool/
@@ -35,18 +35,25 @@ paint-tool/
 │ │   ├ analyze.rs      # 状態分析(bbox, 色分布)
 │ │   ├ diff.rs         # スナップショット間差分
 │ │   ├ history.rs      # 差分履歴(undo/redo)+checkpointスナップショット
+│ │   │                 #   └ history/ に差分計算(delta)と適用(apply)を分割
 │ │   ├ render.rs       # 合成・拡大・PNG出力
 │ │   └ project.rs      # .paintファイルI/O
+│ ├ paint-ops/          # CLI/MCP共有のコマンド実装層
+│ │ └ src/
+│ │   ├ args.rs         # 引数定義(clap + serde + schemars を単一定義で共有)
+│ │   ├ draw.rs ほか    # ドメイン別の操作関数+JSON応答構築
+│ │   └ batch.rs        # 操作列の一括実行(操作ログ記録込み)
 │ ├ paint-cli/          # clapベースCLI
 │ │ └ src/
 │ │   ├ main.rs
-│ │   ├ commands/       # サブコマンド実装
+│ │   ├ cli.rs          # サブコマンド構造とCLI固有引数
+│ │   ├ commands/       # ディスパッチ(ロード/保存・履歴・操作ログ)
 │ │   └ output.rs       # JSON出力整形
 │ └ paint-mcp/          # MCPサーバ(rmcp / stdioトランスポート)
 │   └ src/
 │     ├ main.rs         # --file 引数で対象プロジェクトを固定
-│     ├ args.rs         # ツールパラメータ定義(serde + schemars)
-│     └ server.rs       # ツール実装(メモリ保持+操作ごと保存)
+│     ├ args.rs         # MCP固有パラメータ(base64画像返却系)のみ
+│     └ server.rs       # ツール公開(メモリ保持+操作ごと保存)
 └ docs/
 ```
 

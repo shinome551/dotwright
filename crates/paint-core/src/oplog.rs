@@ -70,8 +70,7 @@ impl LogEntry {
 }
 
 fn now_rfc3339() -> String {
-    chrono::Utc::now()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// プロジェクトファイルに対応するログファイルのパス(`canvas.paint` → `canvas.paint.log.jsonl`)。
@@ -107,7 +106,10 @@ pub fn append(path: &Path, entry: &LogEntry) -> std::io::Result<()> {
 pub fn append_best_effort(project_file: &Path, entry: &LogEntry) {
     let path = log_path(project_file);
     if let Err(e) = append(&path, entry) {
-        eprintln!("warning: cannot write operation log {}: {e}", path.display());
+        eprintln!(
+            "warning: cannot write operation log {}: {e}",
+            path.display()
+        );
     }
 }
 
@@ -231,13 +233,19 @@ pub fn analyze_log(entries: &[LogEntry], opts: &AnalyzeOptions) -> Result<LogAna
         .filter(|(_, count)| *count >= opts.min_count)
         .collect();
     // closed pattern のみ残す: 同じ出現回数でより長い列に含まれる部分列は冗長なので落とす
-    frequent.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.len().cmp(&a.0.len())).then(a.0.cmp(&b.0)));
+    frequent.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then(b.0.len().cmp(&a.0.len()))
+            .then(a.0.cmp(&b.0))
+    });
     let mut sequences: Vec<SequenceStat> = Vec::new();
     for (commands, count) in &frequent {
         let subsumed = frequent.iter().any(|(longer, c)| {
             c == count
                 && longer.len() > commands.len()
-                && longer.windows(commands.len()).any(|w| w == commands.as_slice())
+                && longer
+                    .windows(commands.len())
+                    .any(|w| w == commands.as_slice())
         });
         if !subsumed {
             sequences.push(SequenceStat {
@@ -362,7 +370,13 @@ mod tests {
 
     #[test]
     fn analyze_rejects_short_max_length() {
-        let e = analyze_log(&[], &AnalyzeOptions { max_length: 1, ..Default::default() });
+        let e = analyze_log(
+            &[],
+            &AnalyzeOptions {
+                max_length: 1,
+                ..Default::default()
+            },
+        );
         assert_eq!(e.unwrap_err().code(), "INVALID_ARGUMENT");
     }
 
@@ -374,9 +388,17 @@ mod tests {
         b.note_success(&json!({ "changed_pixels": 5 }));
         let c = entry("analyze");
         let result = analyze_log(&[a, b, c], &AnalyzeOptions::default()).unwrap();
-        let draw = result.commands.iter().find(|s| s.command == "draw.rect").unwrap();
+        let draw = result
+            .commands
+            .iter()
+            .find(|s| s.command == "draw.rect")
+            .unwrap();
         assert_eq!(draw.changed_pixels, Some(15));
-        let analyze = result.commands.iter().find(|s| s.command == "analyze").unwrap();
+        let analyze = result
+            .commands
+            .iter()
+            .find(|s| s.command == "analyze")
+            .unwrap();
         assert_eq!(analyze.changed_pixels, None);
     }
 }

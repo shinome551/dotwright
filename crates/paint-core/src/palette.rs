@@ -123,7 +123,9 @@ pub fn resolve_color(palette: &[PaletteEntry], spec: &str) -> Result<Color> {
 impl Project {
     pub fn palette_add(&mut self, name: &str, color: Color) -> Result<()> {
         if name.is_empty() {
-            return Err(PaintError::invalid_argument("palette name must not be empty"));
+            return Err(PaintError::invalid_argument(
+                "palette name must not be empty",
+            ));
         }
         if name.eq_ignore_ascii_case("transparent") {
             return Err(PaintError::invalid_argument(
@@ -184,7 +186,8 @@ mod tests {
     fn project_with_palette() -> Project {
         let mut p = Project::new(2, 2, None).unwrap();
         p.palette_add("black", Color::rgb(0, 0, 0)).unwrap();
-        p.palette_add("accent", Color::rgba(10, 20, 30, 40)).unwrap();
+        p.palette_add("accent", Color::rgba(10, 20, 30, 40))
+            .unwrap();
         p
     }
 
@@ -193,7 +196,9 @@ mod tests {
         let mut p = project_with_palette();
         assert_eq!(p.palette.len(), 2);
         assert_eq!(
-            p.palette_add("black", Color::rgb(1, 1, 1)).unwrap_err().code(),
+            p.palette_add("black", Color::rgb(1, 1, 1))
+                .unwrap_err()
+                .code(),
             "DUPLICATE_NAME"
         );
         p.palette_remove("black").unwrap();
@@ -218,7 +223,10 @@ mod tests {
     #[test]
     fn resolve_palette_name() {
         let p = project_with_palette();
-        assert_eq!(p.resolve_color("accent").unwrap(), Color::rgba(10, 20, 30, 40));
+        assert_eq!(
+            p.resolve_color("accent").unwrap(),
+            Color::rgba(10, 20, 30, 40)
+        );
     }
 
     #[test]
@@ -248,7 +256,10 @@ mod tests {
         assert_eq!(p.check_palette_constraint(registered).unwrap(), None);
         assert!(p.check_palette_constraint(outside).unwrap().is_some());
         // 透明(消去)は常に許可
-        assert_eq!(p.check_palette_constraint(Color::TRANSPARENT).unwrap(), None);
+        assert_eq!(
+            p.check_palette_constraint(Color::TRANSPARENT).unwrap(),
+            None
+        );
 
         p.palette_mode = PaletteMode::Locked;
         assert_eq!(p.check_palette_constraint(registered).unwrap(), None);
@@ -280,8 +291,14 @@ mod tests {
 
     fn two_color_palette() -> Vec<PaletteEntry> {
         vec![
-            PaletteEntry { name: "black".into(), color: Color::rgb(0, 0, 0) },
-            PaletteEntry { name: "white".into(), color: Color::rgb(255, 255, 255) },
+            PaletteEntry {
+                name: "black".into(),
+                color: Color::rgb(0, 0, 0),
+            },
+            PaletteEntry {
+                name: "white".into(),
+                color: Color::rgb(255, 255, 255),
+            },
         ]
     }
 
@@ -308,8 +325,7 @@ mod tests {
         let palette = two_color_palette();
         let mut l = Layer::new(0, "t", 2, 1);
         l.pixels = vec![Color::rgb(10, 10, 10), Color::rgb(10, 10, 10)];
-        let changed =
-            quantize(&mut l, 2, 1, &palette, Some(Rect::new(0, 0, 1, 1))).unwrap();
+        let changed = quantize(&mut l, 2, 1, &palette, Some(Rect::new(0, 0, 1, 1))).unwrap();
         assert_eq!(changed, 1);
         assert_eq!(l.pixels[0], Color::rgb(0, 0, 0));
         assert_eq!(l.pixels[1], Color::rgb(10, 10, 10)); // region外は不変
@@ -318,13 +334,19 @@ mod tests {
     #[test]
     fn quantize_tie_prefers_first_entry_and_maps_semi_transparent() {
         let palette = vec![
-            PaletteEntry { name: "a".into(), color: Color::rgb(0, 0, 0) },
-            PaletteEntry { name: "b".into(), color: Color::rgb(2, 0, 0) },
+            PaletteEntry {
+                name: "a".into(),
+                color: Color::rgb(0, 0, 0),
+            },
+            PaletteEntry {
+                name: "b".into(),
+                color: Color::rgb(2, 0, 0),
+            },
         ];
         let mut l = Layer::new(0, "t", 2, 1);
         l.pixels = vec![
-            Color::rgb(1, 0, 0),          // 両エントリから等距離 → 登録順で a
-            Color::rgba(3, 0, 0, 128),    // 半透明も置換対象(alphaはエントリの値になる)
+            Color::rgb(1, 0, 0),       // 両エントリから等距離 → 登録順で a
+            Color::rgba(3, 0, 0, 128), // 半透明も置換対象(alphaはエントリの値になる)
         ];
         quantize(&mut l, 2, 1, &palette, None).unwrap();
         assert_eq!(l.pixels[0], Color::rgb(0, 0, 0));
@@ -337,8 +359,14 @@ mod tests {
         l.pixels = vec![Color::rgb(1, 1, 1), Color::rgb(2, 2, 2)];
         let e = quantize(&mut l, 2, 1, &[], None).unwrap_err();
         assert_eq!(e.code(), "INVALID_ARGUMENT");
-        let e = quantize(&mut l, 2, 1, &two_color_palette(), Some(Rect::new(1, 0, 2, 1)))
-            .unwrap_err();
+        let e = quantize(
+            &mut l,
+            2,
+            1,
+            &two_color_palette(),
+            Some(Rect::new(1, 0, 2, 1)),
+        )
+        .unwrap_err();
         assert_eq!(e.code(), "OUT_OF_BOUNDS");
         assert_eq!(l.pixels[0], Color::rgb(1, 1, 1)); // 失敗時は不変
     }

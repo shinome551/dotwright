@@ -58,13 +58,18 @@ fn full_agent_workflow() {
     let data = ok(&file, &["new", "--width", "8", "--height", "8"]);
     assert_eq!(data["width"], 8);
 
-    ok(&file, &["palette", "add", "--name", "red", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &["palette", "add", "--name", "red", "--color", "#ff0000"],
+    );
 
     // パレット色名で描画できる
     let data = ok(
         &file,
-        &["draw", "rect", "--x", "1", "--y", "1", "--width", "4", "--height", "4",
-          "--color", "red", "--fill"],
+        &[
+            "draw", "rect", "--x", "1", "--y", "1", "--width", "4", "--height", "4", "--color",
+            "red", "--fill",
+        ],
     );
     assert_eq!(data["changed_pixels"], 16);
     assert_eq!(data["layer"], "background");
@@ -72,14 +77,27 @@ fn full_agent_workflow() {
 
     ok(&file, &["checkpoint", "save", "--name", "cp"]);
 
-    let data = ok(&file, &["draw", "pixel", "--x", "6", "--y", "6", "--color", "#00ff00"]);
+    let data = ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "6", "--y", "6", "--color", "#00ff00",
+        ],
+    );
     assert_eq!(data["changed_pixels"], 1);
 
     // diff: 追加1ピクセル、bboxはその位置
     let diff_png = dir.path().join("diff.png");
     let data = ok(
         &file,
-        &["diff", "--from", "cp", "--output", diff_png.to_str().unwrap(), "--scale", "1"],
+        &[
+            "diff",
+            "--from",
+            "cp",
+            "--output",
+            diff_png.to_str().unwrap(),
+            "--scale",
+            "1",
+        ],
     );
     assert_eq!(data["changed_pixels"], 1);
     assert_eq!(data["added_pixels"], 1);
@@ -88,7 +106,7 @@ fn full_agent_workflow() {
     assert_eq!(data["bbox"]["width"], 1);
     let (_, _, dpx) = read_png(&diff_png);
     assert_eq!(dpx[6 * 8 + 6], [0, 255, 0, 255]); // added = 緑
-    // 不変の赤 → 減光グレー(輝度 255*0.299=76 の 40% = 30)
+                                                  // 不変の赤 → 減光グレー(輝度 255*0.299=76 の 40% = 30)
     assert_eq!(dpx[2 * 8 + 2], [30, 30, 30, 255]);
 
     // undo で直前の draw pixel を取り消し
@@ -99,7 +117,16 @@ fn full_agent_workflow() {
 
     // export した PNG のピクセル値を検証
     let out_png = dir.path().join("out.png");
-    let data = ok(&file, &["export", "--output", out_png.to_str().unwrap(), "--scale", "2"]);
+    let data = ok(
+        &file,
+        &[
+            "export",
+            "--output",
+            out_png.to_str().unwrap(),
+            "--scale",
+            "2",
+        ],
+    );
     assert_eq!(data["width"], 16);
     let (w, h, pixels) = read_png(&out_png);
     assert_eq!((w, h), (16, 16));
@@ -118,14 +145,33 @@ fn full_agent_workflow() {
 fn layer_workflow() {
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("c.paint");
-    ok(&file, &["new", "--width", "4", "--height", "4", "--background", "#000000"]);
+    ok(
+        &file,
+        &[
+            "new",
+            "--width",
+            "4",
+            "--height",
+            "4",
+            "--background",
+            "#000000",
+        ],
+    );
 
     let data = ok(&file, &["layer", "add", "--name", "character"]);
     assert_eq!(data["index"], 1);
     assert_eq!(data["active"], true);
 
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
-    ok(&file, &["layer", "describe", "--name", "character", "--tag", "body"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
+    ok(
+        &file,
+        &["layer", "describe", "--name", "character", "--tag", "body"],
+    );
 
     let data = ok(&file, &["layer", "list"]);
     let layers = data["layers"].as_array().unwrap();
@@ -137,11 +183,33 @@ fn layer_workflow() {
     let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
     assert_eq!(data["color"], "#000000ff");
     // レイヤー指定なら見える
-    let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0", "--layer", "character"]);
+    let data = ok(
+        &file,
+        &[
+            "get",
+            "pixel",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--layer",
+            "character",
+        ],
+    );
     assert_eq!(data["color"], "#ff0000ff");
 
     ok(&file, &["layer", "show", "--name", "character"]);
-    let data = ok(&file, &["layer", "merge", "--name", "character", "--into", "background"]);
+    let data = ok(
+        &file,
+        &[
+            "layer",
+            "merge",
+            "--name",
+            "character",
+            "--into",
+            "background",
+        ],
+    );
     assert_eq!(data["active_layer"], "background");
     let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
     assert_eq!(data["color"], "#ff0000ff");
@@ -156,7 +224,12 @@ fn checkpoint_restore_is_undoable() {
     let file = dir.path().join("c.paint");
     ok(&file, &["new", "--width", "2", "--height", "2"]);
     ok(&file, &["checkpoint", "save", "--name", "empty"]);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
     ok(&file, &["checkpoint", "restore", "--name", "empty"]);
     let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
     assert_eq!(data["color"], "#00000000");
@@ -191,7 +264,10 @@ fn error_cases() {
 
     // 範囲外座標
     assert_eq!(
-        err_code(&file, &["draw", "pixel", "--x", "4", "--y", "0", "--color", "#ff0000"]),
+        err_code(
+            &file,
+            &["draw", "pixel", "--x", "4", "--y", "0", "--color", "#ff0000"]
+        ),
         "OUT_OF_BOUNDS"
     );
     assert_eq!(
@@ -201,8 +277,10 @@ fn error_cases() {
     assert_eq!(
         err_code(
             &file,
-            &["region", "copy", "--x", "0", "--y", "0", "--width", "3", "--height", "3",
-              "--to-x", "2", "--to-y", "2"],
+            &[
+                "region", "copy", "--x", "0", "--y", "0", "--width", "3", "--height", "3",
+                "--to-x", "2", "--to-y", "2"
+            ],
         ),
         "OUT_OF_BOUNDS"
     );
@@ -213,10 +291,16 @@ fn error_cases() {
         "UNKNOWN_LAYER"
     );
     assert_eq!(
-        err_code(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "cyan"]),
+        err_code(
+            &file,
+            &["draw", "pixel", "--x", "0", "--y", "0", "--color", "cyan"]
+        ),
         "UNKNOWN_COLOR"
     );
-    assert_eq!(err_code(&file, &["diff", "--from", "nope"]), "UNKNOWN_CHECKPOINT");
+    assert_eq!(
+        err_code(&file, &["diff", "--from", "nope"]),
+        "UNKNOWN_CHECKPOINT"
+    );
     assert_eq!(
         err_code(&file, &["checkpoint", "restore", "--name", "nope"]),
         "UNKNOWN_CHECKPOINT"
@@ -228,10 +312,19 @@ fn error_cases() {
 
     // 重複名
     ok(&file, &["layer", "add", "--name", "top"]);
-    assert_eq!(err_code(&file, &["layer", "add", "--name", "top"]), "DUPLICATE_NAME");
-    ok(&file, &["palette", "add", "--name", "red", "--color", "#ff0000"]);
     assert_eq!(
-        err_code(&file, &["palette", "add", "--name", "red", "--color", "#00ff00"]),
+        err_code(&file, &["layer", "add", "--name", "top"]),
+        "DUPLICATE_NAME"
+    );
+    ok(
+        &file,
+        &["palette", "add", "--name", "red", "--color", "#ff0000"],
+    );
+    assert_eq!(
+        err_code(
+            &file,
+            &["palette", "add", "--name", "red", "--color", "#00ff00"]
+        ),
         "DUPLICATE_NAME"
     );
 
@@ -250,11 +343,7 @@ fn broken_file_is_invalid_format() {
     assert_eq!(err_code(&file, &["info"]), "INVALID_FORMAT");
 
     let file2 = dir.path().join("v99.paint");
-    std::fs::write(
-        &file2,
-        r#"{"format_version": 99, "width": 2, "height": 2}"#,
-    )
-    .unwrap();
+    std::fs::write(&file2, r#"{"format_version": 99, "width": 2, "height": 2}"#).unwrap();
     assert_eq!(err_code(&file2, &["info"]), "INVALID_FORMAT");
 }
 
@@ -263,10 +352,20 @@ fn failed_mutation_does_not_touch_history_or_pixels() {
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("c.paint");
     ok(&file, &["new", "--width", "4", "--height", "4"]);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
 
     // 失敗した操作は undo 履歴に乗らず、ファイルも変わらない
-    err_code(&file, &["draw", "pixel", "--x", "9", "--y", "9", "--color", "#00ff00"]);
+    err_code(
+        &file,
+        &[
+            "draw", "pixel", "--x", "9", "--y", "9", "--color", "#00ff00",
+        ],
+    );
     let data = ok(&file, &["info"]);
     assert_eq!(data["history"]["undo_depth"], 1);
 
@@ -283,12 +382,34 @@ fn region_rotate() {
     let file = dir.path().join("c.paint");
     ok(&file, &["new", "--width", "4", "--height", "4"]);
     // (0,0)-(1,0) に横2ドット → 90度回転で縦2ドットに
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
-    ok(&file, &["draw", "pixel", "--x", "1", "--y", "0", "--color", "#0000ff"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "1", "--y", "0", "--color", "#0000ff",
+        ],
+    );
     let data = ok(
         &file,
-        &["region", "rotate", "--degrees", "90", "--x", "0", "--y", "0",
-          "--width", "2", "--height", "1"],
+        &[
+            "region",
+            "rotate",
+            "--degrees",
+            "90",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--width",
+            "2",
+            "--height",
+            "1",
+        ],
     );
     assert_eq!(data["changed_pixels"], 2);
     let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
@@ -300,8 +421,23 @@ fn region_rotate() {
 
     // 収まらない回転はエラー、不正角度は INVALID_ARGUMENT
     assert_eq!(
-        err_code(&file, &["region", "rotate", "--degrees", "90", "--x", "3", "--y", "0",
-                          "--width", "1", "--height", "4"]),
+        err_code(
+            &file,
+            &[
+                "region",
+                "rotate",
+                "--degrees",
+                "90",
+                "--x",
+                "3",
+                "--y",
+                "0",
+                "--width",
+                "1",
+                "--height",
+                "4"
+            ]
+        ),
         "OUT_OF_BOUNDS"
     );
     assert_eq!(
@@ -315,28 +451,57 @@ fn palette_mode_limited_and_locked() {
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("c.paint");
     ok(&file, &["new", "--width", "4", "--height", "4"]);
-    ok(&file, &["palette", "add", "--name", "red", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &["palette", "add", "--name", "red", "--color", "#ff0000"],
+    );
 
     let data = ok(&file, &["palette", "mode"]);
     assert_eq!(data["palette_mode"], "free");
 
     // limited: パレット外の色は警告付きで成功
     ok(&file, &["palette", "mode", "--set", "limited"]);
-    let data = ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#123456"]);
+    let data = ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#123456",
+        ],
+    );
     assert_eq!(data["changed_pixels"], 1);
     assert!(data["warnings"][0].as_str().unwrap().contains("#123456"));
     // パレット色は警告なし
-    let data = ok(&file, &["draw", "pixel", "--x", "1", "--y", "0", "--color", "red"]);
+    let data = ok(
+        &file,
+        &["draw", "pixel", "--x", "1", "--y", "0", "--color", "red"],
+    );
     assert!(data.get("warnings").is_none());
 
     // locked: パレット外はエラー、透明(消去)は常に許可
     ok(&file, &["palette", "mode", "--set", "locked"]);
     assert_eq!(
-        err_code(&file, &["draw", "pixel", "--x", "2", "--y", "0", "--color", "#654321"]),
+        err_code(
+            &file,
+            &["draw", "pixel", "--x", "2", "--y", "0", "--color", "#654321"]
+        ),
         "PALETTE_VIOLATION"
     );
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "transparent"]);
-    ok(&file, &["draw", "pixel", "--x", "2", "--y", "0", "--color", "red"]);
+    ok(
+        &file,
+        &[
+            "draw",
+            "pixel",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--color",
+            "transparent",
+        ],
+    );
+    ok(
+        &file,
+        &["draw", "pixel", "--x", "2", "--y", "0", "--color", "red"],
+    );
 }
 
 #[test]
@@ -397,7 +562,10 @@ fn batch_failure_rolls_back_everything() {
     assert!(!success);
     assert_eq!(json["error"]["code"], "OUT_OF_BOUNDS");
     let msg = json["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("operation 1"), "message should name the failed index: {msg}");
+    assert!(
+        msg.contains("operation 1"),
+        "message should name the failed index: {msg}"
+    );
 
     // 1つ目の操作も保存されていない
     let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
@@ -427,8 +595,10 @@ fn named_region_workflow() {
     // define は undo 履歴に乗らない
     let data = ok(
         &file,
-        &["region", "define", "--name", "head", "--x", "2", "--y", "1",
-          "--width", "4", "--height", "3"],
+        &[
+            "region", "define", "--name", "head", "--x", "2", "--y", "1", "--width", "4",
+            "--height", "3",
+        ],
     );
     assert_eq!(data["region"]["name"], "head");
     assert_eq!(data["region"]["x"], 2);
@@ -441,12 +611,25 @@ fn named_region_workflow() {
     assert_eq!(data["regions"].as_array().unwrap().len(), 1);
 
     // region内を塗ってから名前参照で recolor
-    ok(&file, &["draw", "rect", "--x", "2", "--y", "1", "--width", "4", "--height", "3",
-                "--color", "#ff0000", "--fill"]);
+    ok(
+        &file,
+        &[
+            "draw", "rect", "--x", "2", "--y", "1", "--width", "4", "--height", "3", "--color",
+            "#ff0000", "--fill",
+        ],
+    );
     let data = ok(
         &file,
-        &["region", "recolor", "--region", "head", "--from-color", "#ff0000",
-          "--to-color", "#00ff00"],
+        &[
+            "region",
+            "recolor",
+            "--region",
+            "head",
+            "--from-color",
+            "#ff0000",
+            "--to-color",
+            "#00ff00",
+        ],
     );
     assert_eq!(data["changed_pixels"], 12);
 
@@ -460,8 +643,18 @@ fn named_region_workflow() {
 
     // diff --region: region外の変更は数えない
     ok(&file, &["checkpoint", "save", "--name", "cp"]);
-    ok(&file, &["draw", "pixel", "--x", "3", "--y", "2", "--color", "#0000ff"]);
-    ok(&file, &["draw", "pixel", "--x", "7", "--y", "7", "--color", "#0000ff"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "3", "--y", "2", "--color", "#0000ff",
+        ],
+    );
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "7", "--y", "7", "--color", "#0000ff",
+        ],
+    );
     let data = ok(&file, &["diff", "--from", "cp", "--region", "head"]);
     assert_eq!(data["changed_pixels"], 1);
     assert_eq!(data["bbox"]["x"], 3);
@@ -471,7 +664,15 @@ fn named_region_workflow() {
     let out = dir.path().join("r.png");
     let data = ok(
         &file,
-        &["preview", "--output", out.to_str().unwrap(), "--region", "head", "--scale", "2"],
+        &[
+            "preview",
+            "--output",
+            out.to_str().unwrap(),
+            "--region",
+            "head",
+            "--scale",
+            "2",
+        ],
     );
     assert_eq!(data["region"], "head");
     let (w, h, pixels) = read_png(&out);
@@ -479,7 +680,12 @@ fn named_region_workflow() {
     assert_eq!(pixels[0], [0, 255, 0, 255]); // (2,1) の緑
 
     // 名前参照の move(regionのbboxは移動に追従しない=静的)
-    let data = ok(&file, &["region", "move", "--region", "head", "--to-x", "2", "--to-y", "5"]);
+    let data = ok(
+        &file,
+        &[
+            "region", "move", "--region", "head", "--to-x", "2", "--to-y", "5",
+        ],
+    );
     assert!(data["changed_pixels"].as_u64().unwrap() > 0);
     let data = ok(&file, &["region", "list"]);
     assert_eq!(data["regions"][0]["y"], 1);
@@ -487,7 +693,10 @@ fn named_region_workflow() {
     // undefine 後は参照エラー
     let data = ok(&file, &["region", "undefine", "--name", "head"]);
     assert_eq!(data["removed"], "head");
-    assert_eq!(err_code(&file, &["analyze", "--region", "head"]), "UNKNOWN_REGION");
+    assert_eq!(
+        err_code(&file, &["analyze", "--region", "head"]),
+        "UNKNOWN_REGION"
+    );
 }
 
 #[test]
@@ -498,21 +707,39 @@ fn named_region_errors_and_batch() {
 
     // キャンバス外の define
     assert_eq!(
-        err_code(&file, &["region", "define", "--name", "big", "--x", "5", "--y", "5",
-                          "--width", "8", "--height", "8"]),
+        err_code(
+            &file,
+            &[
+                "region", "define", "--name", "big", "--x", "5", "--y", "5", "--width", "8",
+                "--height", "8"
+            ]
+        ),
         "OUT_OF_BOUNDS"
     );
     // 未知region参照
     assert_eq!(
-        err_code(&file, &["region", "mirror", "--axis", "h", "--region", "nope"]),
+        err_code(
+            &file,
+            &["region", "mirror", "--axis", "h", "--region", "nope"]
+        ),
         "UNKNOWN_REGION"
     );
     // --region と座標の併用は不可
-    ok(&file, &["region", "define", "--name", "head", "--x", "0", "--y", "0",
-                "--width", "2", "--height", "2"]);
+    ok(
+        &file,
+        &[
+            "region", "define", "--name", "head", "--x", "0", "--y", "0", "--width", "2",
+            "--height", "2",
+        ],
+    );
     assert_eq!(
-        err_code(&file, &["region", "copy", "--region", "head", "--x", "0", "--y", "0",
-                          "--width", "2", "--height", "2", "--to-x", "4", "--to-y", "4"]),
+        err_code(
+            &file,
+            &[
+                "region", "copy", "--region", "head", "--x", "0", "--y", "0", "--width", "2",
+                "--height", "2", "--to-x", "4", "--to-y", "4"
+            ]
+        ),
         "INVALID_ARGUMENT"
     );
     // copy はどちらかの指定が必須
@@ -545,7 +772,10 @@ fn named_region_errors_and_batch() {
         serde_json::json!([{ "command": "region.list", "args": {} }]).to_string(),
     )
     .unwrap();
-    assert_eq!(err_code(&file, &["batch", script.to_str().unwrap()]), "INVALID_ARGUMENT");
+    assert_eq!(
+        err_code(&file, &["batch", script.to_str().unwrap()]),
+        "INVALID_ARGUMENT"
+    );
 }
 
 #[test]
@@ -555,12 +785,40 @@ fn region_scale_and_quantize() {
     ok(&file, &["new", "--width", "8", "--height", "8"]);
 
     // (0,0)-(1,0) の [赤 青] を (0,2) へ 4x2 に拡大(移動元は保持)
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
-    ok(&file, &["draw", "pixel", "--x", "1", "--y", "0", "--color", "#0000ff"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "1", "--y", "0", "--color", "#0000ff",
+        ],
+    );
     let data = ok(
         &file,
-        &["region", "scale", "--x", "0", "--y", "0", "--width", "2", "--height", "1",
-          "--to-x", "0", "--to-y", "2", "--to-width", "4", "--to-height", "2"],
+        &[
+            "region",
+            "scale",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--width",
+            "2",
+            "--height",
+            "1",
+            "--to-x",
+            "0",
+            "--to-y",
+            "2",
+            "--to-width",
+            "4",
+            "--to-height",
+            "2",
+        ],
     );
     assert_eq!(data["changed_pixels"], 8);
     let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
@@ -571,12 +829,29 @@ fn region_scale_and_quantize() {
     assert_eq!(d["color"], "#0000ffff");
 
     // 名前付きregion参照 + 縮小(4x2 → 2x1)
-    ok(&file, &["region", "define", "--name", "src", "--x", "0", "--y", "2",
-                "--width", "4", "--height", "2"]);
+    ok(
+        &file,
+        &[
+            "region", "define", "--name", "src", "--x", "0", "--y", "2", "--width", "4",
+            "--height", "2",
+        ],
+    );
     let data = ok(
         &file,
-        &["region", "scale", "--region", "src", "--to-x", "6", "--to-y", "7",
-          "--to-width", "2", "--to-height", "1"],
+        &[
+            "region",
+            "scale",
+            "--region",
+            "src",
+            "--to-x",
+            "6",
+            "--to-y",
+            "7",
+            "--to-width",
+            "2",
+            "--to-height",
+            "1",
+        ],
     );
     assert_eq!(data["changed_pixels"], 2);
     let d = ok(&file, &["get", "pixel", "--x", "6", "--y", "7"]);
@@ -586,8 +861,23 @@ fn region_scale_and_quantize() {
 
     // 宛先が収まらない場合はエラー
     assert_eq!(
-        err_code(&file, &["region", "scale", "--region", "src", "--to-x", "6", "--to-y", "6",
-                          "--to-width", "4", "--to-height", "4"]),
+        err_code(
+            &file,
+            &[
+                "region",
+                "scale",
+                "--region",
+                "src",
+                "--to-x",
+                "6",
+                "--to-y",
+                "6",
+                "--to-width",
+                "4",
+                "--to-height",
+                "4"
+            ]
+        ),
         "OUT_OF_BOUNDS"
     );
 
@@ -595,10 +885,26 @@ fn region_scale_and_quantize() {
     assert_eq!(err_code(&file, &["quantize"]), "INVALID_ARGUMENT");
 
     // パレット登録後、region限定で最近傍色へ置換
-    ok(&file, &["palette", "add", "--name", "red", "--color", "#ff0000"]);
-    ok(&file, &["palette", "add", "--name", "blue", "--color", "#0000ff"]);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "5", "--color", "#dd2211"]); // 赤寄り
-    let data = ok(&file, &["quantize", "--x", "0", "--y", "5", "--width", "1", "--height", "1"]);
+    ok(
+        &file,
+        &["palette", "add", "--name", "red", "--color", "#ff0000"],
+    );
+    ok(
+        &file,
+        &["palette", "add", "--name", "blue", "--color", "#0000ff"],
+    );
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "5", "--color", "#dd2211",
+        ],
+    ); // 赤寄り
+    let data = ok(
+        &file,
+        &[
+            "quantize", "--x", "0", "--y", "5", "--width", "1", "--height", "1",
+        ],
+    );
     assert_eq!(data["changed_pixels"], 1);
     assert_eq!(data["palette_size"], 2);
     let d = ok(&file, &["get", "pixel", "--x", "0", "--y", "5"]);
@@ -607,7 +913,12 @@ fn region_scale_and_quantize() {
     assert_eq!(d["palette_index"], 0);
 
     // レイヤー全体のquantize: パレット一致色と透明は不変
-    ok(&file, &["draw", "pixel", "--x", "5", "--y", "5", "--color", "#2211dd"]); // 青寄り
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "5", "--y", "5", "--color", "#2211dd",
+        ],
+    ); // 青寄り
     let data = ok(&file, &["quantize"]);
     assert_eq!(data["changed_pixels"], 1);
     let d = ok(&file, &["get", "pixel", "--x", "5", "--y", "5"]);
@@ -661,11 +972,23 @@ fn preview_grid() {
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("c.paint");
     ok(&file, &["new", "--width", "4", "--height", "4"]);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
     let out = dir.path().join("g.png");
     let data = ok(
         &file,
-        &["preview", "--output", out.to_str().unwrap(), "--grid", "--scale", "8"],
+        &[
+            "preview",
+            "--output",
+            out.to_str().unwrap(),
+            "--grid",
+            "--scale",
+            "8",
+        ],
     );
     assert_eq!(data["grid"], true);
     assert_eq!(data["scale"], 8);
@@ -687,8 +1010,18 @@ fn operation_log_and_analyze() {
     let log_path = dir.path().join("canvas.paint.log.jsonl");
 
     ok(&file, &["new", "--width", "8", "--height", "8"]);
-    ok(&file, &["draw", "pixel", "--x", "1", "--y", "1", "--color", "#ff0000"]);
-    err_code(&file, &["draw", "pixel", "--x", "99", "--y", "0", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "1", "--y", "1", "--color", "#ff0000",
+        ],
+    );
+    err_code(
+        &file,
+        &[
+            "draw", "pixel", "--x", "99", "--y", "0", "--color", "#ff0000",
+        ],
+    );
     ok(&file, &["analyze"]);
 
     let read_log = || -> Vec<Value> {
@@ -739,7 +1072,10 @@ fn operation_log_and_analyze() {
     assert_eq!(data["total_entries"], 7);
     assert_eq!(data["error_entries"], 1);
     let commands = data["commands"].as_array().unwrap();
-    let draw = commands.iter().find(|c| c["command"] == "draw.pixel").unwrap();
+    let draw = commands
+        .iter()
+        .find(|c| c["command"] == "draw.pixel")
+        .unwrap();
     assert_eq!(draw["count"], 2);
     assert_eq!(draw["errors"], 1);
     assert_eq!(data["sources"]["cli"], 5);
@@ -761,7 +1097,10 @@ fn log_analyze_sequences_and_errors() {
     ok(&file, &["new", "--width", "4", "--height", "4"]);
     for i in 0..3 {
         let x = i.to_string();
-        ok(&file, &["draw", "pixel", "--x", &x, "--y", "0", "--color", "#ff0000"]);
+        ok(
+            &file,
+            &["draw", "pixel", "--x", &x, "--y", "0", "--color", "#ff0000"],
+        );
         ok(&file, &["analyze"]);
     }
 
@@ -786,14 +1125,24 @@ fn frame_workflow_with_sheet_and_apng() {
     let file = dir.path().join("canvas.paint");
 
     ok(&file, &["new", "--width", "2", "--height", "1"]);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
 
     // フレーム追加(構造引き継ぎ・透明)→ 2枚目に別色を描く
     let data = ok(&file, &["frame", "add", "--duration-ms", "200"]);
     assert_eq!(data["frame"], 1);
     assert_eq!(data["frame_count"], 2);
     assert_eq!(data["duration_ms"], 200);
-    ok(&file, &["draw", "pixel", "--x", "0", "--y", "0", "--color", "#0000ff"]);
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#0000ff",
+        ],
+    );
 
     // frame list と info にフレーム情報が載る
     let data = ok(&file, &["frame", "list"]);
@@ -813,7 +1162,10 @@ fn frame_workflow_with_sheet_and_apng() {
 
     // sheet export: 2フレーム横一列
     let sheet = dir.path().join("sheet.png");
-    let data = ok(&file, &["sheet", "export", "--output", sheet.to_str().unwrap()]);
+    let data = ok(
+        &file,
+        &["sheet", "export", "--output", sheet.to_str().unwrap()],
+    );
     assert_eq!(data["columns"], 2);
     assert_eq!(data["rows"], 1);
     let (w, h, pixels) = read_png(&sheet);
@@ -823,7 +1175,10 @@ fn frame_workflow_with_sheet_and_apng() {
 
     // animate export: APNG(先頭フレームのIDATのみデコード確認)
     let apng = dir.path().join("anim.png");
-    let data = ok(&file, &["animate", "export", "--output", apng.to_str().unwrap()]);
+    let data = ok(
+        &file,
+        &["animate", "export", "--output", apng.to_str().unwrap()],
+    );
     assert_eq!(data["frame_count"], 2);
     let (w, h, pixels) = read_png(&apng);
     assert_eq!((w, h), (2, 1));
@@ -840,8 +1195,14 @@ fn frame_workflow_with_sheet_and_apng() {
     assert_eq!(data["frames"].as_array().unwrap().len(), 1);
 
     // エラー系: 最後の1枚は削除不可、範囲外 index
-    assert_eq!(err_code(&file, &["frame", "remove", "--index", "0"]), "INVALID_ARGUMENT");
-    assert_eq!(err_code(&file, &["frame", "select", "--index", "5"]), "INVALID_ARGUMENT");
+    assert_eq!(
+        err_code(&file, &["frame", "remove", "--index", "0"]),
+        "INVALID_ARGUMENT"
+    );
+    assert_eq!(
+        err_code(&file, &["frame", "select", "--index", "5"]),
+        "INVALID_ARGUMENT"
+    );
 }
 
 /// batch 内での frame 操作

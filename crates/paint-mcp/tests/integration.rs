@@ -290,12 +290,7 @@ async fn named_regions_over_mcp() {
     assert_eq!(data["color_count"], 1);
 
     // preview の region 切り抜き
-    let result = call(
-        &client,
-        "preview",
-        json!({ "region": "head", "scale": 1 }),
-    )
-    .await;
+    let result = call(&client, "preview", json!({ "region": "head", "scale": 1 })).await;
     assert_eq!(result.is_error, Some(false));
     let data = result.structured_content.clone().unwrap();
     assert_eq!(data["width"], 4);
@@ -304,8 +299,18 @@ async fn named_regions_over_mcp() {
 
     // diff の region 絞り込み(region外の変更は数えない)
     call_ok(&client, "checkpoint_save", json!({ "name": "cp" })).await;
-    call_ok(&client, "draw_pixel", json!({ "x": 3, "y": 2, "color": "#0000ff" })).await;
-    call_ok(&client, "draw_pixel", json!({ "x": 7, "y": 7, "color": "#0000ff" })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 3, "y": 2, "color": "#0000ff" }),
+    )
+    .await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 7, "y": 7, "color": "#0000ff" }),
+    )
+    .await;
     let data = call_ok(
         &client,
         "diff",
@@ -368,8 +373,18 @@ async fn region_scale_and_quantize_over_mcp() {
     call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
 
     // 2x1 の [赤 青] を (0,2) へ 4x2 に拡大(移動元は保持)
-    call_ok(&client, "draw_pixel", json!({ "x": 0, "y": 0, "color": "#ff0000" })).await;
-    call_ok(&client, "draw_pixel", json!({ "x": 1, "y": 0, "color": "#0000ff" })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "#ff0000" }),
+    )
+    .await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 1, "y": 0, "color": "#0000ff" }),
+    )
+    .await;
     let data = call_ok(
         &client,
         "region_scale",
@@ -396,10 +411,28 @@ async fn region_scale_and_quantize_over_mcp() {
     );
 
     // quantize: パレット未登録はエラー → 登録後は最近傍色へ
-    assert_eq!(call_err(&client, "quantize", json!({})).await, "INVALID_ARGUMENT");
-    call_ok(&client, "palette_add", json!({ "name": "red", "color": "#ff0000" })).await;
-    call_ok(&client, "palette_add", json!({ "name": "blue", "color": "#0000ff" })).await;
-    call_ok(&client, "draw_pixel", json!({ "x": 7, "y": 7, "color": "#dd2211" })).await;
+    assert_eq!(
+        call_err(&client, "quantize", json!({})).await,
+        "INVALID_ARGUMENT"
+    );
+    call_ok(
+        &client,
+        "palette_add",
+        json!({ "name": "red", "color": "#ff0000" }),
+    )
+    .await;
+    call_ok(
+        &client,
+        "palette_add",
+        json!({ "name": "blue", "color": "#0000ff" }),
+    )
+    .await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 7, "y": 7, "color": "#dd2211" }),
+    )
+    .await;
     let data = call_ok(&client, "quantize", json!({})).await;
     assert_eq!(data["changed_pixels"], 1);
     assert_eq!(data["palette_size"], 2);
@@ -491,8 +524,18 @@ async fn operation_log_records_tool_calls() {
     let client = spawn_server(&file).await;
 
     call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
-    call_ok(&client, "draw_pixel", json!({ "x": 1, "y": 1, "color": "#ff0000" })).await;
-    call_err(&client, "draw_pixel", json!({ "x": 9, "y": 0, "color": "#ff0000" })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 1, "y": 1, "color": "#ff0000" }),
+    )
+    .await;
+    call_err(
+        &client,
+        "draw_pixel",
+        json!({ "x": 9, "y": 0, "color": "#ff0000" }),
+    )
+    .await;
     call_ok(
         &client,
         "batch",

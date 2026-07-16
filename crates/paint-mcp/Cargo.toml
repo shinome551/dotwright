@@ -6,11 +6,12 @@ license.workspace = true
 
 [dependencies]
 paint-core = { path = "../paint-core" }
+paint-ops = { path = "../paint-ops" }
 rmcp = { version = "2.2", default-features = false, features = ["server", "macros", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-schemars = "1"
+schemars = { workspace = true }
 clap = { workspace = true }
 base64 = { workspace = true }
 

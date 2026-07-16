@@ -74,15 +74,21 @@ impl PaintError {
     }
 
     pub fn out_of_bounds(message: impl Into<String>) -> Self {
-        PaintError::OutOfBounds { message: message.into() }
+        PaintError::OutOfBounds {
+            message: message.into(),
+        }
     }
 
     pub fn invalid_argument(message: impl Into<String>) -> Self {
-        PaintError::InvalidArgument { message: message.into() }
+        PaintError::InvalidArgument {
+            message: message.into(),
+        }
     }
 
     pub fn invalid_format(reason: impl Into<String>) -> Self {
-        PaintError::InvalidFormat { reason: reason.into() }
+        PaintError::InvalidFormat {
+            reason: reason.into(),
+        }
     }
 }
 

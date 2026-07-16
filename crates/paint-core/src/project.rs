@@ -109,8 +109,8 @@ impl Project {
     /// アトミック書き込み: 同一ディレクトリの一時ファイルに書いてから rename する。
     pub fn save(&mut self, path: &Path) -> Result<()> {
         self.metadata.updated_at = iso8601_now();
-        let json = serde_json::to_string(self)
-            .map_err(|e| PaintError::invalid_format(e.to_string()))?;
+        let json =
+            serde_json::to_string(self).map_err(|e| PaintError::invalid_format(e.to_string()))?;
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         if let Some(dir) = dir {
@@ -250,7 +250,10 @@ impl Project {
                     FrameChange::Added { frame, .. } | FrameChange::Removed { frame, .. } => {
                         check_layers(&frame.layers, ctx)?;
                     }
-                    FrameChange::Modified { layers: Some(delta), .. } => {
+                    FrameChange::Modified {
+                        layers: Some(delta),
+                        ..
+                    } => {
                         check_layers_delta(delta, ctx)?;
                     }
                     FrameChange::Modified { .. } => {}
@@ -445,7 +448,10 @@ pub mod pixel_codec {
     pub fn decode(text: &str) -> Result<Vec<Color>, String> {
         let raw = decompress_b64(text)?;
         if raw.len() % 4 != 0 {
-            return Err(format!("pixel byte length {} is not RGBA-aligned", raw.len()));
+            return Err(format!(
+                "pixel byte length {} is not RGBA-aligned",
+                raw.len()
+            ));
         }
         Ok(raw
             .chunks_exact(4)
@@ -453,16 +459,11 @@ pub mod pixel_codec {
             .collect())
     }
 
-    pub fn serialize<S: Serializer>(
-        pixels: &[Color],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(pixels: &[Color], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&encode(pixels))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<Color>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Color>, D::Error> {
         let text = String::deserialize(deserializer)?;
         decode(&text).map_err(D::Error::custom)
     }
@@ -703,9 +704,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dup-palette.paint");
         let mut p = Project::new(2, 2, None).unwrap();
-        let entry = PaletteEntry { name: "skin".into(), color: Color::rgb(1, 2, 3) };
+        let entry = PaletteEntry {
+            name: "skin".into(),
+            color: Color::rgb(1, 2, 3),
+        };
         p.palette.push(entry.clone());
-        p.palette.push(PaletteEntry { color: Color::rgb(4, 5, 6), ..entry });
+        p.palette.push(PaletteEntry {
+            color: Color::rgb(4, 5, 6),
+            ..entry
+        });
         std::fs::write(&path, serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(Project::load(&path).unwrap_err().code(), "INVALID_FORMAT");
     }

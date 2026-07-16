@@ -56,7 +56,8 @@ impl Layout {
     fn new(width: u32, height: u32, scale: u32, origin_x: u32, origin_y: u32) -> Self {
         let pitch = scale + 1;
         // ラベルが隣と重ならない最小の2冪間隔。横は最大座標の桁幅+余白、縦はフォント高+余白。
-        let max_coord = (origin_x + width.saturating_sub(1)).max(origin_y + height.saturating_sub(1));
+        let max_coord =
+            (origin_x + width.saturating_sub(1)).max(origin_y + height.saturating_sub(1));
         let needed = text_width(max_coord).max(DIGIT_H) + 2;
         let mut label_step = 1u32;
         while label_step * pitch < needed {
@@ -145,19 +146,26 @@ fn draw_grid(src: &[Color], width: u32, height: u32, l: &Layout) -> Vec<Color> {
     let mut out = vec![MARGIN_BG; ow * oh];
 
     // グリッド線(縦横)。ラベル間隔の絶対座標と外周は濃色。
-    let major = |i: u32, n: u32, origin: u32| {
-        i == 0 || i == n || (origin + i).is_multiple_of(l.label_step)
-    };
+    let major =
+        |i: u32, n: u32, origin: u32| i == 0 || i == n || (origin + i).is_multiple_of(l.label_step);
     for i in 0..=width {
         let x = (l.margin_left + i * l.pitch) as usize;
-        let color = if major(i, width, l.origin_x) { LINE_MAJOR } else { LINE_MINOR };
+        let color = if major(i, width, l.origin_x) {
+            LINE_MAJOR
+        } else {
+            LINE_MINOR
+        };
         for y in l.margin_top as usize..oh {
             out[y * ow + x] = color;
         }
     }
     for j in 0..=height {
         let y = (l.margin_top + j * l.pitch) as usize;
-        let color = if major(j, height, l.origin_y) { LINE_MAJOR } else { LINE_MINOR };
+        let color = if major(j, height, l.origin_y) {
+            LINE_MAJOR
+        } else {
+            LINE_MINOR
+        };
         for x in l.margin_left as usize..ow {
             out[y * ow + x] = color;
         }
@@ -178,7 +186,14 @@ fn draw_grid(src: &[Color], width: u32, height: u32, l: &Layout) -> Vec<Color> {
     // 座標ラベル: x は上余白、y は左余白。いずれもセル左上端に揃え、絶対座標を表示する。
     for cx in (0..width).filter(|cx| (l.origin_x + cx).is_multiple_of(l.label_step)) {
         let n = l.origin_x + cx;
-        draw_number(&mut out, l.out_w, l.out_h, l.margin_left + 1 + cx * l.pitch, 1, n);
+        draw_number(
+            &mut out,
+            l.out_w,
+            l.out_h,
+            l.margin_left + 1 + cx * l.pitch,
+            1,
+            n,
+        );
     }
     for cy in (0..height).filter(|cy| (l.origin_y + cy).is_multiple_of(l.label_step)) {
         let n = l.origin_y + cy;
@@ -288,7 +303,7 @@ mod tests {
     fn default_scale_has_floor_and_limit_clamp() {
         assert_eq!(default_grid_scale(32, 32), 8);
         assert_eq!(default_grid_scale(300, 300), 8); // 通常previewなら1だが下限8
-        // 4000px: 8倍では上限超過 → 収まる最大値まで下がる
+                                                     // 4000px: 8倍では上限超過 → 収まる最大値まで下がる
         let s = default_grid_scale(4000, 4000);
         assert!((1..8).contains(&s), "got {s}");
         assert!(fits_limit(4000, 4000, s, 0, 0));

@@ -99,8 +99,7 @@ pub fn diff_image(before: &[Color], after: &[Color]) -> Vec<Color> {
                     Color::TRANSPARENT
                 } else {
                     // ITU-R BT.601 輝度を 40% に減光
-                    let luma =
-                        (a.r as u32 * 299 + a.g as u32 * 587 + a.b as u32 * 114) / 1000;
+                    let luma = (a.r as u32 * 299 + a.g as u32 * 587 + a.b as u32 * 114) / 1000;
                     let dim = (luma * 2 / 5) as u8;
                     Color::rgb(dim, dim, dim)
                 }
@@ -151,7 +150,13 @@ pub fn diff_from_checkpoint(
         bbox.x += r.x as u32;
         bbox.y += r.y as u32;
     }
-    Ok(DiffResult { stats, before, after, width, height })
+    Ok(DiffResult {
+        stats,
+        before,
+        after,
+        width,
+        height,
+    })
 }
 
 #[cfg(test)]
@@ -172,7 +177,15 @@ mod tests {
         assert_eq!(s.removed_pixels, 1);
         assert_eq!(s.recolored_pixels, 1);
         assert_eq!(s.changed_pixels, 3);
-        assert_eq!(s.bbox, Some(BBox { x: 0, y: 0, width: 3, height: 1 }));
+        assert_eq!(
+            s.bbox,
+            Some(BBox {
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 1
+            })
+        );
     }
 
     #[test]
@@ -198,7 +211,15 @@ mod tests {
         after[4 + 1] = R; // (1,1) added
         before[3 * 4 + 2] = G; // (2,3) removed
         let s = diff_stats(&before, &after, 4);
-        assert_eq!(s.bbox, Some(BBox { x: 1, y: 1, width: 2, height: 3 }));
+        assert_eq!(
+            s.bbox,
+            Some(BBox {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 3
+            })
+        );
     }
 
     #[test]
@@ -247,9 +268,19 @@ mod tests {
         assert_eq!(r.before.len(), 9);
         assert_eq!(r.after.len(), 9);
         assert_eq!(r.stats.changed_pixels, 1); // region外の変更は数えない
-        assert_eq!(r.stats.bbox, Some(BBox { x: 3, y: 3, width: 1, height: 1 }));
         assert_eq!(
-            diff_from_checkpoint(&p, "cp", Some("nope")).unwrap_err().code(),
+            r.stats.bbox,
+            Some(BBox {
+                x: 3,
+                y: 3,
+                width: 1,
+                height: 1
+            })
+        );
+        assert_eq!(
+            diff_from_checkpoint(&p, "cp", Some("nope"))
+                .unwrap_err()
+                .code(),
             "UNKNOWN_REGION"
         );
     }

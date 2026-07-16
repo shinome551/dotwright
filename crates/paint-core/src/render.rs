@@ -227,9 +227,8 @@ pub fn animate_export_png(
 ) -> Result<(u32, u32)> {
     let scale = validate_scale(project.width, project.height, scale.unwrap_or(1))?;
     let (w, h) = (project.width * scale, project.height * scale);
-    let apng_err = |e: png::EncodingError| {
-        PaintError::invalid_argument(format!("apng encode failed: {e}"))
-    };
+    let apng_err =
+        |e: png::EncodingError| PaintError::invalid_argument(format!("apng encode failed: {e}"));
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w, h);
     encoder.set_color(png::ColorType::Rgba);
@@ -406,7 +405,9 @@ mod tests {
         assert_eq!(pixels[0], R);
         assert_eq!(pixels[1], T);
         assert_eq!(
-            preview_png(&p, &path, None, Some("nope")).unwrap_err().code(),
+            preview_png(&p, &path, None, Some("nope"))
+                .unwrap_err()
+                .code(),
             "UNKNOWN_REGION"
         );
     }
@@ -432,7 +433,7 @@ mod tests {
         p.frame_add(None, None, None).unwrap();
         p.layers[0].pixels[0] = B; // frame 1
         p.frame_add(None, None, None).unwrap(); // frame 2 (透明)
-        // 2列 → 2行、最終セルは空き(透明)
+                                                // 2列 → 2行、最終セルは空き(透明)
         let layout = sheet_export_png(&p, &path, Some(2), None).unwrap();
         assert_eq!(layout.frame_count, 3);
         assert_eq!((layout.columns, layout.rows), (2, 2));

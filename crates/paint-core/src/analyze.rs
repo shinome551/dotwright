@@ -157,7 +157,10 @@ pub fn non_transparent_bbox(pixels: &[Color], width: u32) -> Option<BBox> {
 /// エッジ統計。分析範囲(バッファ)の外は透明とみなす。
 pub fn edge_stats(pixels: &[Color], width: u32) -> EdgeStats {
     let w = width as usize;
-    let mut stats = EdgeStats { outline_pixels: 0, color_boundary_pixels: 0 };
+    let mut stats = EdgeStats {
+        outline_pixels: 0,
+        color_boundary_pixels: 0,
+    };
     if w == 0 || pixels.is_empty() {
         return stats;
     }
@@ -308,7 +311,10 @@ pub fn analyze(
     top_colors: usize,
     region: Option<&str>,
 ) -> Result<AnalyzeData> {
-    let named = region.map(|n| project.named_region(n)).transpose()?.cloned();
+    let named = region
+        .map(|n| project.named_region(n))
+        .transpose()?
+        .cloned();
     let (target, pixels) = match layer {
         Some(name) => (
             name.to_string(),
@@ -379,7 +385,11 @@ pub fn analyze(
             y: b.y + off_y,
             ..b
         }),
-        transparent_ratio: if total > 0.0 { transparent / total } else { 0.0 },
+        transparent_ratio: if total > 0.0 {
+            transparent / total
+        } else {
+            0.0
+        },
         color_count,
         color_distribution,
         other_colors_count,
@@ -420,7 +430,12 @@ mod tests {
         let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
         assert_eq!(
             a.non_transparent_bbox,
-            Some(BBox { x: 1, y: 1, width: 2, height: 3 })
+            Some(BBox {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 3
+            })
         );
         assert!((a.transparent_ratio - 14.0 / 16.0).abs() < 1e-9);
         assert_eq!(a.color_count, 2);
@@ -429,7 +444,10 @@ mod tests {
     #[test]
     fn distribution_order_and_palette_name() {
         let mut p = Project::new(3, 2, None).unwrap();
-        p.palette.push(PaletteEntry { name: "red".into(), color: R });
+        p.palette.push(PaletteEntry {
+            name: "red".into(),
+            color: R,
+        });
         p.layers[0].pixels = vec![R, R, R, G, G, B];
         let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
         assert_eq!(a.color_distribution.len(), 3);
@@ -481,7 +499,12 @@ mod tests {
         assert_eq!(a.color_distribution[0].color, R);
         assert_eq!(
             a.non_transparent_bbox,
-            Some(BBox { x: 3, y: 2, width: 1, height: 1 })
+            Some(BBox {
+                x: 3,
+                y: 2,
+                width: 1,
+                height: 1
+            })
         );
         assert!((a.transparent_ratio - 15.0 / 16.0).abs() < 1e-9);
         assert_eq!(a.region.as_ref().unwrap().name, "head");
@@ -496,7 +519,13 @@ mod tests {
     fn empty_canvas_extended_stats() {
         let p = Project::new(4, 4, None).unwrap();
         let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
-        assert_eq!(a.edges, EdgeStats { outline_pixels: 0, color_boundary_pixels: 0 });
+        assert_eq!(
+            a.edges,
+            EdgeStats {
+                outline_pixels: 0,
+                color_boundary_pixels: 0
+            }
+        );
         assert_eq!(a.symmetry, None);
         assert_eq!(a.dominant_region_count, 0);
         assert!(a.dominant_regions.is_empty());
@@ -526,7 +555,13 @@ mod tests {
         let mut p = Project::new(3, 3, None).unwrap();
         p.layers[0].pixels = vec![R; 9];
         let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
-        assert_eq!(a.edges, EdgeStats { outline_pixels: 8, color_boundary_pixels: 0 });
+        assert_eq!(
+            a.edges,
+            EdgeStats {
+                outline_pixels: 8,
+                color_boundary_pixels: 0
+            }
+        );
     }
 
     #[test]
@@ -539,7 +574,10 @@ mod tests {
         for x in 4..7 {
             p.layers[0].pixels[6 * 8 + x] = G;
         }
-        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap().symmetry.unwrap();
+        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None)
+            .unwrap()
+            .symmetry
+            .unwrap();
         assert_eq!(s.left_right.color, 1.0);
         assert_eq!(s.left_right.silhouette, 1.0);
         // 上下は非対称: 6ピクセル中、一致は G/G の中央列2つ + 透明/透明 0 = 2/6
@@ -552,7 +590,10 @@ mod tests {
         // シルエットは左右対称だが色が異なる: RG → silhouette 1.0, color 0.0
         let mut p = Project::new(2, 1, None).unwrap();
         p.layers[0].pixels = vec![R, G];
-        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap().symmetry.unwrap();
+        let s = analyze(&p, None, DEFAULT_TOP_COLORS, None)
+            .unwrap()
+            .symmetry
+            .unwrap();
         assert_eq!(s.left_right.silhouette, 1.0);
         assert_eq!(s.left_right.color, 0.0);
         // 高さ1なので上下は自明に対称
@@ -573,14 +614,25 @@ mod tests {
             p.layers[0].pixels[y * 4 + 3] = G;
         }
         p.layers[0].pixels[3 * 4] = R;
-        p.palette.push(PaletteEntry { name: "red".into(), color: R });
+        p.palette.push(PaletteEntry {
+            name: "red".into(),
+            color: R,
+        });
         let a = analyze(&p, None, DEFAULT_TOP_COLORS, None).unwrap();
         assert_eq!(a.dominant_region_count, 3);
         assert_eq!(a.dominant_regions.len(), 3);
         let r0 = &a.dominant_regions[0];
         assert_eq!(r0.color, R);
         assert_eq!(r0.pixel_count, 4);
-        assert_eq!(r0.bbox, BBox { x: 0, y: 0, width: 2, height: 2 });
+        assert_eq!(
+            r0.bbox,
+            BBox {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2
+            }
+        );
         assert_eq!(r0.palette_name.as_deref(), Some("red"));
         assert_eq!(r0.palette_index, Some(0));
         assert_eq!(a.dominant_regions[1].palette_index, None);
@@ -589,7 +641,12 @@ mod tests {
         assert_eq!(a.dominant_regions[2].pixel_count, 1);
         assert_eq!(
             a.dominant_regions[2].bbox,
-            BBox { x: 0, y: 3, width: 1, height: 1 }
+            BBox {
+                x: 0,
+                y: 3,
+                width: 1,
+                height: 1
+            }
         );
     }
 
@@ -617,7 +674,12 @@ mod tests {
         assert_eq!(a.dominant_region_count, 1);
         assert_eq!(
             a.dominant_regions[0].bbox,
-            BBox { x: 3, y: 2, width: 1, height: 1 }
+            BBox {
+                x: 3,
+                y: 2,
+                width: 1,
+                height: 1
+            }
         );
         // bboxが1x1なので対称性は自明に1.0
         let s = a.symmetry.unwrap();
@@ -628,7 +690,8 @@ mod tests {
     #[test]
     fn layer_metadata_in_output() {
         let mut p = Project::new(2, 2, None).unwrap();
-        p.describe_layer("background", Some("bg"), Some("desc")).unwrap();
+        p.describe_layer("background", Some("bg"), Some("desc"))
+            .unwrap();
         let a = analyze(&p, None, 16, None).unwrap();
         assert_eq!(a.layers.len(), 1);
         assert_eq!(a.layers[0].semantic_tag.as_deref(), Some("bg"));

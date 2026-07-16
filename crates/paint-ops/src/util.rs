@@ -1,0 +1,74 @@
+//! 操作関数間で共有する引数解決・応答構築ヘルパー。
+
+use paint_core::region::Rect;
+use paint_core::{Color, PaintError, Project, Result};
+use serde_json::{json, Value};
+
+/// 描画色の解決 + パレット制約チェック(limited=警告 / locked=エラー)。
+pub(crate) fn resolve_draw_color(
+    project: &Project,
+    spec: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Color> {
+    let color = project.resolve_color(spec)?;
+    if let Some(w) = project.check_palette_constraint(color)? {
+        warnings.push(w);
+    }
+    Ok(color)
+}
+
+/// 変更系描画コマンドの共通応答データ。
+pub(crate) fn changed_data(project: &Project, changed: u64) -> Value {
+    json!({
+        "changed_pixels": changed,
+        "layer": project.active_layer_ref().name,
+    })
+}
+
+/// mirror / recolor / rotate の領域引数: 4つ全部指定か全部省略のみ許す。
+pub(crate) fn optional_rect(
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<Rect>> {
+    match (x, y, width, height) {
+        (Some(x), Some(y), Some(w), Some(h)) => Ok(Some(Rect::new(x, y, w, h))),
+        (None, None, None, None) => Ok(None),
+        _ => Err(PaintError::invalid_argument(
+            "specify all of x / y / width / height, or none of them",
+        )),
+    }
+}
+
+/// `region: <名前>` と座標指定の排他解決。どちらも省略可(None)。
+pub(crate) fn named_or_coords_rect(
+    project: &Project,
+    region: Option<&str>,
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<Rect>> {
+    match (region, optional_rect(x, y, width, height)?) {
+        (Some(name), None) => Ok(Some(project.named_region(name)?.rect())),
+        (Some(_), Some(_)) => Err(PaintError::invalid_argument(
+            "region cannot be combined with x / y / width / height",
+        )),
+        (None, rect) => Ok(rect),
+    }
+}
+
+/// copy / move / scale の対象矩形: region か座標4点のどちらか一方が必須。
+pub(crate) fn required_rect(
+    project: &Project,
+    region: Option<&str>,
+    x: Option<i64>,
+    y: Option<i64>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Rect> {
+    named_or_coords_rect(project, region, x, y, width, height)?.ok_or_else(|| {
+        PaintError::invalid_argument("specify region or all of x / y / width / height")
+    })
+}

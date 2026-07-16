@@ -225,16 +225,26 @@ mod tests {
     }
 
     fn grid(layer: &Layer, w: u32) -> Vec<Vec<Color>> {
-        layer.pixels.chunks(w as usize).map(|r| r.to_vec()).collect()
+        layer
+            .pixels
+            .chunks(w as usize)
+            .map(|r| r.to_vec())
+            .collect()
     }
 
     #[test]
     fn set_and_get_pixel() {
         let mut l = layer(4, 4);
-        assert_eq!(set_pixel(&mut l, 4, 4, 1, 2, R, PaintMode::Replace).unwrap(), 1);
+        assert_eq!(
+            set_pixel(&mut l, 4, 4, 1, 2, R, PaintMode::Replace).unwrap(),
+            1
+        );
         assert_eq!(get_pixel(&l, 4, 4, 1, 2).unwrap(), R);
         // 同色再描画は changed 0
-        assert_eq!(set_pixel(&mut l, 4, 4, 1, 2, R, PaintMode::Replace).unwrap(), 0);
+        assert_eq!(
+            set_pixel(&mut l, 4, 4, 1, 2, R, PaintMode::Replace).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -244,7 +254,10 @@ mod tests {
             let e = set_pixel(&mut l, 4, 4, x, y, R, PaintMode::Replace).unwrap_err();
             assert_eq!(e.code(), "OUT_OF_BOUNDS");
         }
-        assert_eq!(get_pixel(&l, 4, 4, 9, 0).unwrap_err().code(), "OUT_OF_BOUNDS");
+        assert_eq!(
+            get_pixel(&l, 4, 4, 9, 0).unwrap_err().code(),
+            "OUT_OF_BOUNDS"
+        );
     }
 
     #[test]
@@ -312,8 +325,7 @@ mod tests {
     #[test]
     fn rect_outline() {
         let mut l = layer(5, 5);
-        let changed =
-            draw_rect(&mut l, 5, 5, 1, 1, 3, 3, R, false, PaintMode::Replace).unwrap();
+        let changed = draw_rect(&mut l, 5, 5, 1, 1, 3, 3, R, false, PaintMode::Replace).unwrap();
         assert_eq!(changed, 8);
         assert_eq!(get_pixel(&l, 5, 5, 2, 2).unwrap(), T); // 中央は塗らない
         assert_eq!(get_pixel(&l, 5, 5, 1, 1).unwrap(), R);
@@ -332,11 +344,9 @@ mod tests {
     #[test]
     fn rect_fully_outside_is_zero() {
         let mut l = layer(4, 4);
-        let changed =
-            draw_rect(&mut l, 4, 4, 10, 10, 2, 2, R, true, PaintMode::Replace).unwrap();
+        let changed = draw_rect(&mut l, 4, 4, 10, 10, 2, 2, R, true, PaintMode::Replace).unwrap();
         assert_eq!(changed, 0);
-        let changed =
-            draw_rect(&mut l, 4, 4, -5, -5, 3, 3, R, true, PaintMode::Replace).unwrap();
+        let changed = draw_rect(&mut l, 4, 4, -5, -5, 3, 3, R, true, PaintMode::Replace).unwrap();
         assert_eq!(changed, 0);
     }
 
@@ -344,8 +354,7 @@ mod tests {
     fn rect_outline_clipped_draws_only_border() {
         let mut l = layer(4, 4);
         // 枠線矩形が右へはみ出す: キャンバス内に残るのは上下辺の一部と左辺
-        let changed =
-            draw_rect(&mut l, 4, 4, 2, 0, 4, 4, R, false, PaintMode::Replace).unwrap();
+        let changed = draw_rect(&mut l, 4, 4, 2, 0, 4, 4, R, false, PaintMode::Replace).unwrap();
         // 上辺 y=0: x=2,3 / 下辺 y=3: x=2,3 / 左辺 x=2: y=1,2
         assert_eq!(changed, 6);
         assert_eq!(get_pixel(&l, 4, 4, 3, 1).unwrap(), T); // 枠内部
@@ -364,9 +373,18 @@ mod tests {
             assert_eq!(e.code(), "INVALID_ARGUMENT");
         }
         // 境界値は許可(全域キャンバス外なので changed 0)
-        let changed =
-            draw_line(&mut l, 4, 4, MAX_COORD, MAX_COORD, MAX_COORD, MAX_COORD, R, PaintMode::Replace)
-                .unwrap();
+        let changed = draw_line(
+            &mut l,
+            4,
+            4,
+            MAX_COORD,
+            MAX_COORD,
+            MAX_COORD,
+            MAX_COORD,
+            R,
+            PaintMode::Replace,
+        )
+        .unwrap();
         assert_eq!(changed, 0);
     }
 
@@ -374,8 +392,19 @@ mod tests {
     fn rect_extreme_origin_clips_without_overflow() {
         // x + width が i64::MAX を超えてもパニックせずクリップ(changed 0)
         let mut l = layer(4, 4);
-        let changed =
-            draw_rect(&mut l, 4, 4, i64::MAX, 0, 1000, 1, R, true, PaintMode::Replace).unwrap();
+        let changed = draw_rect(
+            &mut l,
+            4,
+            4,
+            i64::MAX,
+            0,
+            1000,
+            1,
+            R,
+            true,
+            PaintMode::Replace,
+        )
+        .unwrap();
         assert_eq!(changed, 0);
     }
 

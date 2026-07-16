@@ -97,5 +97,6 @@ cargo clippy --workspace --all-targets
 ワークスペース構成:
 
 - `crates/paint-core` — エンジン(データモデル・描画・履歴・分析・入出力)
+- `crates/paint-ops` — CLI/MCP共有のコマンド実装層(引数定義・操作関数・JSON応答構築・batch)
 - `crates/paint-cli` — clapベースCLI(バイナリ名 `paint`)
 - `crates/paint-mcp` — MCPサーバ(rmcp / stdio、バイナリ名 `paint-mcp`)

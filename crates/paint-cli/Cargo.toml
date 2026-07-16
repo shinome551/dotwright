@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 paint-core = { path = "../paint-core" }
+paint-ops = { path = "../paint-ops" }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
