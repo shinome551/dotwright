@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>paint-web — 操作ログビューア</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <nav id="sidebar">
+    <h1>paint-web <small>操作ログ</small></h1>
+    <div id="project-list"><div class="empty-note">読み込み中…</div></div>
+  </nav>
+  <div id="main">
+    <div id="tabs">
+      <button class="tab active" data-tab="timeline">タイムライン</button>
+      <button class="tab" data-tab="stats">統計</button>
+      <button class="tab" data-tab="diff">差分</button>
+    </div>
+    <div id="content">
+      <div id="timeline-pane">
+        <div id="step-list"><div class="note">プロジェクトを選択してください</div></div>
+        <aside id="detail" hidden></aside>
+      </div>
+      <div id="stats-pane" hidden></div>
+      <div id="diff-pane" hidden></div>
+    </div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

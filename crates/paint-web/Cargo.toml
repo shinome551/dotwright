@@ -1,0 +1,21 @@
+[package]
+name = "paint-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+paint-core = { path = "../paint-core" }
+paint-ops = { path = "../paint-ops" }
+axum = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true }
+http-body-util = { workspace = true }
+tempfile = { workspace = true }
+png = { workspace = true }

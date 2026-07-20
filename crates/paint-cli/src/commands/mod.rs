@@ -133,9 +133,10 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             cmd_batch(file, args, batch_id)
         }
         Command::Quantize(args) => mutate(file, |p, _| palette::quantize(p, args)),
-        Command::Log {
-            cmd: LogCmd::Analyze(args),
-        } => cmd_log_analyze(file, args),
+        Command::Log { cmd } => match cmd {
+            LogCmd::Analyze(args) => cmd_log_analyze(file, args),
+            LogCmd::Seed => cmd_log_seed(file),
+        },
     }
 }
 
@@ -229,6 +230,19 @@ fn cmd_log_analyze(file: &Path, args: LogAnalyzeArgs) -> Result<Value> {
     Ok(data)
 }
 
+/// log seed: 現在状態をリプレイ起点としてログへ強制追記する
+/// (シード以前から存在するログの救済手段。ensure と違い既存ログにも書く)。
+fn cmd_log_seed(file: &Path) -> Result<Value> {
+    let project = Project::load(file)?;
+    let entry = oplog::seed_entry("cli", &project)?;
+    let path = oplog::log_path(file);
+    oplog::append(&path, &entry)?;
+    Ok(json!({
+        "log_file": path.display().to_string(),
+        "seeded": true,
+    }))
+}
+
 /// 読み取り専用コマンド: 保存せず、undo履歴にも乗せない。
 fn read_only<F>(file: &Path, f: F) -> Result<Value>
 where
@@ -245,6 +259,8 @@ where
     F: FnOnce(&mut Project, &mut Vec<String>) -> Result<Value>,
 {
     let mut project = Project::load(file)?;
+    // 既存 .paint がログを持たない場合、操作前の状態をリプレイ起点として記録する
+    oplog::ensure_seed_best_effort(file, "cli", &project);
     let before = project.take_snapshot();
     let mut warnings = Vec::new();
     let mut data = f(&mut project, &mut warnings)?;
@@ -266,6 +282,7 @@ where
     F: FnOnce(&mut Project) -> Result<Value>,
 {
     let mut project = Project::load(file)?;
+    oplog::ensure_seed_best_effort(file, "cli", &project);
     let data = f(&mut project)?;
     project.save(file)?;
     Ok(data)

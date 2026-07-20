@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{PaintError, Result};
+use crate::project::{pixel_codec, Project};
+
+/// シードエントリのコマンド名。リプレイの起点となる全状態スナップショットを持つ。
+pub const SEED_COMMAND: &str = "log.seed";
 
 /// 操作1件分のログエントリ。JSONLの1行に対応する。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +40,12 @@ pub struct LogEntry {
     pub changed_pixels: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_id: Option<String>,
+    /// プロセス単位のセッションID。リプレイ・可視化時のグルーピング用
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// `log.seed` のみ: deflate+base64 圧縮した Project 全体のJSON
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 impl LogEntry {
@@ -50,6 +60,8 @@ impl LogEntry {
             error: None,
             changed_pixels: None,
             batch_id: None,
+            session_id: Some(session_id().to_string()),
+            state: None,
         }
     }
 
@@ -89,6 +101,50 @@ pub fn new_batch_id() -> String {
         .unwrap_or_default()
         .as_nanos();
     format!("{nanos:x}-{:x}", std::process::id())
+}
+
+/// プロセス単位のセッションID。CLIは1回の起動、MCPはサーバの生存期間が1セッション。
+fn session_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(new_batch_id)
+}
+
+/// 現在のProject全体(履歴・checkpoint込み)を圧縮して `log.seed` エントリを作る。
+/// リプレイはこのエントリを起点に後続の操作を再実行する。
+pub fn seed_entry(source: &str, project: &Project) -> Result<LogEntry> {
+    let json = serde_json::to_vec(project)
+        .map_err(|e| PaintError::invalid_format(format!("cannot serialize project: {e}")))?;
+    let mut entry = LogEntry::new(source, SEED_COMMAND, Value::Null);
+    entry.state = Some(pixel_codec::compress_b64(&json));
+    Ok(entry)
+}
+
+/// `log.seed` エントリから Project を復元する。
+pub fn decode_seed(entry: &LogEntry) -> Result<Project> {
+    let state = entry.state.as_deref().ok_or_else(|| {
+        PaintError::invalid_format("log.seed entry has no state field")
+    })?;
+    let raw = pixel_codec::decompress_b64(state)
+        .map_err(|e| PaintError::invalid_format(format!("invalid seed state: {e}")))?;
+    serde_json::from_slice(&raw)
+        .map_err(|e| PaintError::invalid_format(format!("invalid seed project: {e}")))
+}
+
+/// ログファイルが未作成の場合のみシードを書き込む。既存 `.paint` への初回操作で
+/// リプレイ起点を確保する(`new` から始まるログはシード不要)。失敗は警告のみ。
+pub fn ensure_seed_best_effort(project_file: &Path, source: &str, project: &Project) {
+    let path = log_path(project_file);
+    if path.exists() {
+        return;
+    }
+    match seed_entry(source, project) {
+        Ok(entry) => {
+            if let Err(e) = append(&path, &entry) {
+                eprintln!("warning: cannot write seed to {}: {e}", path.display());
+            }
+        }
+        Err(e) => eprintln!("warning: cannot build log seed: {e}"),
+    }
 }
 
 /// エントリを1行追記する。ファイルが無ければ作成する。
@@ -198,9 +254,15 @@ pub fn analyze_log(entries: &[LogEntry], opts: &AnalyzeOptions) -> Result<LogAna
         return Err(PaintError::invalid_argument("max_length must be >= 2"));
     }
 
+    // log.seed はリプレイ用のメタエントリであり操作ではないため統計から除外する
+    let entries: Vec<&LogEntry> = entries
+        .iter()
+        .filter(|e| e.command != SEED_COMMAND)
+        .collect();
+
     let mut sources = std::collections::BTreeMap::new();
     let mut per_command: HashMap<&str, CommandStat> = HashMap::new();
-    for entry in entries {
+    for entry in &entries {
         *sources.entry(entry.source.clone()).or_insert(0) += 1;
         let stat = per_command
             .entry(entry.command.as_str())
@@ -378,6 +440,60 @@ mod tests {
             },
         );
         assert_eq!(e.unwrap_err().code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn old_format_line_without_session_id_parses() {
+        // v1形式(session_id / state なし)の行が読めること
+        let line = r#"{"ts":"2026-01-01T00:00:00.000Z","source":"cli","command":"draw.pixel","args":{"x":1},"ok":true}"#;
+        let back: LogEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(back.command, "draw.pixel");
+        assert!(back.session_id.is_none());
+        assert!(back.state.is_none());
+    }
+
+    #[test]
+    fn entries_share_process_session_id() {
+        let a = entry("draw.pixel");
+        let b = entry("fill");
+        assert!(a.session_id.is_some());
+        assert_eq!(a.session_id, b.session_id);
+    }
+
+    #[test]
+    fn seed_roundtrip_restores_project() {
+        let mut p = Project::new(4, 3, None).unwrap();
+        p.checkpoint_save("cp").unwrap();
+        let seed = seed_entry("cli", &p).unwrap();
+        assert_eq!(seed.command, SEED_COMMAND);
+        // JSONL 1行として往復できること
+        let line = serde_json::to_string(&seed).unwrap();
+        let back: LogEntry = serde_json::from_str(&line).unwrap();
+        let restored = decode_seed(&back).unwrap();
+        assert_eq!(restored.width, 4);
+        assert_eq!(restored.height, 3);
+        assert!(restored.history.checkpoints.contains_key("cp"));
+    }
+
+    #[test]
+    fn ensure_seed_writes_only_when_log_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_file = dir.path().join("canvas.paint");
+        let p = Project::new(2, 2, None).unwrap();
+        ensure_seed_best_effort(&project_file, "cli", &p);
+        ensure_seed_best_effort(&project_file, "cli", &p);
+        let log = read_entries(&log_path(&project_file)).unwrap();
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].command, SEED_COMMAND);
+    }
+
+    #[test]
+    fn analyze_excludes_seed_entries() {
+        let p = Project::new(2, 2, None).unwrap();
+        let entries = vec![seed_entry("cli", &p).unwrap(), entry("draw.pixel")];
+        let result = analyze_log(&entries, &AnalyzeOptions::default()).unwrap();
+        assert_eq!(result.total_entries, 1);
+        assert!(!result.commands.iter().any(|c| c.command == SEED_COMMAND));
     }
 
     #[test]

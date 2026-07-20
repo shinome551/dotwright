@@ -1118,6 +1118,47 @@ fn log_analyze_sequences_and_errors() {
     );
 }
 
+/// log.seed: ログの無い既存 .paint への変更操作でリプレイ起点シードが先頭に入る
+#[test]
+fn log_seed_written_for_existing_project_without_log() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let log_path = dir.path().join("canvas.paint.log.jsonl");
+
+    ok(&file, &["new", "--width", "4", "--height", "4"]);
+    // ログを消して「ログ導入以前から存在する .paint」を再現する
+    std::fs::remove_file(&log_path).unwrap();
+    ok(
+        &file,
+        &[
+            "draw", "pixel", "--x", "0", "--y", "0", "--color", "#ff0000",
+        ],
+    );
+
+    let lines: Vec<Value> = std::fs::read_to_string(&log_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["command"], "log.seed");
+    assert!(lines[0]["state"].is_string());
+    assert_eq!(lines[1]["command"], "draw.pixel");
+    assert!(lines[1]["session_id"].is_string());
+
+    // log seed は既存ログにも現在状態を強制追記する
+    let data = ok(&file, &["log", "seed"]);
+    assert_eq!(data["seeded"], true);
+    assert_eq!(
+        std::fs::read_to_string(&log_path).unwrap().lines().count(),
+        3
+    );
+
+    // 統計に log.seed は現れない
+    let data = ok(&file, &["log", "analyze"]);
+    assert_eq!(data["total_entries"], 1);
+}
+
 /// フレームワークフロー: frame add → 描画 → sheet/animate export → undo
 #[test]
 fn frame_workflow_with_sheet_and_apng() {

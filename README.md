@@ -11,7 +11,8 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **アニメーション**: フレームごとに独立したレイヤースタック。スプライトシートPNG・APNG出力
 - **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
-- **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録。`log analyze` で高レベルAPI候補となる頻出操作列を集計
+- **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録(session_id・リプレイ起点シード付き)。`log analyze` で高レベルAPI候補となる頻出操作列を集計
+- **Web UI**: `paint-web` がログをリプレイして各ステップの中間画像・差分・統計をブラウザで可視化
 
 ## インストール
 
@@ -62,7 +63,7 @@ paint export --output final.png --scale 8
 | frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
 | batch | `batch <script.json>`(一括実行・単一undoエントリ) |
-| log | `log analyze`(操作ログの頻度・頻出シーケンス集計) |
+| log | `log analyze`(操作ログの頻度・頻出シーケンス集計)、`log seed`(リプレイ起点の追記) |
 
 詳細は [docs/agent-guide.md](docs/agent-guide.md)(エージェント向けコマンドリファレンス)と
 [docs/design.md](docs/design.md)(設計書)を参照。
@@ -86,6 +87,23 @@ claude mcp add paint -- /path/to/paint-mcp --file /path/to/canvas.paint
 - `preview` / `diff` は PNG を base64 画像コンテンツで返す(ファイル出力不要)
 - ファイルが無い場合は最初に `new` ツールでキャンバスを作成する
 
+## Web UI(操作ログビューア)
+
+`paint-web` は操作ログを可視化するローカルWebサーバ。ログを `log.seed` / `new` を起点に
+リプレイして各ステップ直後のキャンバスを再構成する(`.paint` の現在状態には触れない)。
+
+```sh
+cargo run -p paint-web -- --root . --port 8735
+# → http://127.0.0.1:8735/
+```
+
+- **タイムライン**: 全操作をサムネイル付きで一覧。ステップ選択で拡大画像・引数・直前との差分を表示(←/→で移動)
+- **統計**: コマンド頻度・エラー率・頻出操作シーケンス(`log analyze` 相当)
+- **差分**: 任意の2ステップ間の diff 画像(追加=緑 / 削除=赤 / 変色=黄)と統計。`from=-1` で初期状態と比較
+- `--root` 以下の複数 `.paint` を横断して閲覧できる
+- ログ導入以前から存在するプロジェクトは、次の変更操作時に現在状態がシードとして自動記録される
+  (または `paint log seed` で手動追記)。シード以前のステップは画像なしで一覧のみ表示
+
 ## 開発
 
 ```sh
@@ -100,3 +118,4 @@ cargo clippy --workspace --all-targets
 - `crates/paint-ops` — CLI/MCP共有のコマンド実装層(引数定義・操作関数・JSON応答構築・batch)
 - `crates/paint-cli` — clapベースCLI(バイナリ名 `paint`)
 - `crates/paint-mcp` — MCPサーバ(rmcp / stdio、バイナリ名 `paint-mcp`)
+- `crates/paint-web` — 操作ログ可視化Webサーバ(axum、バイナリ名 `paint-web`)

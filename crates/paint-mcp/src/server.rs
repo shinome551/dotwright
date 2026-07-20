@@ -107,6 +107,8 @@ impl PaintServer {
             Ok(p) => p,
             Err(e) => return Ok(err(e)),
         };
+        // 既存 .paint がログを持たない場合、操作前の状態をリプレイ起点として記録する
+        oplog::ensure_seed_best_effort(&self.file, "mcp", project);
         let before = project.take_snapshot();
         let mut warnings = Vec::new();
         let result = f(project, &mut warnings).and_then(|data| {
@@ -142,6 +144,7 @@ impl PaintServer {
             Ok(p) => p,
             Err(e) => return Ok(err(e)),
         };
+        oplog::ensure_seed_best_effort(&self.file, "mcp", project);
         let result = f(project).and_then(|data| {
             project.save(&self.file)?;
             Ok(data)

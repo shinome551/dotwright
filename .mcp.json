@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "paint": {
+      "type": "stdio",
+      "command": "C:\\Users\\reins\\workspace\\paint-tool\\target\\release\\paint-mcp.exe",
+      "args": [
+        "--file",
+        "C:\\Users\\reins\\workspace\\paint-tool\\canvas.paint"
+      ],
+      "env": {}
+    }
+  }
+}

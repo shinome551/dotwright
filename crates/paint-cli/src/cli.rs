@@ -184,6 +184,7 @@ impl Command {
             Command::Quantize(_) => "quantize".into(),
             Command::Log { cmd } => match cmd {
                 LogCmd::Analyze(_) => "log.analyze".into(),
+                LogCmd::Seed => "log.seed".into(),
             },
         }
     }
@@ -262,6 +263,7 @@ impl Command {
             Command::Quantize(a) => v(a),
             Command::Log { cmd } => match cmd {
                 LogCmd::Analyze(a) => v(a),
+                LogCmd::Seed => empty(),
             },
         }
     }
@@ -379,6 +381,8 @@ pub enum AnimateCmd {
 pub enum LogCmd {
     /// 操作ログからコマンド頻度と頻出操作シーケンス(高レベルAPI候補)を集計する
     Analyze(LogAnalyzeArgs),
+    /// 現在のプロジェクト状態をリプレイ起点(log.seed)としてログへ追記する
+    Seed,
 }
 
 #[derive(Args, serde::Serialize)]

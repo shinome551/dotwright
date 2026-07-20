@@ -418,15 +418,15 @@ pub mod pixel_codec {
 
     use crate::color::Color;
 
-    /// 任意バイト列の deflate+base64 圧縮(履歴の edit_codec とも共用)。
-    pub(crate) fn compress_b64(raw: &[u8]) -> String {
+    /// 任意バイト列の deflate+base64 圧縮(履歴の edit_codec・oplog のシードとも共用)。
+    pub fn compress_b64(raw: &[u8]) -> String {
         let mut encoder =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(raw).expect("in-memory deflate");
         BASE64.encode(encoder.finish().expect("in-memory deflate"))
     }
 
-    pub(crate) fn decompress_b64(text: &str) -> Result<Vec<u8>, String> {
+    pub fn decompress_b64(text: &str) -> Result<Vec<u8>, String> {
         let compressed = BASE64
             .decode(text)
             .map_err(|e| format!("invalid base64 data: {e}"))?;
