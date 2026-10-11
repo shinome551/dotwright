@@ -12,7 +12,7 @@ use crate::history::{
 use crate::palette::PaletteEntry;
 
 pub const FORMAT_VERSION: u32 = 3;
-pub const MAX_CANVAS_SIZE: u32 = 1024;
+pub const MAX_CANVAS_SIZE: u32 = 4096;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn new_rejects_oversized_canvas() {
-        assert!(Project::new(1025, 8, None).is_err());
+        assert!(Project::new(MAX_CANVAS_SIZE + 1, 8, None).is_err());
         assert!(Project::new(0, 8, None).is_err());
     }
 

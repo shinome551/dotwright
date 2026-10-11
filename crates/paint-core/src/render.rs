@@ -148,6 +148,59 @@ pub fn preview_pixels(
     Ok((scaled, w * scale, h * scale, scale))
 }
 
+/// preview --max-side: 長辺が max_side 以下に収まる表示を作る。小さければ収まる最大の整数倍で拡大し、
+/// 大きければ整数分の1へ縮小する(d×d ブロックの alpha 加重平均。確認用で export には使わない)。
+/// 返り値は (pixels, out_w, out_h, scale, downscale)。
+pub fn preview_fit(
+    project: &Project,
+    max_side: u32,
+    region: Option<&str>,
+) -> Result<(Vec<Color>, u32, u32, u32, u32)> {
+    if max_side == 0 {
+        return Err(PaintError::invalid_argument("max-side must be >= 1"));
+    }
+    let rect = project.resolve_region(region)?;
+    let (w, h) = rect.map_or((project.width, project.height), |r| (r.width, r.height));
+    let long = w.max(h);
+    if long <= max_side {
+        let scale = (max_side / long).max(1);
+        let scale = validate_scale(w, h, scale)?;
+        let (pixels, ow, oh, scale) = preview_pixels(project, Some(scale), region)?;
+        return Ok((pixels, ow, oh, scale, 1));
+    }
+    let d = long.div_ceil(max_side);
+    let composed = composite(project);
+    let view = match rect {
+        Some(r) => crop_pixels(&composed, project.width, r),
+        None => composed,
+    };
+    let (ow, oh) = (w.div_ceil(d), h.div_ceil(d));
+    let mut out = Vec::with_capacity((ow * oh) as usize);
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            for y in oy * d..((oy + 1) * d).min(h) {
+                for x in ox * d..((ox + 1) * d).min(w) {
+                    let c = view[(y * w + x) as usize];
+                    let ca = c.a as u64;
+                    r += c.r as u64 * ca;
+                    g += c.g as u64 * ca;
+                    b += c.b as u64 * ca;
+                    a += ca;
+                    n += 1;
+                }
+            }
+            out.push(if a == 0 {
+                Color::TRANSPARENT
+            } else {
+                let ch = |v: u64| ((v + a / 2) / a) as u8;
+                Color::rgba(ch(r), ch(g), ch(b), ((a + n / 2) / n) as u8)
+            });
+        }
+    }
+    Ok((out, ow, oh, 1, d))
+}
+
 /// 画素列を不透明な背景色の上へ合成する(UI の背景色上での見え方を確認する用途)。
 pub fn flatten(pixels: &mut [Color], background: Color) {
     for p in pixels {

@@ -44,7 +44,7 @@ paint new --width 32 --height 32 [--background <color>] [--palette art/palettes/
 paint info
 ```
 
-- `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 1024x1024。
+- `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 4096x4096。
   `--palette` は作成時に `palette import --replace` 相当を行う(読み込みに失敗したらファイルを作らない)。
   既存の操作ログ `<file>.log.jsonl` は `<file>.log.jsonl.1` へ退避される(既存の `.1` は上書き。作成失敗時は動かさない)。
 - `info`: サイズ・レイヤー一覧(タグ・説明含む)・パレット・履歴数・checkpoint名を返す。
@@ -158,6 +158,8 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
     # --region: 名前付きregionの矩形に切り抜き(--gridのラベルは絶対座標のまま)
     # --background "#282c34": 透明部をその色で埋める(UI の背景色上での見え方の確認。--grid と併用可)
+    # --max-side 640: 長辺を 640px 以下に収める。大判(背景など)は整数分の1へ平均縮小(応答の downscale)、
+    #   小さい素材は収まる最大の整数倍で拡大。--scale / --grid とは併用不可。export には影響しない
 paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output sheet.png \
     [--scale 4] [--with-1x] [--columns 8] [--padding 8] [--background "#282c34"]
 ```

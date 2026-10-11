@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use base64::Engine as _;
 use paint_core::oplog::{self, LogEntry};
-use paint_core::{diff, render, Color, PaintError, Project};
+use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use rmcp::handler::server::wrapper::Parameters;
@@ -487,29 +487,19 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region指定でその矩形に切り抜き(gridラベルは絶対座標)"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region指定でその矩形に切り抜き(gridラベルは絶対座標)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let grid = a.grid.unwrap_or(false);
-            let region = a.region.as_deref();
-            let background = a.background.as_deref().map(Color::parse).transpose()?;
-            let (mut pixels, w, h, scale) = if grid {
-                paint_core::grid::grid_preview(p, a.scale, region)?
-            } else {
-                render::preview_pixels(p, a.scale, region)?
+            let spec = observe::PreviewSpec {
+                region: a.region.as_deref(),
+                scale: a.scale,
+                max_side: a.max_side,
+                grid: a.grid.unwrap_or(false),
+                background: a.background.as_deref(),
             };
-            if let Some(bg) = background {
-                render::flatten(&mut pixels, bg);
-            }
+            let (pixels, w, h, data) = observe::preview_image(p, spec)?;
             let png = render::encode_png(&pixels, w, h)?;
-            let mut data = json!({ "width": w, "height": h, "scale": scale, "grid": grid });
-            if let Some(name) = region {
-                data["region"] = json!(name);
-            }
-            if let Some(bg) = background {
-                data["background"] = json!(bg.to_hex());
-            }
             Ok(ok_with_png(data, png))
         })
     }

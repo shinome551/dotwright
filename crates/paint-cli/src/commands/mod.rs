@@ -6,7 +6,7 @@ mod montage;
 use std::path::Path;
 
 use paint_core::oplog::{self, LogEntry};
-use paint_core::{diff, grid, render, Color, PaintError, Project, Result};
+use paint_core::{diff, render, PaintError, Project, Result};
 use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use serde_json::{json, Value};
 
@@ -79,27 +79,16 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             }))
         }),
         Command::Preview(args) => read_only(file, |p| {
-            let region = args.region.as_deref();
-            let background = args.background.as_deref().map(Color::parse).transpose()?;
-            let (mut pixels, w, h, scale) = if args.grid {
-                grid::grid_preview(p, args.scale, region)?
-            } else {
-                render::preview_pixels(p, args.scale, region)?
+            let spec = observe::PreviewSpec {
+                region: args.region.as_deref(),
+                scale: args.scale,
+                max_side: args.max_side,
+                grid: args.grid,
+                background: args.background.as_deref(),
             };
-            if let Some(bg) = background {
-                render::flatten(&mut pixels, bg);
-            }
+            let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
             render::write_png(&args.output, &pixels, w, h)?;
-            let mut data = json!({
-                "output": args.output.display().to_string(),
-                "width": w, "height": h, "scale": scale, "grid": args.grid,
-            });
-            if let Some(name) = region {
-                data["region"] = json!(name);
-            }
-            if let Some(bg) = background {
-                data["background"] = json!(bg.to_hex());
-            }
+            data["output"] = json!(args.output.display().to_string());
             Ok(data)
         }),
         Command::Montage(args) => montage::run(args),

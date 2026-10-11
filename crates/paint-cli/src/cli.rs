@@ -483,6 +483,9 @@ pub struct PreviewArgs {
     /// 透明部を埋める背景色(UI の背景色上での見え方を確認する)
     #[arg(long)]
     pub background: Option<String>,
+    /// 長辺をこのピクセル数以下に収める(大判は整数分の1へ平均縮小、小さければ整数倍拡大。--scale / --grid と併用不可)
+    #[arg(long)]
+    pub max_side: Option<u32>,
 }
 
 #[derive(Args, serde::Serialize)]
