@@ -37,6 +37,8 @@ pub enum Command {
     },
     /// flood fill(開始点と同色の4連結領域を置換)
     Fill(FillArgs),
+    /// 不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)
+    Outline(OutlineArgs),
     /// 矩形領域の操作(アクティブレイヤー対象)
     Region {
         #[command(subcommand)]
@@ -120,9 +122,13 @@ impl Command {
                     DrawCmd::Pixel(_) => "pixel",
                     DrawCmd::Line(_) => "line",
                     DrawCmd::Rect(_) => "rect",
+                    DrawCmd::Ellipse(_) => "ellipse",
+                    DrawCmd::Polygon(_) => "polygon",
+                    DrawCmd::Curve(_) => "curve",
                 }
             ),
             Command::Fill(_) => "fill".into(),
+            Command::Outline(_) => "outline".into(),
             Command::Region { cmd } => format!(
                 "region.{}",
                 match cmd {
@@ -216,8 +222,12 @@ impl Command {
                 DrawCmd::Pixel(a) => v(a),
                 DrawCmd::Line(a) => v(a),
                 DrawCmd::Rect(a) => v(a),
+                DrawCmd::Ellipse(a) => v(a),
+                DrawCmd::Polygon(a) => v(a),
+                DrawCmd::Curve(a) => v(a),
             },
             Command::Fill(a) => v(a),
+            Command::Outline(a) => v(a),
             Command::Region { cmd } => match cmd {
                 RegionCmd::Copy(a) | RegionCmd::Move(a) => v(a),
                 RegionCmd::Mirror(a) => v(a),
@@ -293,10 +303,16 @@ pub enum LayerCmd {
 pub enum DrawCmd {
     /// 1ピクセル描画
     Pixel(DrawPixelArgs),
-    /// Bresenham線分描画
+    /// 線分描画(既定はBresenham 1px。--width で太線、--dash で破線)
     Line(DrawLineArgs),
     /// 矩形描画(既定は1px枠線)
     Rect(DrawRectArgs),
+    /// 外接矩形指定の楕円(既定は1px輪郭。--fill / --stroke で塗りと縁取りを1操作で)
+    Ellipse(DrawEllipseArgs),
+    /// 多角形(既定は閉じた輪郭。--fill で辺を含めて塗る)
+    Polygon(DrawPolygonArgs),
+    /// 2次/3次ベジェ曲線(--width で太さ、--dash で破線)
+    Curve(DrawCurveArgs),
 }
 
 #[derive(Subcommand)]

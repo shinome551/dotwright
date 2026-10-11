@@ -24,7 +24,14 @@ pub(crate) fn idx(width: u32, x: i64, y: i64) -> usize {
 
 /// 1ピクセル書き込み(境界チェックなし)。実際に値が変わったら true。
 #[inline]
-fn put(layer: &mut Layer, width: u32, x: i64, y: i64, color: Color, mode: PaintMode) -> bool {
+pub(crate) fn put(
+    layer: &mut Layer,
+    width: u32,
+    x: i64,
+    y: i64,
+    color: Color,
+    mode: PaintMode,
+) -> bool {
     let i = idx(width, x, y);
     let old = layer.pixels[i];
     let new = match mode {
@@ -68,7 +75,7 @@ pub fn check_point(width: u32, height: u32, x: i64, y: i64) -> Result<()> {
 /// 事実上終了しない走査を招くため INVALID_ARGUMENT で拒否する。
 pub const MAX_COORD: i64 = 1 << 20;
 
-fn check_coord_range(coords: &[i64]) -> Result<()> {
+pub fn check_coord_range(coords: &[i64]) -> Result<()> {
     for &c in coords {
         if !(-MAX_COORD..=MAX_COORD).contains(&c) {
             return Err(PaintError::invalid_argument(format!(

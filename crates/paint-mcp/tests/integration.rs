@@ -79,6 +79,10 @@ async fn full_workflow() {
         "draw_pixel",
         "draw_line",
         "draw_rect",
+        "draw_ellipse",
+        "draw_polygon",
+        "draw_curve",
+        "outline",
         "fill",
         "region_copy",
         "region_move",
@@ -629,6 +633,56 @@ async fn frame_tools_and_sheet_over_mcp() {
     // エラー系: 範囲外 index
     assert_eq!(
         call_err(&client, "frame_select", json!({ "index": 9 })).await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn shape_primitives_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 16, "height": 16 })).await;
+
+    let data = call_ok(
+        &client,
+        "draw_ellipse",
+        json!({ "x": 0, "y": 0, "width": 5, "height": 5, "color": "#ffffff", "fill": true, "stroke": "#000000" }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 21);
+    let data = call_ok(
+        &client,
+        "draw_polygon",
+        json!({ "points": "8,0 12,0 12,4 8,4", "color": "#ff0000", "fill": true }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 25);
+    let data = call_ok(
+        &client,
+        "draw_curve",
+        json!({ "points": "0,10 5,10 10,10", "color": "#00ff00", "dash": "2,1" }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 8);
+    let data = call_ok(
+        &client,
+        "draw_line",
+        json!({ "x1": 0, "y1": 14, "x2": 9, "y2": 14, "color": "#0000ff", "width": 2 }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 20);
+    let data = call_ok(&client, "outline", json!({ "color": "#202020" })).await;
+    assert!(data["changed_pixels"].as_u64().unwrap() > 0);
+    assert_eq!(data["undo_depth"], 5);
+    assert_eq!(
+        call_err(
+            &client,
+            "draw_curve",
+            json!({ "points": "0,0 1,1", "color": "#ffffff" })
+        )
+        .await,
         "INVALID_ARGUMENT"
     );
     client.cancel().await.unwrap();

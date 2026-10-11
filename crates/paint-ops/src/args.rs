@@ -14,6 +14,10 @@ fn sixteen() -> usize {
     16
 }
 
+fn one_u32() -> u32 {
+    1
+}
+
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewArgs {
@@ -106,6 +110,122 @@ pub struct DrawLineArgs {
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,
+    /// 線の太さ(省略時は1。2以上は帯として塗り、端点は角。偶数幅は中心線の上/左へ寄る)
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_u32")]
+    pub width: u32,
+    /// 破線パターン "on,off"(ピクセル単位。例: 2,1)
+    #[arg(long)]
+    #[serde(default)]
+    pub dash: Option<String>,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawEllipseArgs {
+    /// 外接矩形の左上X
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    /// 外接矩形の左上Y
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    /// 外接矩形の幅(直径)
+    #[arg(long)]
+    pub width: u32,
+    /// 外接矩形の高さ(直径)
+    #[arg(long)]
+    pub height: u32,
+    /// 色(fill時は内部の色、それ以外は輪郭の色)
+    #[arg(long)]
+    pub color: String,
+    /// 内部も塗りつぶす(省略時は1px輪郭のみ)
+    #[arg(long)]
+    #[serde(default)]
+    pub fill: bool,
+    /// 輪郭の色(省略時はcolor)。fillと併用すると塗りと縁取りを1操作で描く
+    #[arg(long)]
+    #[serde(default)]
+    pub stroke: Option<String>,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Clone, Copy, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FillRuleArg {
+    /// 偶奇規則(自己交差の重なりは穴。既定)
+    #[default]
+    Evenodd,
+    /// 非ゼロ巻き数規則(重なりも塗る)
+    Nonzero,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawPolygonArgs {
+    /// 頂点列 "x,y x,y ..."(3点以上。小数可、整数はピクセル中心)
+    #[arg(long, allow_hyphen_values = true)]
+    pub points: String,
+    /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
+    #[arg(long)]
+    pub color: String,
+    /// 内部も塗りつぶす(辺上のピクセルも含む。省略時は閉じた輪郭のみ)
+    #[arg(long)]
+    #[serde(default)]
+    pub fill: bool,
+    /// 自己交差時の塗り規則(evenodd / nonzero。省略時はevenodd)
+    #[arg(long, value_enum, default_value_t = FillRuleArg::Evenodd)]
+    #[serde(default)]
+    pub rule: FillRuleArg,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawCurveArgs {
+    /// 制御点 "x,y x,y x,y"(3点=2次ベジェ / 4点=3次ベジェ。始点と終点を通る)
+    #[arg(long, allow_hyphen_values = true)]
+    pub points: String,
+    /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
+    #[arg(long)]
+    pub color: String,
+    /// 線の太さ(省略時は1)
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_u32")]
+    pub width: u32,
+    /// 破線パターン "on,off"(ピクセル単位。例: 2,1)
+    #[arg(long)]
+    #[serde(default)]
+    pub dash: Option<String>,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineArgs {
+    /// 縁取りの色
+    #[arg(long)]
+    pub color: String,
+    /// 対象レイヤー(省略時はアクティブレイヤー)
+    #[arg(long)]
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 斜め方向も縁取る(8近傍。省略時は上下左右の4近傍)
+    #[arg(long)]
+    #[serde(default)]
+    pub corners: bool,
     /// 置換ではなくalpha over合成で描画する
     #[arg(long)]
     #[serde(default)]

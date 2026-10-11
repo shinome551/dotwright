@@ -66,13 +66,27 @@ paint layer merge --name body --into background   # 上を下へ合成して上�
 
 ```sh
 paint draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
-paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--blend]     # Bresenham、両端含む
+paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,1] [--blend]
 paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--blend]
+paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
+paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--rule evenodd|nonzero]
+paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
+paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 ```
 
-- `pixel` は範囲外でエラー。`line` / `rect` はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
+- `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
 - `rect` は既定で1px枠線、`--fill` で塗りつぶし。
+- 座標の整数値はピクセル中心を指す。`polygon` / `curve` の頂点は小数も可。
+- `line --width N`(N>=2)は幅 N の帯を塗る。端点は角で、始点・終点ピクセルまで。偶数幅は中心線の上/左へ寄る。
+  `--dash on,off` はピクセル単位の破線(`line` / `curve` 共通)。
+- `ellipse` は外接矩形で指定する(中心+半径の半ピクセル問題を避けるため)。ピクセル中心が楕円内のものを塗るので
+  偶数幅でも左右対称。既定は1px輪郭、`--fill` で内部も塗り、`--stroke` で輪郭だけ別色にする(輪郭+fill の2段は不要)。
+- `polygon --fill` は辺上のピクセルも塗る(`"0,0 4,0 4,4 0,4"` は `rect` と同じ 5x5)。自己交差時の塗りは
+  `--rule evenodd`(既定。重なりは穴)/ `nonzero`(重なりも塗る)。
+- `curve` の太さ1は L 字の角を除いた(pixel perfect)8連結の線になる。
+- `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
+  外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。
 
 ### region(アクティブレイヤー対象)
 
@@ -224,7 +238,7 @@ paint batch ops.json
 ]
 ```
 
-- 使用可能なのは変更系のみ: `draw.*` / `fill` / `region.*`(`region.define` / `region.undefine` 含む)/
+- 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
   `layer.*` / `palette.add` / `palette.remove` / `quantize`。
 - **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
   失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。

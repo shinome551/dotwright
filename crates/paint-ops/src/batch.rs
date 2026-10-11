@@ -37,6 +37,10 @@ pub fn exec_op(
         "draw.pixel" => crate::draw::pixel(p, de(args)?, warnings),
         "draw.line" => crate::draw::line(p, de(args)?, warnings),
         "draw.rect" => crate::draw::rect(p, de(args)?, warnings),
+        "draw.ellipse" => crate::draw::ellipse(p, de(args)?, warnings),
+        "draw.polygon" => crate::draw::polygon(p, de(args)?, warnings),
+        "draw.curve" => crate::draw::curve(p, de(args)?, warnings),
+        "outline" => crate::draw::outline(p, de(args)?, warnings),
         "fill" => crate::draw::fill(p, de(args)?, warnings),
         "region.copy" => crate::region::copy_or_move(p, de(args)?, false),
         "region.move" => crate::region::copy_or_move(p, de(args)?, true),
@@ -63,7 +67,7 @@ pub fn exec_op(
         "frame.duration" => crate::frame::duration(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / region / layer / palette.add / palette.remove / frame / quantize)"
+             (only draw / fill / outline / region / layer / palette.add / palette.remove / frame / quantize)"
         ))),
     }
 }

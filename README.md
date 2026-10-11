@@ -56,7 +56,7 @@ paint export --output final.png --scale 8
 |---|---|
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / describe / remove / merge` |
-| draw | `draw pixel / line / rect`, `fill` |
+| draw | `draw pixel / line / rect / ellipse / polygon / curve`, `fill`, `outline` |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview` |
 | palette | `palette add / remove / list / mode`, `quantize`(パレット最近傍減色) |

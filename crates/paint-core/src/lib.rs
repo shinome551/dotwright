@@ -12,6 +12,7 @@ pub mod palette;
 pub mod project;
 pub mod region;
 pub mod render;
+pub mod shape;
 
 pub use canvas::{Layer, LayerId};
 pub use color::Color;

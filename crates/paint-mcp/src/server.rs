@@ -265,6 +265,39 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::fill(p, a, w))
     }
 
+    #[tool(
+        description = "アクティブレイヤーに外接矩形指定の楕円を描画する(既定は1px輪郭。fill / strokeで塗りと縁取りを1操作で)"
+    )]
+    fn draw_ellipse(
+        &self,
+        Parameters(a): Parameters<DrawEllipseArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::ellipse(p, a, w))
+    }
+
+    #[tool(
+        description = "アクティブレイヤーに多角形を描画する(既定は閉じた輪郭。fillで辺を含めて塗る)"
+    )]
+    fn draw_polygon(
+        &self,
+        Parameters(a): Parameters<DrawPolygonArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::polygon(p, a, w))
+    }
+
+    #[tool(description = "アクティブレイヤーに2次/3次ベジェ曲線を描画する(width / dash 対応)")]
+    fn draw_curve(
+        &self,
+        Parameters(a): Parameters<DrawCurveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::curve(p, a, w))
+    }
+
+    #[tool(description = "レイヤーの不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)")]
+    fn outline(&self, Parameters(a): Parameters<OutlineArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::outline(p, a, w))
+    }
+
     #[tool(description = "矩形領域を複製する(重なり安全)")]
     fn region_copy(
         &self,

@@ -43,8 +43,12 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             DrawCmd::Pixel(args) => ops_draw::pixel(p, args, warnings),
             DrawCmd::Line(args) => ops_draw::line(p, args, warnings),
             DrawCmd::Rect(args) => ops_draw::rect(p, args, warnings),
+            DrawCmd::Ellipse(args) => ops_draw::ellipse(p, args, warnings),
+            DrawCmd::Polygon(args) => ops_draw::polygon(p, args, warnings),
+            DrawCmd::Curve(args) => ops_draw::curve(p, args, warnings),
         }),
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
+        Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),
         Command::Region { cmd } => match cmd {
             RegionCmd::List => read_only(file, |p| Ok(region::list(p))),
             // define / undefine は checkpoint save と同様の履歴外メタデータ操作
