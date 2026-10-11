@@ -40,6 +40,8 @@ pub fn exec_op(
         "draw.ellipse" => crate::draw::ellipse(p, de(args)?, warnings),
         "draw.polygon" => crate::draw::polygon(p, de(args)?, warnings),
         "draw.curve" => crate::draw::curve(p, de(args)?, warnings),
+        "draw.text" => crate::draw::text(p, de(args)?, warnings),
+        "draw.gradient" => crate::draw::gradient(p, de(args)?, warnings),
         "outline" => crate::draw::outline(p, de(args)?, warnings),
         "fill" => crate::draw::fill(p, de(args)?, warnings),
         "region.copy" => crate::region::copy_or_move(p, de(args)?, false),
@@ -61,6 +63,8 @@ pub fn exec_op(
         "palette.add" => crate::palette::add(p, de(args)?),
         "palette.remove" => crate::palette::remove(p, de(args)?),
         "palette.import" => crate::share::palette_import(p, de(args)?),
+        // 単発の palette mode は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に戻る
+        "palette.mode" => crate::palette::mode(p, de(args)?),
         "stamp" => crate::share::stamp(p, de(args)?, warnings),
         "import.png" => crate::share::import_png(p, de(args)?, warnings),
         "frame.add" => crate::frame::add(p, de(args)?),
@@ -70,7 +74,7 @@ pub fn exec_op(
         "frame.duration" => crate::frame::duration(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / outline / stamp / import.png / region / layer / palette.add / palette.remove / palette.import / frame / quantize)"
+             (only draw / fill / outline / stamp / import.png / region / layer / palette.add / palette.remove / palette.import / palette.mode / frame / quantize)"
         ))),
     }
 }
@@ -78,6 +82,18 @@ pub fn exec_op(
 /// 操作列を順に実行し、各操作を操作ログへ記録する。
 /// 失敗時は BatchFailed を返す(呼び出し側の mutate ラッパーがロールバックする)。
 pub fn run(p: &mut Project, file: &Path, ops: Vec<BatchOpSpec>, batch_id: &str) -> Result<Value> {
+    run_logged(p, ops, batch_id, &mut |entry| {
+        oplog::append_best_effort(file, entry)
+    })
+}
+
+/// `run` の本体。各操作のログエントリを `log` へ渡す(batch --create は成功するまで書き出さない)。
+pub fn run_logged(
+    p: &mut Project,
+    ops: Vec<BatchOpSpec>,
+    batch_id: &str,
+    log: &mut dyn FnMut(&LogEntry),
+) -> Result<Value> {
     if ops.is_empty() {
         return Err(PaintError::invalid_argument("batch has no operations"));
     }
@@ -89,7 +105,7 @@ pub fn run(p: &mut Project, file: &Path, ops: Vec<BatchOpSpec>, batch_id: &str) 
         match exec_op(p, &op.command, op.args, &mut warnings) {
             Ok(mut data) => {
                 entry.note_success(&data);
-                oplog::append_best_effort(file, &entry);
+                log(&entry);
                 if let Value::Object(map) = &mut data {
                     if !warnings.is_empty() {
                         map.insert("warnings".into(), json!(warnings));
@@ -99,7 +115,7 @@ pub fn run(p: &mut Project, file: &Path, ops: Vec<BatchOpSpec>, batch_id: &str) 
             }
             Err(source) => {
                 entry.note_failure(source.code(), source.to_string());
-                oplog::append_best_effort(file, &entry);
+                log(&entry);
                 return Err(PaintError::BatchFailed {
                     index,
                     command: op.command,

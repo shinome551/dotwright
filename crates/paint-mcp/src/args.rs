@@ -44,6 +44,9 @@ pub struct PreviewArgs {
     /// ピクセル境界線と座標ラベルを焼き込む(省略時はfalse)
     #[serde(default)]
     pub grid: Option<bool>,
+    /// 透明部を埋める背景色(UI の背景色上での見え方を確認する)
+    #[serde(default)]
+    pub background: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

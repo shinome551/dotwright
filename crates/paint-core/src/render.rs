@@ -122,6 +122,17 @@ pub fn preview_png(
     scale: Option<u32>,
     region: Option<&str>,
 ) -> Result<(u32, u32, u32)> {
+    let (pixels, w, h, scale) = preview_pixels(project, scale, region)?;
+    write_png(path, &pixels, w, h)?;
+    Ok((w, h, scale))
+}
+
+/// preview の画素列。返り値は (pixels, out_w, out_h, scale)。
+pub fn preview_pixels(
+    project: &Project,
+    scale: Option<u32>,
+    region: Option<&str>,
+) -> Result<(Vec<Color>, u32, u32, u32)> {
     let rect = project.resolve_region(region)?;
     let (w, h) = rect.map_or((project.width, project.height), |r| (r.width, r.height));
     let scale = match scale {
@@ -134,8 +145,81 @@ pub fn preview_png(
         None => composed,
     };
     let scaled = scale_pixels(&view, w, h, scale);
-    write_png(path, &scaled, w * scale, h * scale)?;
-    Ok((w * scale, h * scale, scale))
+    Ok((scaled, w * scale, h * scale, scale))
+}
+
+/// 画素列を不透明な背景色の上へ合成する(UI の背景色上での見え方を確認する用途)。
+pub fn flatten(pixels: &mut [Color], background: Color) {
+    for p in pixels {
+        *p = p.over(background, 255);
+    }
+}
+
+/// montage の配置指定。
+#[derive(Debug, Clone, Copy)]
+pub struct MontageLayout {
+    pub scale: u32,
+    /// 拡大した行の下に等倍の行を添える
+    pub with_1x: bool,
+    /// 1行あたりの枚数(省略時は全部を横一列)
+    pub columns: Option<u32>,
+    pub padding: u32,
+    pub background: Option<Color>,
+}
+
+/// 複数の画像 (pixels, w, h) を格子状に並べる。セルは最大の幅・高さに揃え、各画像はセル左上に置く。
+/// 返り値は (pixels, out_w, out_h, columns, rows)。
+pub fn montage(
+    items: &[(Vec<Color>, u32, u32)],
+    layout: MontageLayout,
+) -> Result<(Vec<Color>, u32, u32, u32, u32)> {
+    if items.is_empty() {
+        return Err(PaintError::invalid_argument("montage has no images"));
+    }
+    if layout.scale == 0 {
+        return Err(PaintError::invalid_argument("scale must be >= 1"));
+    }
+    let n = items.len() as u64;
+    let columns = match layout.columns {
+        Some(0) => return Err(PaintError::invalid_argument("columns must be >= 1")),
+        Some(c) => (c as u64).min(n),
+        None => n,
+    };
+    let rows = n.div_ceil(columns);
+    let max_w = items.iter().map(|i| i.1).max().unwrap_or(0) as u64;
+    let max_h = items.iter().map(|i| i.2).max().unwrap_or(0) as u64;
+    let (s, pad) = (layout.scale as u64, layout.padding as u64);
+    let cell_w = max_w * s;
+    let block_h = max_h * s + pad + if layout.with_1x { max_h + pad } else { 0 };
+    let out_w = pad + columns * (cell_w + pad);
+    let out_h = pad + rows * block_h;
+    if out_w.max(out_h) > MAX_OUTPUT_LONG_EDGE {
+        return Err(PaintError::invalid_argument(format!(
+            "montage output {out_w}x{out_h}px exceeds long edge limit {MAX_OUTPUT_LONG_EDGE}px"
+        )));
+    }
+    let bg = layout.background.unwrap_or(Color::TRANSPARENT);
+    let mut out = vec![bg; (out_w * out_h) as usize];
+    let mut put = |src: &[Color], w: u32, h: u32, ox: u64, oy: u64| {
+        for y in 0..h as u64 {
+            for x in 0..w as u64 {
+                let c = src[(y * w as u64 + x) as usize];
+                let o = ((oy + y) * out_w + ox + x) as usize;
+                out[o] = c.over(out[o], 255);
+            }
+        }
+    };
+    for (i, (pixels, w, h)) in items.iter().enumerate() {
+        let (col, row) = (i as u64 % columns, i as u64 / columns);
+        let ox = pad + col * (cell_w + pad);
+        let oy = pad + row * block_h;
+        let scaled = scale_pixels(pixels, *w, *h, layout.scale);
+        put(&scaled, w * layout.scale, h * layout.scale, ox, oy);
+        if layout.with_1x {
+            put(pixels, *w, *h, ox, oy + max_h * s + pad);
+        }
+    }
+    Ok((out, out_w as u32, out_h as u32, columns as u32, rows as u32))
 }
 
 /// スプライトシートの配置情報。

@@ -638,3 +638,105 @@ pub struct ImportPngArgs {
     #[serde(default)]
     pub quantize: bool,
 }
+
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]
+pub enum FontArg {
+    /// 5x7(1px 線の標準字形)
+    #[value(name = "5x7")]
+    #[serde(rename = "5x7")]
+    F5x7,
+    /// 3x5(極小。scale 2 で太字の代わりにもなる)
+    #[value(name = "3x5")]
+    #[serde(rename = "3x5")]
+    F3x5,
+}
+
+fn font_default() -> FontArg {
+    FontArg::F5x7
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawTextArgs {
+    /// 左上X
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    /// 左上Y
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    /// 文字列(ASCII の数字・英字・記号。英小文字は大文字の字形。改行で次の行)
+    #[arg(long)]
+    pub text: String,
+    /// 内蔵フォント
+    #[arg(long, value_enum, default_value_t = FontArg::F5x7)]
+    #[serde(default = "font_default")]
+    pub font: FontArg,
+    /// 整数倍率(省略時は1)
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_u32")]
+    pub scale: u32,
+    /// 文字間・行間の空き(倍率前のピクセル数。省略時は1)
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_u32")]
+    pub spacing: u32,
+    /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
+    #[arg(long)]
+    pub color: String,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GradientAxisArg {
+    /// 縦(上が from、下が to)
+    V,
+    /// 横(左が from、右が to)
+    H,
+}
+
+fn axis_default() -> GradientAxisArg {
+    GradientAxisArg::V
+}
+
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DitherArg {
+    /// RGBA を線形補間する(中間色を作るので palette locked では使えない)
+    None,
+    /// 4x4 Bayer ディザで from / to の2色だけを並べて濃度を表す
+    Bayer4,
+}
+
+fn dither_default() -> DitherArg {
+    DitherArg::None
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawGradientArgs {
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    #[arg(long)]
+    pub width: u32,
+    #[arg(long)]
+    pub height: u32,
+    /// 始端の色(#RRGGBB / #RRGGBBAA / パレット名)
+    #[arg(long)]
+    pub from: String,
+    /// 終端の色
+    #[arg(long)]
+    pub to: String,
+    /// 変化の方向(省略時は v)
+    #[arg(long, value_enum, default_value_t = GradientAxisArg::V)]
+    #[serde(default = "axis_default")]
+    pub axis: GradientAxisArg,
+    /// ディザ(省略時は none)
+    #[arg(long, value_enum, default_value_t = DitherArg::None)]
+    #[serde(default = "dither_default")]
+    pub dither: DitherArg,
+}

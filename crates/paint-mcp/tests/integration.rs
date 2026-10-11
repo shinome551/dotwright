@@ -765,3 +765,41 @@ async fn palette_and_stamp_over_mcp() {
     );
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn text_gradient_and_preview_background_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 12, "height": 8 })).await;
+    let data = call_ok(
+        &client,
+        "draw_gradient",
+        json!({ "x": 0, "y": 0, "width": 12, "height": 8, "from": "#000000", "to": "#ffffff", "dither": "bayer4" }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 96);
+    let data = call_ok(
+        &client,
+        "draw_text",
+        json!({ "x": 1, "y": 1, "text": "ok", "font": "3x5", "color": "#ff0000" }),
+    )
+    .await;
+    assert_eq!(data["width"], 7);
+    assert_eq!(data["height"], 5);
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [{ "command": "palette.mode", "args": { "set": "limited" } }] }),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 1);
+    let data = call_ok(
+        &client,
+        "preview",
+        json!({ "scale": 1, "background": "#282c34" }),
+    )
+    .await;
+    assert_eq!(data["background"], "#282c34ff");
+    client.cancel().await.unwrap();
+}

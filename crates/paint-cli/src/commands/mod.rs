@@ -1,19 +1,21 @@
 //! CLIコマンドのディスパッチ。操作本体とJSON応答構築はpaint-opsに集約されており、
 //! ここではロード/保存・履歴の積み方・操作ログの記録だけを担う。
 
+mod montage;
+
 use std::path::Path;
 
 use paint_core::oplog::{self, LogEntry};
-use paint_core::{diff, grid, render, Project, Result};
+use paint_core::{diff, grid, render, Color, PaintError, Project, Result};
 use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use serde_json::{json, Value};
 
 use crate::cli::*;
 
 /// 全コマンドを操作ログ(JSONL)へ記録して実行する。
-/// log系コマンドはログ自身の観察なので記録しない。
+/// log系コマンドはログ自身の観察なので、montage は --file と無関係なので記録しない。
 pub fn run(cli: Cli) -> Result<Value> {
-    if matches!(cli.command, Command::Log { .. }) {
+    if matches!(cli.command, Command::Log { .. } | Command::Montage(_)) {
         return dispatch(cli, None);
     }
     let file = cli.file.clone();
@@ -46,6 +48,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             DrawCmd::Ellipse(args) => ops_draw::ellipse(p, args, warnings),
             DrawCmd::Polygon(args) => ops_draw::polygon(p, args, warnings),
             DrawCmd::Curve(args) => ops_draw::curve(p, args, warnings),
+            DrawCmd::Text(args) => ops_draw::text(p, args, warnings),
+            DrawCmd::Gradient(args) => ops_draw::gradient(p, args, warnings),
         }),
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
         Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),
@@ -76,13 +80,16 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         }),
         Command::Preview(args) => read_only(file, |p| {
             let region = args.region.as_deref();
-            let (w, h, scale) = if args.grid {
-                let (pixels, w, h, scale) = grid::grid_preview(p, args.scale, region)?;
-                render::write_png(&args.output, &pixels, w, h)?;
-                (w, h, scale)
+            let background = args.background.as_deref().map(Color::parse).transpose()?;
+            let (mut pixels, w, h, scale) = if args.grid {
+                grid::grid_preview(p, args.scale, region)?
             } else {
-                render::preview_png(p, &args.output, args.scale, region)?
+                render::preview_pixels(p, args.scale, region)?
             };
+            if let Some(bg) = background {
+                render::flatten(&mut pixels, bg);
+            }
+            render::write_png(&args.output, &pixels, w, h)?;
             let mut data = json!({
                 "output": args.output.display().to_string(),
                 "width": w, "height": h, "scale": scale, "grid": args.grid,
@@ -90,8 +97,12 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             if let Some(name) = region {
                 data["region"] = json!(name);
             }
+            if let Some(bg) = background {
+                data["background"] = json!(bg.to_hex());
+            }
             Ok(data)
         }),
+        Command::Montage(args) => montage::run(args),
         Command::Palette { cmd } => match cmd {
             PaletteCmd::List => read_only(file, |p| Ok(palette::list(p))),
             // undo履歴に乗せないメタ設定
@@ -208,16 +219,81 @@ fn cmd_diff(p: &Project, args: DiffArgs) -> Result<Value> {
 /// batch: JSONスクリプトの操作列を一括実行。全成功時のみ保存し、
 /// undo 履歴にはバッチ全体を1エントリとして積む。
 fn cmd_batch(file: &Path, args: BatchArgs, batch_id: &str) -> Result<Value> {
+    let create = if args.create {
+        let (Some(width), Some(height)) = (args.width, args.height) else {
+            return Err(PaintError::invalid_argument(
+                "batch --create requires --width and --height",
+            ));
+        };
+        paint_ops::project::check_target(file, args.force)?;
+        Some(NewArgs {
+            width,
+            height,
+            background: args.background.clone(),
+            force: args.force,
+            palette: args.palette.clone(),
+        })
+    } else {
+        let given = [
+            ("--width", args.width.is_some()),
+            ("--height", args.height.is_some()),
+            ("--background", args.background.is_some()),
+            ("--palette", args.palette.is_some()),
+            ("--force", args.force),
+        ];
+        if let Some((flag, _)) = given.iter().find(|(_, set)| *set) {
+            return Err(PaintError::invalid_argument(format!(
+                "{flag} is only valid with batch --create"
+            )));
+        }
+        None
+    };
     let script = std::fs::read_to_string(&args.script).map_err(|e| {
-        paint_core::PaintError::invalid_argument(format!(
+        PaintError::invalid_argument(format!(
             "cannot read batch script {}: {e}",
             args.script.display()
         ))
     })?;
-    let ops: Vec<BatchOpSpec> = serde_json::from_str(&script).map_err(|e| {
-        paint_core::PaintError::invalid_argument(format!("invalid batch script JSON: {e}"))
+    let ops: Vec<BatchOpSpec> = serde_json::from_str(&script)
+        .map_err(|e| PaintError::invalid_argument(format!("invalid batch script JSON: {e}")))?;
+    match create {
+        Some(new_args) => batch_create(file, &new_args, ops, batch_id),
+        None => mutate(file, |p, _| batch::run(p, file, ops, batch_id)),
+    }
+}
+
+/// batch --create: 新規 Project 上で操作列を実行し、全成功時だけファイルを作る(既存ファイル・ログは
+/// 失敗時に一切触らない)。成功時は既存ログを退避し、作成直後の状態をリプレイ起点(seed)として
+/// 書いてから各操作のエントリを書き出す。
+fn batch_create(
+    file: &Path,
+    new_args: &NewArgs,
+    ops: Vec<BatchOpSpec>,
+    batch_id: &str,
+) -> Result<Value> {
+    let mut project = paint_ops::project::build(new_args)?;
+    let seed = oplog::seed_entry("cli", &project)?;
+    let before = project.take_snapshot();
+    let mut entries = Vec::new();
+    let mut data = batch::run_logged(&mut project, ops, batch_id, &mut |e| {
+        entries.push(e.clone())
     })?;
-    mutate(file, |p, _| batch::run(p, file, ops, batch_id))
+    project.record_history(before);
+    oplog::rotate_best_effort(file);
+    project.save(file)?;
+    let log = oplog::log_path(file);
+    for entry in std::iter::once(&seed).chain(&entries) {
+        if let Err(e) = oplog::append(&log, entry) {
+            eprintln!("warning: cannot write operation log {}: {e}", log.display());
+            break;
+        }
+    }
+    data["created"] = json!(true);
+    data["width"] = json!(project.width);
+    data["height"] = json!(project.height);
+    data["palette_size"] = json!(project.palette.len());
+    data["undo_depth"] = json!(project.history.undo.len());
+    Ok(data)
 }
 
 /// log analyze: 操作ログからコマンド頻度と頻出シーケンスを集計する(プロジェクトは読まない)。

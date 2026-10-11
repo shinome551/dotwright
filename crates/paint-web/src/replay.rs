@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use paint_core::oplog::{self, LogEntry};
-use paint_core::{Color, PaintError, Project, Result, Snapshot};
+use paint_core::{PaintError, Project, Result, Snapshot};
 use serde_json::{Map, Value};
 
 /// キーフレーム間隔(適用ステップ数)。state_at はこの回数以内の前進リプレイで済む。
@@ -65,6 +65,8 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "draw.ellipse",
     "draw.polygon",
     "draw.curve",
+    "draw.text",
+    "draw.gradient",
     "outline",
     "fill",
     "region.copy",
@@ -301,20 +303,11 @@ impl<'a> Replayer<'a> {
     }
 }
 
-/// 成功した `new` エントリの引数から Project を作る。
+/// 成功した `new` エントリの引数から Project を作る(--palette のファイルも読み直す)。
 fn new_from_args(args: &Value) -> Result<Project> {
-    let width = args.get("width").and_then(Value::as_u64).ok_or_else(|| {
-        PaintError::invalid_argument("new entry has no width")
-    })? as u32;
-    let height = args.get("height").and_then(Value::as_u64).ok_or_else(|| {
-        PaintError::invalid_argument("new entry has no height")
-    })? as u32;
-    let background = args
-        .get("background")
-        .and_then(Value::as_str)
-        .map(Color::parse)
-        .transpose()?;
-    Project::new(width, height, background)
+    let args: paint_ops::args::NewArgs = serde_json::from_value(args.clone())
+        .map_err(|e| PaintError::invalid_argument(format!("invalid new args: {e}")))?;
+    paint_ops::project::build(&args)
 }
 
 /// 親エントリの ok を batch_id ごとに引く表。親エントリが欠落したグループは
@@ -473,6 +466,7 @@ impl ReplayCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paint_core::Color;
 
     fn entry(source: &str, command: &str, args: Value) -> LogEntry {
         LogEntry::new(source, command, args)

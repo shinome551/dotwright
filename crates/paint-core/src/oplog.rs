@@ -94,6 +94,20 @@ pub fn log_path(project_file: &Path) -> PathBuf {
     project_file.with_file_name(name)
 }
 
+/// プロジェクトを作り直す前に既存ログを `<log>.1` へ退避する(既存の `.1` は上書き)。
+/// 新しいログが前のプロジェクトの操作列に追記されてリプレイが混線するのを防ぐ。失敗は警告のみ。
+pub fn rotate_best_effort(project_file: &Path) {
+    let path = log_path(project_file);
+    if !path.exists() {
+        return;
+    }
+    let mut backup = path.clone().into_os_string();
+    backup.push(".1");
+    if let Err(e) = std::fs::rename(&path, &backup) {
+        eprintln!("warning: cannot rotate operation log {}: {e}", path.display());
+    }
+}
+
 /// batch内の操作をまとめる識別子。時刻ナノ秒+プロセスIDで実用上一意。
 pub fn new_batch_id() -> String {
     let nanos = std::time::SystemTime::now()

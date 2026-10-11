@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use base64::Engine as _;
 use paint_core::oplog::{self, LogEntry};
-use paint_core::{diff, render, PaintError, Project};
+use paint_core::{diff, render, Color, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use rmcp::handler::server::wrapper::Parameters;
@@ -293,6 +293,26 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::curve(p, a, w))
     }
 
+    #[tool(
+        description = "内蔵ビットマップフォント(5x7 / 3x5、ASCII の数字・英字・記号)で文字列を描く。応答に外接矩形の width / height"
+    )]
+    fn draw_text(
+        &self,
+        Parameters(a): Parameters<DrawTextArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::text(p, a, w))
+    }
+
+    #[tool(
+        description = "矩形グラデーション(axis v/h)。dither=bayer4 で from / to の2色だけを並べる(palette locked でも使える)"
+    )]
+    fn draw_gradient(
+        &self,
+        Parameters(a): Parameters<DrawGradientArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| ops_draw::gradient(p, a, w))
+    }
+
     #[tool(description = "レイヤーの不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)")]
     fn outline(&self, Parameters(a): Parameters<OutlineArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| ops_draw::outline(p, a, w))
@@ -473,27 +493,22 @@ impl PaintServer {
         self.read(|p| {
             let grid = a.grid.unwrap_or(false);
             let region = a.region.as_deref();
-            let (pixels, w, h, scale) = if grid {
+            let background = a.background.as_deref().map(Color::parse).transpose()?;
+            let (mut pixels, w, h, scale) = if grid {
                 paint_core::grid::grid_preview(p, a.scale, region)?
             } else {
-                let rect = p.resolve_region(region)?;
-                let (vw, vh) = rect.map_or((p.width, p.height), |r| (r.width, r.height));
-                let scale = match a.scale {
-                    Some(s) => render::validate_scale(vw, vh, s)?,
-                    None => render::default_preview_scale(vw, vh),
-                };
-                let composed = render::composite(p);
-                let view = match rect {
-                    Some(r) => render::crop_pixels(&composed, p.width, r),
-                    None => composed,
-                };
-                let scaled = render::scale_pixels(&view, vw, vh, scale);
-                (scaled, vw * scale, vh * scale, scale)
+                render::preview_pixels(p, a.scale, region)?
             };
+            if let Some(bg) = background {
+                render::flatten(&mut pixels, bg);
+            }
             let png = render::encode_png(&pixels, w, h)?;
             let mut data = json!({ "width": w, "height": h, "scale": scale, "grid": grid });
             if let Some(name) = region {
                 data["region"] = json!(name);
+            }
+            if let Some(bg) = background {
+                data["background"] = json!(bg.to_hex());
             }
             Ok(ok_with_png(data, png))
         })

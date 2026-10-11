@@ -46,6 +46,7 @@ paint info
 
 - `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 1024x1024。
   `--palette` は作成時に `palette import --replace` 相当を行う(読み込みに失敗したらファイルを作らない)。
+  既存の操作ログ `<file>.log.jsonl` は `<file>.log.jsonl.1` へ退避される(既存の `.1` は上書き。作成失敗時は動かさない)。
 - `info`: サイズ・レイヤー一覧(タグ・説明含む)・パレット・履歴数・checkpoint名を返す。
 
 ### layer
@@ -72,6 +73,8 @@ paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [-
 paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
 paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--rule evenodd|nonzero]
 paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
+paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
+paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 ```
@@ -86,6 +89,13 @@ paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外
 - `polygon --fill` は辺上のピクセルも塗る(`"0,0 4,0 4,4 0,4"` は `rect` と同じ 5x5)。自己交差時の塗りは
   `--rule evenodd`(既定。重なりは穴)/ `nonzero`(重なりも塗る)。
 - `curve` の太さ1は L 字の角を除いた(pixel perfect)8連結の線になる。
+- `text` は内蔵ビットマップフォント(既定 5x7、極小の 3x5)。使える文字は ASCII の数字・英大文字・
+  `!?.,:;+-=/%()#*<>'"_` と空白で、英小文字は大文字の字形、改行で次の行。それ以外(日本語など)は `INVALID_ARGUMENT`。
+  `--scale` は字形の整数倍(3x5 の 2 倍は小さいアイコン向けの太字代わり)、`--spacing` は倍率前の字間・行間。
+  応答の `width` / `height` は文字列の外接寸法(中央寄せの計算に使う)。日本語ラベルは表示側(Godot の Label 等)で付ける。
+- `gradient` は矩形を置換で塗る。`--axis v`(既定)は上が from、`h` は左が from。既定は RGBA の線形補間で、
+  中間色を作るので palette `locked` では `PALETTE_VIOLATION`(`limited` は警告)。`--dither bayer4` は 4x4 Bayer 行列で
+  from / to の2色だけを並べて濃度を表す(locked でも使える。模様はキャンバス絶対座標で揃う)。
 - `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
   外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。
 
@@ -147,7 +157,15 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
     # --region: 名前付きregionの矩形に切り抜き(--gridのラベルは絶対座標のまま)
+    # --background "#282c34": 透明部をその色で埋める(UI の背景色上での見え方の確認。--grid と併用可)
+paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output sheet.png \
+    [--scale 4] [--with-1x] [--columns 8] [--padding 8] [--background "#282c34"]
 ```
+
+- `montage` は複数の `.paint`(可視レイヤーの合成結果)/ `.png` を格子状に並べた一覧画像を出す観察系コマンド。
+  `--files` は `*` / `?` を含むパターン可で、パターンごとに名前順・パターンの指定順に並ぶ(一致なしは `INVALID_ARGUMENT`)。
+  セルは最大の幅・高さに揃え、各画像はセル左上に置く。`--with-1x` で拡大行の下に等倍の行を添える。
+  `--file` のプロジェクトは読まず、操作ログにも記録しない。
 
 `analyze` の data(画像を見ずに状態を把握するための構造化情報):
 
@@ -246,6 +264,7 @@ paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 
 ```sh
 paint batch ops.json
+paint batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [--background <color>] [--force] ops.json
 ```
 
 `ops.json` は操作の配列。`command` はサブコマンド名をドット区切り、`args` はCLIオプションと同名
@@ -260,7 +279,12 @@ paint batch ops.json
 ```
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
-  `layer.*` / `palette.add` / `palette.remove` / `palette.import` / `quantize` / `stamp` / `import.png`。
+  `layer.*` / `palette.add` / `palette.remove` / `palette.import` / `palette.mode` / `quantize` / `stamp` / `import.png`。
+- `palette.mode` は単発では undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
+- `--create` は新規作成と実行を1回で行う。全操作が成功したときだけファイルを作る(既存ファイルは `--force` が必要で、
+  失敗時は既存ファイルも操作ログも変えない)。成功時は `new` と同様に既存ログを `.1` へ退避し、作成直後の状態を
+  リプレイ起点(`log.seed`)として記録する。undo 1回で作成直後の空キャンバスに戻る。
+  `--width` などの作成用オプションを `--create` なしで渡すと `INVALID_ARGUMENT`。
 - **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
   失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。
 - undo 履歴にはバッチ全体が**1エントリ**で乗る(`undo` 1回で全部戻る)。
@@ -402,6 +426,8 @@ claude mcp add paint -- /path/to/paint-mcp --file ./canvas.paint
   (全フレームの見た目を一度に確認する用途に便利)。
 - `batch` はスクリプトファイルではなく `operations` 配列を直接渡す
   (中身の形式はCLIのbatchスクリプトと同一: `{"command": "draw.pixel", "args": {...}}`)。
+  `--create` 相当は無い(`new` ツールの後に `batch` を呼ぶ)。
+- `montage` は CLI のみ(複数ファイルを読む観察系で、サーバの対象ファイルと無関係なため)。
 
 ### CLIとの違い(状態管理)
 

@@ -64,6 +64,8 @@ pub enum Command {
     Export(ExportArgs),
     /// 拡大PNGプレビューを出力する
     Preview(PreviewArgs),
+    /// 複数の .paint / .png を並べた一覧画像を出力する(観察系。--file は読まずログも残さない)
+    Montage(MontageArgs),
     /// パレット操作
     Palette {
         #[command(subcommand)]
@@ -132,6 +134,8 @@ impl Command {
                     DrawCmd::Ellipse(_) => "ellipse",
                     DrawCmd::Polygon(_) => "polygon",
                     DrawCmd::Curve(_) => "curve",
+                    DrawCmd::Text(_) => "text",
+                    DrawCmd::Gradient(_) => "gradient",
                 }
             ),
             Command::Fill(_) => "fill".into(),
@@ -161,6 +165,7 @@ impl Command {
             Command::Diff(_) => "diff".into(),
             Command::Export(_) => "export".into(),
             Command::Preview(_) => "preview".into(),
+            Command::Montage(_) => "montage".into(),
             Command::Palette { cmd } => format!(
                 "palette.{}",
                 match cmd {
@@ -238,6 +243,8 @@ impl Command {
                 DrawCmd::Ellipse(a) => v(a),
                 DrawCmd::Polygon(a) => v(a),
                 DrawCmd::Curve(a) => v(a),
+                DrawCmd::Text(a) => v(a),
+                DrawCmd::Gradient(a) => v(a),
             },
             Command::Fill(a) => v(a),
             Command::Outline(a) => v(a),
@@ -262,6 +269,7 @@ impl Command {
             Command::Diff(a) => v(a),
             Command::Export(a) => v(a),
             Command::Preview(a) => v(a),
+            Command::Montage(a) => v(a),
             Command::Palette { cmd } => match cmd {
                 PaletteCmd::Add(a) => v(a),
                 PaletteCmd::Remove(a) => v(a),
@@ -332,6 +340,10 @@ pub enum DrawCmd {
     Polygon(DrawPolygonArgs),
     /// 2次/3次ベジェ曲線(--width で太さ、--dash で破線)
     Curve(DrawCurveArgs),
+    /// 内蔵ビットマップフォント(5x7 / 3x5、ASCII)で文字列を描く
+    Text(DrawTextArgs),
+    /// 矩形グラデーション(--dither bayer4 で両端の2色だけを使う)
+    Gradient(DrawGradientArgs),
 }
 
 #[derive(Subcommand)]
@@ -468,6 +480,33 @@ pub struct PreviewArgs {
     /// ピクセル境界線と座標ラベルを焼き込む
     #[arg(long)]
     pub grid: bool,
+    /// 透明部を埋める背景色(UI の背景色上での見え方を確認する)
+    #[arg(long)]
+    pub background: Option<String>,
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct MontageArgs {
+    /// 並べるファイル(.paint / .png)。* と ? のワイルドカード可。パターンごとに名前順で、パターンの順に並べる
+    #[arg(long, num_args = 1.., required = true)]
+    pub files: Vec<String>,
+    #[arg(long)]
+    pub output: PathBuf,
+    /// 拡大倍率(省略時は1)
+    #[arg(long, default_value_t = 1)]
+    pub scale: u32,
+    /// 拡大した行の下に等倍の行を添える
+    #[arg(long = "with-1x")]
+    pub with_1x: bool,
+    /// 1行あたりの枚数(省略時は全部を横一列)
+    #[arg(long)]
+    pub columns: Option<u32>,
+    /// セル間と外周の余白(出力ピクセル)
+    #[arg(long, default_value_t = 8)]
+    pub padding: u32,
+    /// 背景色(省略時は透明)
+    #[arg(long)]
+    pub background: Option<String>,
 }
 
 #[derive(Args, serde::Serialize)]
@@ -499,6 +538,24 @@ pub struct BatchArgs {
     /// 操作列を記述したJSONファイル
     /// (形式: [{"command": "draw.pixel", "args": {"x": 1, "y": 2, "color": "#ff0000"}}, ...])
     pub script: PathBuf,
+    /// 新規作成してから実行する(全成功時のみファイルを作る。--width / --height 必須)
+    #[arg(long)]
+    pub create: bool,
+    /// --create 時のキャンバス幅
+    #[arg(long)]
+    pub width: Option<u32>,
+    /// --create 時のキャンバス高さ
+    #[arg(long)]
+    pub height: Option<u32>,
+    /// --create 時の背景レイヤー初期色
+    #[arg(long)]
+    pub background: Option<String>,
+    /// --create 時に取り込むパレットファイル(.gpl / .hex / .paint)
+    #[arg(long)]
+    pub palette: Option<String>,
+    /// --create 時に既存ファイルを上書きする
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Args, serde::Serialize)]

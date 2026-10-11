@@ -56,14 +56,14 @@ paint export --output final.png --scale 8
 |---|---|
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / describe / remove / merge` |
-| draw | `draw pixel / line / rect / ellipse / polygon / curve`, `fill`, `outline` |
+| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient`, `fill`, `outline` |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
-| 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview` |
+| 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
 | 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |
 | frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
-| batch | `batch <script.json>`(一括実行・単一undoエントリ) |
+| batch | `batch <script.json>`(一括実行・単一undoエントリ。`--create` で新規作成から) |
 | log | `log analyze`(操作ログの頻度・頻出シーケンス集計)、`log seed`(リプレイ起点の追記) |
 
 詳細は [docs/agent-guide.md](docs/agent-guide.md)(エージェント向けコマンドリファレンス)と

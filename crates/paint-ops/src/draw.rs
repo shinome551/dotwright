@@ -1,13 +1,16 @@
-//! 描画系操作(draw.pixel / line / rect / ellipse / polygon / curve / fill / outline)。
+//! 描画系操作(draw.pixel / line / rect / ellipse / polygon / curve / text / gradient / fill / outline)。
 
 use paint_core::draw::{self, PaintMode};
+use paint_core::font::{self, Font, TextStyle};
+use paint_core::gradient::{Dither, Gradient, GradientAxis};
 use paint_core::shape::{self, FillRule, Stroke};
-use paint_core::{Project, Result};
+use paint_core::{PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{
-    DrawCurveArgs, DrawEllipseArgs, DrawLineArgs, DrawPixelArgs, DrawPolygonArgs, DrawRectArgs,
-    FillArgs, FillRuleArg, OutlineArgs,
+    DitherArg, DrawCurveArgs, DrawEllipseArgs, DrawGradientArgs, DrawLineArgs, DrawPixelArgs,
+    DrawPolygonArgs, DrawRectArgs, DrawTextArgs, FillArgs, FillRuleArg, FontArg, GradientAxisArg,
+    OutlineArgs,
 };
 use crate::util::{changed_data, resolve_draw_color};
 
@@ -143,4 +146,72 @@ pub fn outline(p: &mut Project, a: OutlineArgs, warnings: &mut Vec<String>) -> R
     let mask = shape::outline_mask(layer, w, h, a.corners);
     let changed = mask.paint(layer, color, paint_mode(a.blend));
     Ok(json!({ "changed_pixels": changed, "layer": name }))
+}
+
+/// 内蔵ビットマップフォントで文字列を描く。応答に外接矩形の幅・高さを含める。
+pub fn text(p: &mut Project, a: DrawTextArgs, warnings: &mut Vec<String>) -> Result<Value> {
+    let color = resolve_draw_color(p, &a.color, warnings)?;
+    let style = TextStyle {
+        font: match a.font {
+            FontArg::F5x7 => Font::F5x7,
+            FontArg::F3x5 => Font::F3x5,
+        },
+        scale: a.scale,
+        spacing: a.spacing,
+    };
+    let (w, h) = (p.width, p.height);
+    let (mask, tw, th) = font::text_mask(w, h, a.x, a.y, &a.text, style)?;
+    let changed = mask.paint(p.active_layer_mut(), color, paint_mode(a.blend));
+    let mut data = changed_data(p, changed);
+    data["width"] = json!(tw);
+    data["height"] = json!(th);
+    Ok(data)
+}
+
+/// 矩形グラデーション(置換)。ディザなしの中間色はパレット制約で検査する。
+pub fn gradient(p: &mut Project, a: DrawGradientArgs, warnings: &mut Vec<String>) -> Result<Value> {
+    let g = Gradient {
+        x: a.x,
+        y: a.y,
+        width: a.width,
+        height: a.height,
+        from: p.resolve_color(&a.from)?,
+        to: p.resolve_color(&a.to)?,
+        axis: match a.axis {
+            GradientAxisArg::V => GradientAxis::Vertical,
+            GradientAxisArg::H => GradientAxis::Horizontal,
+        },
+        dither: match a.dither {
+            DitherArg::None => Dither::None,
+            DitherArg::Bayer4 => Dither::Bayer4,
+        },
+    };
+    let mut outside = Vec::new();
+    for c in g.colors()? {
+        if let Some(w) = p.check_palette_constraint(c).map_err(|e| match e {
+            PaintError::PaletteViolation { color } if g.dither == Dither::None => {
+                PaintError::PaletteViolation {
+                    color: format!(
+                        "{color} (interpolated; use dither bayer4 to keep palette colors)"
+                    ),
+                }
+            }
+            e => e,
+        })? {
+            outside.push(w);
+        }
+    }
+    if let Some(first) = outside.first() {
+        warnings.push(if outside.len() == 1 {
+            first.clone()
+        } else {
+            format!(
+                "{} colors are not in the palette (e.g. {first})",
+                outside.len()
+            )
+        });
+    }
+    let (w, h) = (p.width, p.height);
+    let changed = g.paint(p.active_layer_mut(), w, h)?;
+    Ok(changed_data(p, changed))
 }

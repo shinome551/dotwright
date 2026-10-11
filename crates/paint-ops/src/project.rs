@@ -3,28 +3,42 @@
 use std::path::Path;
 
 use paint_core::analyze::layer_infos;
-use paint_core::interchange;
 use paint_core::project::FORMAT_VERSION;
+use paint_core::{interchange, oplog};
 use paint_core::{Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::NewArgs;
 
-/// プロジェクトを新規作成してファイルへ保存し、生成したProjectと応答データを返す。
-pub fn create(file: &Path, a: NewArgs) -> Result<(Project, Value)> {
-    if file.exists() && !a.force {
+/// 作成先の検査: 既存ファイルは force 指定時のみ上書きを許す。
+pub fn check_target(file: &Path, force: bool) -> Result<()> {
+    if file.exists() && !force {
         return Err(PaintError::invalid_argument(format!(
             "file already exists: {} (use force to overwrite)",
             file.display()
         )));
     }
+    Ok(())
+}
+
+/// 引数から未保存の Project を作る(パレットファイルの読み込みを含む)。
+/// リプレイ(paint-web)も `new` エントリの引数からこれで状態を再構成する。
+pub fn build(a: &NewArgs) -> Result<Project> {
     let background = a.background.as_deref().map(Color::parse).transpose()?;
     let mut project = Project::new(a.width, a.height, background)?;
-    // パレットの読み込みに失敗したらファイルを作らない
     if let Some(path) = &a.palette {
         let entries = interchange::read_palette_file(Path::new(path))?;
         interchange::import_palette(&mut project, entries, true);
     }
+    Ok(project)
+}
+
+/// プロジェクトを新規作成してファイルへ保存し、生成したProjectと応答データを返す。
+/// 作り直す場合は既存の操作ログを `.1` へ退避する(作成に失敗したら何も動かさない)。
+pub fn create(file: &Path, a: NewArgs) -> Result<(Project, Value)> {
+    check_target(file, a.force)?;
+    let mut project = build(&a)?;
+    oplog::rotate_best_effort(file);
     project.save(file)?;
     let data = json!({
         "file": file.display().to_string(),
