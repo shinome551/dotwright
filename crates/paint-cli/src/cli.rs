@@ -39,6 +39,13 @@ pub enum Command {
     Fill(FillArgs),
     /// 不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)
     Outline(OutlineArgs),
+    /// 他の .paint の合成結果(または指定レイヤー)をアクティブレイヤーへコピーして貼る
+    Stamp(StampArgs),
+    /// 外部画像の取り込み
+    Import {
+        #[command(subcommand)]
+        cmd: ImportCmd,
+    },
     /// 矩形領域の操作(アクティブレイヤー対象)
     Region {
         #[command(subcommand)]
@@ -129,6 +136,10 @@ impl Command {
             ),
             Command::Fill(_) => "fill".into(),
             Command::Outline(_) => "outline".into(),
+            Command::Stamp(_) => "stamp".into(),
+            Command::Import { cmd } => match cmd {
+                ImportCmd::Png(_) => "import.png".into(),
+            },
             Command::Region { cmd } => format!(
                 "region.{}",
                 match cmd {
@@ -157,6 +168,8 @@ impl Command {
                     PaletteCmd::Remove(_) => "remove",
                     PaletteCmd::List => "list",
                     PaletteCmd::Mode(_) => "mode",
+                    PaletteCmd::Import(_) => "import",
+                    PaletteCmd::Export(_) => "export",
                 }
             ),
             Command::Undo(_) => "undo".into(),
@@ -228,6 +241,10 @@ impl Command {
             },
             Command::Fill(a) => v(a),
             Command::Outline(a) => v(a),
+            Command::Stamp(a) => v(a),
+            Command::Import {
+                cmd: ImportCmd::Png(a),
+            } => v(a),
             Command::Region { cmd } => match cmd {
                 RegionCmd::Copy(a) | RegionCmd::Move(a) => v(a),
                 RegionCmd::Mirror(a) => v(a),
@@ -249,6 +266,8 @@ impl Command {
                 PaletteCmd::Add(a) => v(a),
                 PaletteCmd::Remove(a) => v(a),
                 PaletteCmd::Mode(a) => v(a),
+                PaletteCmd::Import(a) => v(a),
+                PaletteCmd::Export(a) => v(a),
                 PaletteCmd::List => empty(),
             },
             Command::Undo(a) | Command::Redo(a) => v(a),
@@ -353,6 +372,16 @@ pub enum PaletteCmd {
     List,
     /// パレット制約モードの表示/変更
     Mode(PaletteModeArgs),
+    /// パレットファイル(.gpl / .hex / .paint)を取り込む(同名は更新、--replace で置換)
+    Import(PaletteImportArgs),
+    /// パレットをファイル(.gpl / .hex)へ書き出す
+    Export(PaletteExportArgs),
+}
+
+#[derive(Subcommand)]
+pub enum ImportCmd {
+    /// PNGを新規レイヤーとして取り込む(--quantize でパレットへ減色)
+    Png(ImportPngArgs),
 }
 
 #[derive(Subcommand)]

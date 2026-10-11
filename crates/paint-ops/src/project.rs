@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use paint_core::analyze::layer_infos;
+use paint_core::interchange;
 use paint_core::project::FORMAT_VERSION;
 use paint_core::{Color, PaintError, Project, Result};
 use serde_json::{json, Value};
@@ -19,12 +20,18 @@ pub fn create(file: &Path, a: NewArgs) -> Result<(Project, Value)> {
     }
     let background = a.background.as_deref().map(Color::parse).transpose()?;
     let mut project = Project::new(a.width, a.height, background)?;
+    // パレットの読み込みに失敗したらファイルを作らない
+    if let Some(path) = &a.palette {
+        let entries = interchange::read_palette_file(Path::new(path))?;
+        interchange::import_palette(&mut project, entries, true);
+    }
     project.save(file)?;
     let data = json!({
         "file": file.display().to_string(),
         "width": project.width,
         "height": project.height,
         "layers": ["background"],
+        "palette_size": project.palette.len(),
     });
     Ok((project, data))
 }

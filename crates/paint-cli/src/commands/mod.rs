@@ -5,7 +5,7 @@ use std::path::Path;
 
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, grid, render, Project, Result};
-use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region};
+use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use serde_json::{json, Value};
 
 use crate::cli::*;
@@ -49,6 +49,10 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         }),
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
         Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),
+        Command::Stamp(args) => mutate(file, |p, warnings| share::stamp(p, args, warnings)),
+        Command::Import {
+            cmd: ImportCmd::Png(args),
+        } => mutate(file, |p, warnings| share::import_png(p, args, warnings)),
         Command::Region { cmd } => match cmd {
             RegionCmd::List => read_only(file, |p| Ok(region::list(p))),
             // define / undefine は checkpoint save と同様の履歴外メタデータ操作
@@ -94,6 +98,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             PaletteCmd::Mode(args) => mutate_no_history(file, |p| palette::mode(p, args)),
             PaletteCmd::Add(args) => mutate(file, |p, _| palette::add(p, args)),
             PaletteCmd::Remove(args) => mutate(file, |p, _| palette::remove(p, args)),
+            PaletteCmd::Import(args) => mutate(file, |p, _| share::palette_import(p, args)),
+            PaletteCmd::Export(args) => read_only(file, |p| share::palette_export(p, args)),
         },
         Command::Undo(args) => mutate_no_history(file, |p| history::undo_redo(p, args.steps, true)),
         Command::Redo(args) => {

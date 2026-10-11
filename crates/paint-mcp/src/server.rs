@@ -15,7 +15,7 @@ use base64::Engine as _;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
-use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region};
+use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
@@ -296,6 +296,41 @@ impl PaintServer {
     #[tool(description = "レイヤーの不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)")]
     fn outline(&self, Parameters(a): Parameters<OutlineArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| ops_draw::outline(p, a, w))
+    }
+
+    #[tool(
+        description = "他の .paint の合成結果(またはlayer指定のレイヤー)をアクティブレイヤーへコピーして貼る(完全透明は貼らない)"
+    )]
+    fn stamp(&self, Parameters(a): Parameters<StampArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| share::stamp(p, a, w))
+    }
+
+    #[tool(
+        description = "PNGを新規レイヤーとして取り込む(quantizeでパレットへ減色。locked時は必須)"
+    )]
+    fn import_png(
+        &self,
+        Parameters(a): Parameters<ImportPngArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| share::import_png(p, a, w))
+    }
+
+    #[tool(
+        description = "パレットファイル(.gpl / .hex / .paint)を取り込む(同名は色を更新、replaceで置換)"
+    )]
+    fn palette_import(
+        &self,
+        Parameters(a): Parameters<PaletteImportArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| share::palette_import(p, a))
+    }
+
+    #[tool(description = "パレットをファイル(.gpl / .hex)へ書き出す")]
+    fn palette_export(
+        &self,
+        Parameters(a): Parameters<PaletteExportArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| share::palette_export(p, a).map(ok))
     }
 
     #[tool(description = "矩形領域を複製する(重なり安全)")]

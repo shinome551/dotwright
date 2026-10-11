@@ -14,5 +14,6 @@ pub mod observe;
 pub mod palette;
 pub mod project;
 pub mod region;
+pub mod share;
 
 mod util;

@@ -83,6 +83,10 @@ async fn full_workflow() {
         "draw_polygon",
         "draw_curve",
         "outline",
+        "stamp",
+        "import_png",
+        "palette_import",
+        "palette_export",
         "fill",
         "region_copy",
         "region_move",
@@ -684,6 +688,80 @@ async fn shape_primitives_over_mcp() {
         )
         .await,
         "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn palette_and_stamp_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpl = dir.path().join("p.gpl");
+    std::fs::write(&gpl, "GIMP Palette\n255 0 0 red\n").unwrap();
+    let part = dir.path().join("part.paint");
+    let client = spawn_server(&part).await;
+    let data = call_ok(
+        &client,
+        "new",
+        json!({ "width": 2, "height": 2, "palette": gpl.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["palette_size"], 1);
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 0, "y": 0, "color": "red" }),
+    )
+    .await;
+    let out = dir.path().join("out.hex");
+    let data = call_ok(
+        &client,
+        "palette_export",
+        json!({ "output": out.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["colors"], 1);
+    client.cancel().await.unwrap();
+
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    let data = call_ok(
+        &client,
+        "palette_import",
+        json!({ "from": out.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["added"], 1);
+    let data = call_ok(
+        &client,
+        "stamp",
+        json!({ "from": part.to_str().unwrap(), "x": 2, "y": 2 }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 1);
+    let png_path = dir.path().join("i.png");
+    let data = call_ok(
+        &client,
+        "export",
+        json!({ "output": png_path.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["width"], 4);
+    let data = call_ok(
+        &client,
+        "import_png",
+        json!({ "input": png_path.to_str().unwrap(), "layer": "ref", "x": -2, "y": -2 }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 1);
+    assert_eq!(
+        call_err(
+            &client,
+            "stamp",
+            json!({ "from": "nope.paint", "x": 0, "y": 0 })
+        )
+        .await,
+        "FILE_NOT_FOUND"
     );
     client.cancel().await.unwrap();
 }

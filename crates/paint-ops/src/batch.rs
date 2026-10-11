@@ -60,6 +60,9 @@ pub fn exec_op(
         "layer.merge" => crate::layer::merge(p, de(args)?),
         "palette.add" => crate::palette::add(p, de(args)?),
         "palette.remove" => crate::palette::remove(p, de(args)?),
+        "palette.import" => crate::share::palette_import(p, de(args)?),
+        "stamp" => crate::share::stamp(p, de(args)?, warnings),
+        "import.png" => crate::share::import_png(p, de(args)?, warnings),
         "frame.add" => crate::frame::add(p, de(args)?),
         "frame.select" => crate::frame::select(p, de(args)?),
         "frame.remove" => crate::frame::remove(p, de(args)?),
@@ -67,7 +70,7 @@ pub fn exec_op(
         "frame.duration" => crate::frame::duration(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / outline / region / layer / palette.add / palette.remove / frame / quantize)"
+             (only draw / fill / outline / stamp / import.png / region / layer / palette.add / palette.remove / palette.import / frame / quantize)"
         ))),
     }
 }

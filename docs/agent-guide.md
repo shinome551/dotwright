@@ -40,11 +40,12 @@
 ### canvas
 
 ```sh
-paint new --width 32 --height 32 [--background <color>] [--force]
+paint new --width 32 --height 32 [--background <color>] [--palette art/palettes/pawa.gpl] [--force]
 paint info
 ```
 
 - `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 1024x1024。
+  `--palette` は作成時に `palette import --replace` 相当を行う(読み込みに失敗したらファイルを作らない)。
 - `info`: サイズ・レイヤー一覧(タグ・説明含む)・パレット・履歴数・checkpoint名を返す。
 
 ### layer
@@ -198,6 +199,20 @@ paint preview --output preview.png [--region head] [--scale <n>] [--grid]
 - `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
 - `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
 
+### 部品の流用(stamp / import png)
+
+```sh
+paint stamp --from art/parts/badge.paint [--layer badge] [--frame 0] --x 0 --y 0 [--blend]
+paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize]
+```
+
+- `stamp` は他の `.paint` の合成結果(`--layer` 指定時はそのレイヤー。非表示でも可)をアクティブレイヤーへ貼る。
+  参照ではなく**コピー**(貼った後に部品を変えても追従しない。部品を更新したら再生成する)。
+  完全透明のピクセルは貼らない(貼り先を消さない)。`--blend` で半透明を合成。はみ出しはクリップ。
+- `import png` は PNG を新規レイヤー(最上層・アクティブ)として取り込む。RGB / インデックス / グレー / 16bit も可。
+  `--quantize` でパレット最近傍色へ減色する。palette `locked` では `--quantize` なしの取り込みは `PALETTE_VIOLATION`。
+- どちらも palette の制約(limited=警告 / locked=エラー)を貼り込む色に適用する。
+
 ### palette
 
 ```sh
@@ -206,7 +221,13 @@ paint palette remove --name skin
 paint palette list
 paint palette mode [--set free|limited|locked]   # 省略時は現在値を表示
 paint quantize [--region head] [--x --y --width --height]   # パレット最近傍色へ減色
+paint palette import --from art/palettes/pawa.gpl [--replace]   # .gpl / .hex / 他の .paint
+paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 ```
+
+- `palette import` は同名の色を更新し、未登録を末尾へ追加する(`--replace` で既存を捨てる)。undo 可能。
+  `.gpl` の名前なしの行と `.hex` の各行は `c<位置>` と命名する。ファイル内の重複名・`transparent`・`#` 始まりの名前はエラー。
+- `palette export` の `.gpl` は alpha を持てないため、半透明の登録色があるとエラー(`.hex` は `RRGGBBAA` で書ける)。
 
 登録後は描画コマンドの `--color skin` で参照できる。観察系(`analyze` の色分布・主要領域、
 `get pixel`)にはパレット一致色に `palette_name` と `palette_index`(登録順の位置)が付く。
@@ -239,7 +260,7 @@ paint batch ops.json
 ```
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
-  `layer.*` / `palette.add` / `palette.remove` / `quantize`。
+  `layer.*` / `palette.add` / `palette.remove` / `palette.import` / `quantize` / `stamp` / `import.png`。
 - **全操作成功時のみ保存**。途中で失敗するとファイルは一切変更されず、エラーメッセージに
   失敗した操作のインデックスとコマンド名が入る(`operation 3 (draw.pixel) failed: ...`)。
 - undo 履歴にはバッチ全体が**1エントリ**で乗る(`undo` 1回で全部戻る)。

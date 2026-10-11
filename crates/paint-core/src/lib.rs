@@ -7,6 +7,7 @@ pub mod error;
 pub mod frame;
 pub mod grid;
 pub mod history;
+pub mod interchange;
 pub mod oplog;
 pub mod palette;
 pub mod project;

@@ -59,7 +59,8 @@ paint export --output final.png --scale 8
 | draw | `draw pixel / line / rect / ellipse / polygon / curve`, `fill`, `outline` |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `analyze`, `diff`, `export`, `preview` |
-| palette | `palette add / remove / list / mode`, `quantize`(パレット最近傍減色) |
+| palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
+| 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |
 | frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
 | batch | `batch <script.json>`(一括実行・単一undoエントリ) |

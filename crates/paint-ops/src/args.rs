@@ -33,6 +33,10 @@ pub struct NewArgs {
     #[arg(long)]
     #[serde(default)]
     pub force: bool,
+    /// 作成時に取り込むパレットファイル(.gpl / .hex / .paint)
+    #[arg(long)]
+    #[serde(default)]
+    pub palette: Option<String>,
 }
 
 /// レイヤー・パレット・region・checkpointなど、名前1つだけを取る操作の引数。
@@ -564,4 +568,73 @@ pub struct FrameDurationArgs {
     #[arg(long)]
     #[serde(default)]
     pub index: Option<usize>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteImportArgs {
+    /// 取り込むパレットファイル(.gpl / .hex / .paint)
+    #[arg(long)]
+    pub from: String,
+    /// 既存のパレットを捨てて置き換える(省略時は同名を更新し未登録を追加)
+    #[arg(long)]
+    #[serde(default)]
+    pub replace: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteExportArgs {
+    /// 出力先(.gpl / .hex)
+    #[arg(long)]
+    pub output: String,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StampArgs {
+    /// 貼り付け元の .paint(参照ではなくコピーとして貼る)
+    #[arg(long)]
+    pub from: String,
+    /// 貼り付け元のレイヤー(省略時は可視レイヤーの合成結果。名指しなら非表示でも可)
+    #[arg(long)]
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 貼り付け元のフレーム番号(省略時はそのアクティブフレーム)
+    #[arg(long)]
+    #[serde(default)]
+    pub frame: Option<usize>,
+    /// 貼り付け先左上のX座標
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    /// 貼り付け先左上のY座標
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    /// 半透明ピクセルをalpha over合成する(省略時は不透明部を置換。完全透明は常に貼らない)
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPngArgs {
+    /// 取り込むPNGファイル
+    #[arg(long)]
+    pub input: String,
+    /// 作成するレイヤー名(既存名はエラー)
+    #[arg(long)]
+    pub layer: String,
+    /// 配置先左上のX座標(省略時は0)
+    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub x: i64,
+    /// 配置先左上のY座標(省略時は0)
+    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub y: i64,
+    /// 取り込み時にパレット最近傍色へ減色する(palette locked では必須)
+    #[arg(long)]
+    #[serde(default)]
+    pub quantize: bool,
 }
