@@ -7,11 +7,13 @@
 ## 基本ルール
 
 - 対象ファイルは `--file <path>`(既定 `./canvas.paint`)。全コマンド共通のグローバルオプション。
+- `--no-log`(または環境変数 `PAINT_NO_LOG=1`)で操作ログ `<file>.log.jsonl` を書かない(後述「操作ログ」)。
 - 座標は左上原点、x右方向・y下方向、`0 <= x < width`。
 - 色指定は `#RRGGBB` / `#RRGGBBAA`(`#`省略可)/ パレット登録名 / `transparent`。
 - 描画は既定で**置換**(アルファ合成なし)。`transparent` を描くと消去になる。`--blend` 指定時のみ alpha over 合成。
 - 描画・region系の対象は常に**アクティブレイヤー**(`layer add` / `layer select` で切替)。
 - 変更系コマンドは自動で undo 履歴(上限50)に乗る。失敗した操作はファイルを一切変更しない。
+  `layer select` / `frame select` は内容を変えないので履歴に乗らない(redo も消さない)。
 
 ### 応答フォーマット
 
@@ -56,6 +58,7 @@ paint layer add --name body [--index <n>]     # 透明レイヤー追加(既定�
 paint layer select --name body                # アクティブ切替
 paint layer list
 paint layer show --name body / paint layer hide --name body
+paint layer opacity --name shadow --opacity 128   # 不透明度 0-255(合成・export 時にアルファへ乗算)
 paint layer describe --name body --tag character_body --description "主人公の胴体"
 paint layer remove --name body                # 最後の1枚は削除不可
 paint layer merge --name body --into background   # 上を下へ合成して上を削除
@@ -63,6 +66,7 @@ paint layer merge --name body --into background   # 上を下へ合成して上�
 
 - `describe` は VLM 向けメタデータ。空文字 `--tag ""` でクリア。`info` / `analyze` / `layer list` に出る。
 - `merge` は `--name` が `--into` より上層である必要がある。上層の opacity は合成時に焼き込まれる。
+- `opacity` は undo 可能。GIF 出力ではアルファ 128 未満が透明、以上が不透明に二値化される。
 
 ### draw / fill(アクティブレイヤー対象)
 
@@ -151,6 +155,9 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 ```sh
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
 paint analyze [--layer body] [--region head] [--top-colors 16]
+    # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
+    #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
+    # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
 paint diff --from <checkpoint> [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
 paint preview --output preview.png [--region head] [--scale <n>] [--grid]
@@ -196,6 +203,10 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 }
 ```
 
+- 不透明な背景を塗った絵は bbox が全面・対称度が常に 1.0 になり情報が無い。`--background auto` か
+  `--exclude-layer <背景レイヤー>` で主題だけを集計する。指定時は応答に `background`
+  (`color` / `source` / `excluded_pixels`)/ `excluded_layers` が付く。背景色の除外は外周からの連結領域だけなので、
+  主題の内側にある同色(白背景に白目など)は残る。
 - 全透明なら `non_transparent_bbox` は `null`。色分布は透明を除き出現数降順で上位N件(既定16)。
 - `edges.outline_pixels` = 透明に接する不透明ピクセル数(シルエット輪郭)、
   `edges.color_boundary_pixels` = 異なる色に接する不透明ピクセル数(色境界、ディテール量の指標)。
@@ -281,7 +292,10 @@ paint batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [-
 ```
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
-  `layer.*` / `palette.add` / `palette.remove` / `palette.import` / `palette.mode` / `quantize` / `stamp` / `import.png`。
+  `layer.*`(`layer.list` を除く)/ `frame.*`(`frame.list` を除く)/ `palette.add` / `palette.remove` /
+  `palette.import` / `palette.mode` / `quantize` / `stamp` / `import.png`。
+- `layer.select` / `frame.select` は batch 内では後続操作の対象を切り替える。batch 全体の1エントリに含まれ、
+  undo で batch 前の選択に戻る。
 - `palette.mode` は単発では undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
 - `--create` は新規作成と実行を1回で行う。全操作が成功したときだけファイルを作る(既存ファイルは `--force` が必要で、
   失敗時は既存ファイルも操作ログも変えない)。成功時は `new` と同様に既存ログを `.1` へ退避し、作成直後の状態を
@@ -325,15 +339,22 @@ paint sheet export --output sheet.png                # 全フレーム横一列�
 paint sheet export --output sheet.png --columns 4    # 4列で折り返し(端数セルは透明)
 paint animate export --output anim.png               # APNG出力(duration_ms反映、既定は無限ループ)
 paint animate export --output anim.png --scale 8 --loops 3
+paint animate export --output anim.gif               # 拡張子 .gif ならGIF(--format apng|gif で明示も可)
 ```
 
-- フレーム操作は通常のundo履歴に乗る(`frame add` → `undo` で追加が取り消される)
+- フレーム操作は通常のundo履歴に乗る(`frame add` → `undo` で追加が取り消される)。`frame select` だけは履歴外
+- GIF は全フレーム合わせて255色まで(超過は減色せず `INVALID_ARGUMENT`。`quantize` で減らすか APNG を使う)。
+  透明は二値(アルファ128未満が透明)、表示時間は10ms単位で最小20ms。半透明の二値化や時間の丸めが起きると
+  応答の `warnings` に出る。応答の `color_count` は使用色数
 - checkpoint は全フレームを保存・復元する。diff は「双方のアクティブフレーム」の合成結果を比較する
 
 ### 操作ログ(log)
 
 全コマンド(観察系・失敗した操作・MCPツール呼び出し含む)は自動で
 `<プロジェクトファイル>.log.jsonl` へ1行1操作のJSONLとして追記される。設定は不要。
+`--no-log`(CLI / `paint-mcp` 共通)か環境変数 `PAINT_NO_LOG=1` で記録しない(`0` / `false` / 空は無効化しない)。
+無効中に変更系操作をすると、既存のログは `<file>.log.jsonl.1` へ退避される(記録されない変更の後で古いログが
+実状態の履歴として再生されるのを防ぐ)。ログを再開すると、その時点の状態をリプレイ起点として新しく記録し直す。
 
 ```sh
 paint log analyze                                # コマンド頻度と頻出操作シーケンスを集計

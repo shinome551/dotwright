@@ -29,7 +29,7 @@ pub enum StepKind {
     New,
     /// exec_op対象の変更系(undo履歴に乗る)
     Mutate,
-    /// region.define / undefine / palette.mode(履歴に乗らない変更)
+    /// region.define / undefine / palette.mode / layer・frame select(履歴に乗らない変更)
     Meta,
     /// undo / redo / checkpoint.save / checkpoint.restore
     HistoryOp,
@@ -80,6 +80,7 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "layer.select",
     "layer.show",
     "layer.hide",
+    "layer.opacity",
     "layer.describe",
     "layer.remove",
     "layer.merge",
@@ -103,7 +104,9 @@ fn classify(entry: &LogEntry) -> StepKind {
         oplog::SEED_COMMAND => StepKind::Seed,
         "new" => StepKind::New,
         "batch" => StepKind::BatchParent,
-        "region.define" | "region.undefine" | "palette.mode" => StepKind::Meta,
+        "region.define" | "region.undefine" | "palette.mode" | "layer.select" | "frame.select" => {
+            StepKind::Meta
+        }
         "undo" | "redo" | "checkpoint.save" | "checkpoint.restore" => StepKind::HistoryOp,
         c if EXEC_OP_COMMANDS.contains(&c) => StepKind::Mutate,
         _ => StepKind::Observe,
@@ -556,13 +559,16 @@ mod tests {
         let cache = cache_from(vec![
             entry("cli", "new", serde_json::json!({"width": 2, "height": 2})),
             draw_pixel(0, 0, "#ff0000"),
+            // 選択は履歴外なので、直後の undo は描画を取り消す
+            entry("cli", "layer.select", serde_json::json!({"name": "background"})),
             entry("cli", "undo", serde_json::json!({"steps": 1})),
             entry("cli", "redo", serde_json::json!({"steps": 1})),
         ]);
         assert!(cache.steps.iter().all(|s| s.replayable));
-        assert!(paint_core::render::composite(&cache.state_at(2).unwrap())[0].is_transparent());
+        assert_eq!(cache.steps[2].kind, StepKind::Meta);
+        assert!(paint_core::render::composite(&cache.state_at(3).unwrap())[0].is_transparent());
         assert_eq!(
-            paint_core::render::composite(&cache.state_at(3).unwrap())[0],
+            paint_core::render::composite(&cache.state_at(4).unwrap())[0],
             Color::rgba(255, 0, 0, 255)
         );
     }

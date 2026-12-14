@@ -1225,15 +1225,35 @@ fn frame_workflow_with_sheet_and_apng() {
     assert_eq!((w, h), (2, 1));
     assert_eq!(pixels[0], [255, 0, 0, 255]);
 
-    // frame select して get pixel がフレームを追従する
-    ok(&file, &["frame", "select", "--index", "0"]);
+    // frame select して get pixel がフレームを追従する。選択の切替は undo 履歴に乗らない
+    let depth = ok(&file, &["info"])["history"]["undo_depth"].clone();
+    assert_eq!(depth, 3);
+    let data = ok(&file, &["frame", "select", "--index", "0"]);
+    assert!(data.get("undo_depth").is_none(), "{data}");
+    ok(&file, &["layer", "select", "--name", "background"]);
+    assert_eq!(ok(&file, &["info"])["history"]["undo_depth"], depth);
     let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
     assert_eq!(data["color"], "#ff0000ff");
 
-    // undo で frame select → 描画 → frame add の順に巻き戻る
-    ok(&file, &["undo", "--steps", "3"]);
+    // undo 2回で 2枚目への描画 → frame add が巻き戻り、最初の描画は残る
+    let data = ok(&file, &["undo", "--steps", "2"]);
+    assert_eq!(data["steps_applied"], 2);
     let data = ok(&file, &["frame", "list"]);
     assert_eq!(data["frames"].as_array().unwrap().len(), 1);
+    let data = ok(&file, &["get", "pixel", "--x", "0", "--y", "0"]);
+    assert_eq!(data["color"], "#ff0000ff");
+    // undo 後の select は redo 履歴を消さない
+    ok(&file, &["layer", "select", "--name", "background"]);
+    let data = ok(&file, &["redo", "--steps", "2"]);
+    assert_eq!(data["steps_applied"], 2);
+    assert_eq!(
+        ok(&file, &["frame", "list"])["frames"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    ok(&file, &["undo", "--steps", "2"]);
 
     // エラー系: 最後の1枚は削除不可、範囲外 index
     assert_eq!(

@@ -19,11 +19,17 @@ struct Cli {
     /// 操作対象のプロジェクトファイル(存在しない場合は 'new' ツールで作成する)
     #[arg(long, default_value = "./canvas.paint")]
     file: PathBuf,
+    /// 操作ログ(<file>.log.jsonl)へ記録しない。環境変数 PAINT_NO_LOG=1 でも同じ
+    #[arg(long)]
+    no_log: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    if cli.no_log {
+        paint_core::oplog::disable();
+    }
     let service = PaintServer::new(cli.file).serve(stdio()).await?;
     service.waiting().await?;
     Ok(())

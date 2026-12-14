@@ -12,6 +12,7 @@ flate2 = { workspace = true }
 base64 = { workspace = true }
 png = { workspace = true }
 thiserror = { workspace = true }
+gif = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

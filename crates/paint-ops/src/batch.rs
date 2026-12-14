@@ -57,6 +57,7 @@ pub fn exec_op(
         "layer.select" => crate::layer::select(p, de(args)?),
         "layer.show" => crate::layer::set_visible(p, de(args)?, true),
         "layer.hide" => crate::layer::set_visible(p, de(args)?, false),
+        "layer.opacity" => crate::layer::set_opacity(p, de(args)?),
         "layer.describe" => crate::layer::describe(p, de(args)?),
         "layer.remove" => crate::layer::remove(p, de(args)?),
         "layer.merge" => crate::layer::merge(p, de(args)?),

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -393,6 +394,134 @@ pub fn animate_export_png(
     }
     std::fs::write(path, out)?;
     Ok((w, h))
+}
+
+/// GIF の透明判定しきい値: これ未満のアルファは透明、以上は不透明として RGB を使う。
+pub const GIF_ALPHA_THRESHOLD: u8 = 128;
+
+/// GIF 出力の結果。
+#[derive(Debug, Clone, Serialize)]
+pub struct GifExportInfo {
+    pub width: u32,
+    pub height: u32,
+    /// グローバルパレットの不透明色数(透明用の1色を除く)
+    pub color_count: usize,
+    /// GIF の制約で見た目が APNG と変わる点(半透明の二値化・表示時間の丸め)
+    pub warnings: Vec<String>,
+}
+
+/// 全フレームをアニメーションGIFへ出力する。ドット絵の色を保つため減色はせず、
+/// 全フレームの不透明色が255色を超える場合はエラーにする(index 0 は透明用)。
+/// loops は APNG と同じく総再生回数(0=無限)。
+pub fn animate_export_gif(
+    project: &Project,
+    path: &Path,
+    scale: Option<u32>,
+    loops: u32,
+) -> Result<GifExportInfo> {
+    let scale = validate_scale(project.width, project.height, scale.unwrap_or(1))?;
+    let (w, h) = (project.width * scale, project.height * scale);
+    let (gw, gh) = match (u16::try_from(w), u16::try_from(h)) {
+        (Ok(gw), Ok(gh)) => (gw, gh),
+        _ => return Err(PaintError::invalid_argument("gif size exceeds 65535 px")),
+    };
+    let repeat = match loops {
+        0 => Some(gif::Repeat::Infinite),
+        1 => None, // ループ拡張なし = 1回再生
+        // NETSCAPE 拡張の値は「追加の繰り返し回数」
+        n => Some(gif::Repeat::Finite(u16::try_from(n - 1).map_err(|_| {
+            PaintError::invalid_argument("gif loops must be at most 65536")
+        })?)),
+    };
+
+    let composed: Vec<Vec<Color>> = project
+        .frames
+        .iter()
+        .map(|f| composite_layers(&f.layers, project.width, project.height))
+        .collect();
+    let mut warnings = Vec::new();
+    if composed.iter().flatten().any(|p| p.a > 0 && p.a < 255) {
+        warnings.push(format!(
+            "semi-transparent pixels were thresholded at alpha {GIF_ALPHA_THRESHOLD} \
+             (GIF has 1-bit transparency)"
+        ));
+    }
+    // 出現順に色を登録して決定的なパレットにする
+    let mut index_of: HashMap<[u8; 3], u8> = HashMap::new();
+    let mut palette = vec![0u8, 0, 0];
+    let mut color_count = 0usize;
+    for p in composed.iter().flatten() {
+        if p.a < GIF_ALPHA_THRESHOLD || index_of.contains_key(&[p.r, p.g, p.b]) {
+            continue;
+        }
+        color_count += 1;
+        if color_count <= 255 {
+            index_of.insert([p.r, p.g, p.b], color_count as u8);
+            palette.extend_from_slice(&[p.r, p.g, p.b]);
+        } else {
+            // 超過分も数えて報告するため、登録はせず重複判定用にだけ入れる
+            index_of.insert([p.r, p.g, p.b], 0);
+        }
+    }
+    if color_count > 255 {
+        return Err(PaintError::invalid_argument(format!(
+            "gif supports at most 255 opaque colors, but the frames use {color_count} \
+             (reduce colors with quantize, or export as apng)"
+        )));
+    }
+
+    let gif_err =
+        |e: gif::EncodingError| PaintError::invalid_argument(format!("gif encode failed: {e}"));
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, gw, gh, &palette).map_err(gif_err)?;
+        if let Some(repeat) = repeat {
+            encoder.set_repeat(repeat).map_err(gif_err)?;
+        }
+        for (i, (frame, pixels)) in project.frames.iter().zip(&composed).enumerate() {
+            let scaled = scale_pixels(pixels, project.width, project.height, scale);
+            let buffer: Vec<u8> = scaled
+                .iter()
+                .map(|p| {
+                    if p.a < GIF_ALPHA_THRESHOLD {
+                        0
+                    } else {
+                        index_of[&[p.r, p.g, p.b]]
+                    }
+                })
+                .collect();
+            // GIF の表示時間は 1/100 秒単位。2 未満は多くのビューアが 100ms に引き延ばす
+            let centis = ((frame.duration_ms + 5) / 10).max(2);
+            if centis * 10 != frame.duration_ms {
+                warnings.push(format!(
+                    "frame {} duration {}ms was rounded to {}ms (GIF uses 10ms units, minimum 20ms)",
+                    i,
+                    frame.duration_ms,
+                    centis * 10
+                ));
+            }
+            let gif_frame = gif::Frame {
+                width: gw,
+                height: gh,
+                delay: centis as u16,
+                dispose: gif::DisposalMethod::Background,
+                transparent: Some(0),
+                buffer: std::borrow::Cow::Owned(buffer),
+                ..Default::default()
+            };
+            encoder.write_frame(&gif_frame).map_err(gif_err)?;
+        }
+    }
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, out)?;
+    Ok(GifExportInfo {
+        width: w,
+        height: h,
+        color_count,
+        warnings,
+    })
 }
 
 /// PNG を出力する全コマンド(export / preview / diff)共通の scale 検証。
