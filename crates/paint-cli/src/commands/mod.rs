@@ -7,7 +7,9 @@ use std::path::Path;
 
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project, Result};
-use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
+use paint_ops::{
+    batch, draw as ops_draw, frame, history, layer, observe, palette, pixelmap, region, share,
+};
 use serde_json::{json, Value};
 
 use crate::cli::*;
@@ -52,6 +54,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             DrawCmd::Curve(args) => ops_draw::curve(p, args, warnings),
             DrawCmd::Text(args) => ops_draw::text(p, args, warnings),
             DrawCmd::Gradient(args) => ops_draw::gradient(p, args, warnings),
+            DrawCmd::Grid(args) => pixelmap::draw_grid(p, args, warnings),
         }),
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
         Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),
@@ -67,9 +70,10 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             }
             cmd => mutate(file, |p, warnings| cmd_region(p, cmd, warnings)),
         },
-        Command::Get {
-            cmd: GetCmd::Pixel(args),
-        } => read_only(file, |p| observe::get_pixel(p, args)),
+        Command::Get { cmd } => match cmd {
+            GetCmd::Pixel(args) => read_only(file, |p| observe::get_pixel(p, args)),
+            GetCmd::Grid(args) => read_only(file, |p| pixelmap::get_grid(p, args)),
+        },
         Command::Analyze(args) => read_only(file, |p| observe::analyze(p, args)),
         Command::Diff(args) => read_only(file, |p| cmd_diff(p, args)),
         Command::Export(args) => read_only(file, |p| {

@@ -832,6 +832,37 @@ async fn text_gradient_and_preview_background_over_mcp() {
 }
 
 #[tokio::test]
+async fn pixel_grid_round_trip_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 4, "height": 2 })).await;
+    let data = call_ok(
+        &client,
+        "draw_grid",
+        json!({ "x": 0, "y": 0, "map": "#..#\n.##.", "legend": { "#": "#ff0000", ".": null } }),
+    )
+    .await;
+    assert_eq!(data["changed_pixels"], 4);
+    let data = call_ok(&client, "get_grid", json!({ "legend": { "R": "#ff0000" } })).await;
+    assert_eq!(data["rows"], json!(["R..R", ".RR."]));
+    assert_eq!(
+        data["legend"],
+        json!({ "R": "#ff0000ff", ".": "transparent" })
+    );
+    assert_eq!(
+        call_err(
+            &client,
+            "draw_grid",
+            json!({ "x": 0, "y": 0, "map": "?", "legend": {} })
+        )
+        .await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn compact_outputs_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("canvas.paint");

@@ -67,6 +67,7 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "draw.curve",
     "draw.text",
     "draw.gradient",
+    "draw.grid",
     "outline",
     "fill",
     "region.copy",

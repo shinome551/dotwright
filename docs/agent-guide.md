@@ -85,6 +85,7 @@ paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--ax
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
+paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
@@ -111,6 +112,12 @@ paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirro
 - `gradient` は矩形を置換で塗る。`--axis v`(既定)は上が from、`h` は左が from。既定は RGBA の線形補間で、
   中間色を作るので palette `locked` では `PALETTE_VIOLATION`(`limited` は警告)。`--dither bayer4` は 4x4 Bayer 行列で
   from / to の2色だけを並べて濃度を表す(locked でも使える。模様はキャンバス絶対座標で揃う)。
+- `draw grid` は1文字=1ピクセル。行は改行(シェルでは2文字の `\n` でも可)で区切り、`--legend` は文字→色の JSON
+  (パレット名 / `#RRGGBB(AA)` / `transparent`、`null` は描かない)。凡例に無い空白は描かない。それ以外の未定義文字は
+  何も描かずに `INVALID_ARGUMENT`(行・列の位置付き)。キャンバス外はクリップ。undo は1回で全体が戻る。
+  batch / MCP では `legend` に JSON オブジェクトをそのまま渡す。口・目・装飾など `draw pixel` の列挙になる細部向け。
+  `--mirror-x` / `--mirror-y` で片側だけ書いたグリッドを対称にできる(写るのは描いた・消したピクセルだけで、空白と `null` の位置の下地は
+  反対側でもそのまま残る)。
 - `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
   外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。
 
@@ -165,6 +172,8 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 
 ```sh
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
+paint get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}'] [--hex]
+    # 領域を文字グリッドで返す(省略時はキャンバス全体。最大16384セル)
 paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
     # --fields: 応答を指定フィールドだけに絞る(カンマ区切り・繰り返し可。未知の名前は有効な名前付きで INVALID_ARGUMENT)
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
@@ -187,6 +196,13 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   `--files` は `*` / `?` を含むパターン可で、パターンごとに名前順・パターンの指定順に並ぶ(一致なしは `INVALID_ARGUMENT`)。
   セルは最大の幅・高さに揃え、各画像はセル左上に置く。`--with-1x` で拡大行の下に等倍の行を添える。
   `--file` のプロジェクトは読まず、操作ログにも記録しない。
+
+`get grid` の data は `rows`(1行1文字列)、`legend`(文字→色。そのまま `draw grid --legend` に渡せる)、
+`colors`(文字ごとの色・`palette_name`・出現数)と、対象の `x` / `y` / `width` / `height`。透明は `.`、
+それ以外は出現数の多い色から、パレット名の頭文字(空いていれば)か記号・英数字を割り当てる。`--legend` で文字を固定できる。
+`rows` を改行で連結した文字列と `legend` を `draw grid` に渡すと同じ絵が再現される。
+`legend` はパレットにある色をパレット名で書くので、パレットの無い別のキャンバスへ移すときは `--hex`
+(色を `#RRGGBBAA` で書く。文字の割り当てと `rows` は変わらない)で書き出す。
 
 `analyze` の data(画像を見ずに状態を把握するための構造化情報):
 
@@ -434,6 +450,7 @@ paint layer merge --name effects --into body
 - 各操作後の `changed_pixels` を必ず確認する。0 は「効いていない」シグナル。
 - 大きな編集の前には必ず `checkpoint save`。undo は50回で最古から消える。
 - 座標に迷ったら `analyze` の `non_transparent_bbox` と `get pixel` で確かめてから描く。
+  領域のピクセル配置をまとめて確かめるなら `get grid`(`get pixel` を何度も呼ぶより速く、テキストで比較できる)。
 - パーツ単位で作業するなら最初に `region define` で名前付きbboxを登録し、
   以後の編集・確認(`--region`)を名前参照にすると座標ミスが減る。移動したら再登録を忘れずに。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。

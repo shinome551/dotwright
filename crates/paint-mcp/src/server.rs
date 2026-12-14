@@ -15,7 +15,9 @@ use base64::Engine as _;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
-use paint_ops::{batch, draw as ops_draw, frame, history, layer, observe, palette, region, share};
+use paint_ops::{
+    batch, draw as ops_draw, frame, history, layer, observe, palette, pixelmap, region, share,
+};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
@@ -325,6 +327,16 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::gradient(p, a, w))
     }
 
+    #[tool(
+        description = "文字グリッド(1文字=1ピクセル、行は改行区切り)と凡例(文字→色、null は描かない)で一括描画する。凡例に無い空白は描かない。get_grid の rows / legend をそのまま渡すと同じ絵になる"
+    )]
+    fn draw_grid(
+        &self,
+        Parameters(a): Parameters<DrawGridArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| pixelmap::draw_grid(p, a, w))
+    }
+
     #[tool(description = "レイヤーの不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)")]
     fn outline(&self, Parameters(a): Parameters<OutlineArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| ops_draw::outline(p, a, w))
@@ -455,6 +467,16 @@ impl PaintServer {
         Parameters(a): Parameters<GetPixelArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.read(|p| Ok(ok(observe::get_pixel(p, a)?)))
+    }
+
+    #[tool(
+        description = "領域(省略時はキャンバス全体、最大16384セル)を文字グリッド(rows)と凡例(legend: 文字→色)で返す。透明は '.'、他の色は出現数順に文字を割り当てる(legend で文字を指定可)。hex=true で凡例の色をパレット名ではなく #RRGGBBAA で返す(別キャンバスへ移すとき)。layer省略時は合成結果"
+    )]
+    fn get_grid(
+        &self,
+        Parameters(a): Parameters<GetGridArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(pixelmap::get_grid(p, a)?)))
     }
 
     #[tool(
