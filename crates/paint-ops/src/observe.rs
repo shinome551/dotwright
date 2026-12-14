@@ -31,7 +31,21 @@ pub fn get_pixel(p: &Project, a: GetPixelArgs) -> Result<Value> {
 }
 
 pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
-    let data = analyze::analyze(p, a.layer.as_deref(), a.top_colors, a.region.as_deref())?;
+    let background = match a.background.as_deref() {
+        None => None,
+        Some("auto") => Some(analyze::BackgroundSpec::Auto),
+        Some(spec) => Some(analyze::BackgroundSpec::Color(p.resolve_color(spec)?)),
+    };
+    let data = analyze::analyze_with(
+        p,
+        &analyze::AnalyzeOptions {
+            layer: a.layer.as_deref(),
+            top_colors: a.top_colors,
+            region: a.region.as_deref(),
+            exclude_layers: &a.exclude_layer,
+            background,
+        },
+    )?;
     Ok(serde_json::to_value(data).expect("serializable"))
 }
 
@@ -93,4 +107,50 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
         data["background"] = json!(bg.to_hex());
     }
     Ok((pixels, w, h, data))
+}
+
+/// animate export(CLI / MCP 共通)。形式の省略時は出力先の拡張子 `.gif` なら GIF、それ以外は APNG。
+pub fn animate_export(
+    p: &Project,
+    output: &std::path::Path,
+    scale: Option<u32>,
+    loops: u32,
+    format: Option<crate::args::AnimateFormat>,
+) -> Result<Value> {
+    use crate::args::AnimateFormat;
+    let format = format.unwrap_or_else(|| {
+        let is_gif = output
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        if is_gif {
+            AnimateFormat::Gif
+        } else {
+            AnimateFormat::Apng
+        }
+    });
+    let mut data = json!({
+        "output": output.display().to_string(),
+        "scale": scale.unwrap_or(1),
+        "frame_count": p.frames.len(),
+        "loops": loops,
+    });
+    match format {
+        AnimateFormat::Apng => {
+            let (w, h) = render::animate_export_png(p, output, scale, loops)?;
+            data["format"] = json!("apng");
+            data["width"] = json!(w);
+            data["height"] = json!(h);
+        }
+        AnimateFormat::Gif => {
+            let info = render::animate_export_gif(p, output, scale, loops)?;
+            data["format"] = json!("gif");
+            data["width"] = json!(info.width);
+            data["height"] = json!(info.height);
+            data["color_count"] = json!(info.color_count);
+            if !info.warnings.is_empty() {
+                data["warnings"] = json!(info.warnings);
+            }
+        }
+    }
+    Ok(data)
 }

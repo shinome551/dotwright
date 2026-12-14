@@ -85,6 +85,26 @@ fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// 操作ログを無効化する環境変数。空・`0`・`false` 以外の値で無効になる。
+pub const NO_LOG_ENV: &str = "PAINT_NO_LOG";
+
+static DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// このプロセスでの自動ログ記録を止める(CLI / MCP の `--no-log`)。
+pub fn disable() {
+    DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 自動ログ記録(操作の追記・シード)が有効か。`--no-log` か `PAINT_NO_LOG` で無効。
+/// 明示的な `log seed` と、旧ログの退避(作り直し時・無効中の変更系操作時)はこの設定に関係なく行う。
+pub fn enabled() -> bool {
+    if DISABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    !std::env::var(NO_LOG_ENV)
+        .is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false"))
+}
+
 /// プロジェクトファイルに対応するログファイルのパス(`canvas.paint` → `canvas.paint.log.jsonl`)。
 pub fn log_path(project_file: &Path) -> PathBuf {
     let mut name = project_file
@@ -104,7 +124,10 @@ pub fn rotate_best_effort(project_file: &Path) {
     let mut backup = path.clone().into_os_string();
     backup.push(".1");
     if let Err(e) = std::fs::rename(&path, &backup) {
-        eprintln!("warning: cannot rotate operation log {}: {e}", path.display());
+        eprintln!(
+            "warning: cannot rotate operation log {}: {e}",
+            path.display()
+        );
     }
 }
 
@@ -135,9 +158,10 @@ pub fn seed_entry(source: &str, project: &Project) -> Result<LogEntry> {
 
 /// `log.seed` エントリから Project を復元する。
 pub fn decode_seed(entry: &LogEntry) -> Result<Project> {
-    let state = entry.state.as_deref().ok_or_else(|| {
-        PaintError::invalid_format("log.seed entry has no state field")
-    })?;
+    let state = entry
+        .state
+        .as_deref()
+        .ok_or_else(|| PaintError::invalid_format("log.seed entry has no state field"))?;
     let raw = pixel_codec::decompress_b64(state)
         .map_err(|e| PaintError::invalid_format(format!("invalid seed state: {e}")))?;
     serde_json::from_slice(&raw)
@@ -146,8 +170,14 @@ pub fn decode_seed(entry: &LogEntry) -> Result<Project> {
 
 /// ログファイルが未作成の場合のみシードを書き込む。既存 `.paint` への初回操作で
 /// リプレイ起点を確保する(`new` から始まるログはシード不要)。失敗は警告のみ。
+/// 変更系操作の前に呼ぶ。ログ無効時は既存ログを `.1` へ退避する: 記録されない変更の後で
+/// 古いログが実状態の履歴として再生されるのを防ぎ、再開時は新しいシードから始める。
 pub fn ensure_seed_best_effort(project_file: &Path, source: &str, project: &Project) {
     let path = log_path(project_file);
+    if !enabled() {
+        rotate_best_effort(project_file);
+        return;
+    }
     if path.exists() {
         return;
     }
@@ -174,6 +204,9 @@ pub fn append(path: &Path, entry: &LogEntry) -> std::io::Result<()> {
 
 /// ログ書き込みは操作の成否に影響させない。失敗はstderrへの警告のみ。
 pub fn append_best_effort(project_file: &Path, entry: &LogEntry) {
+    if !enabled() {
+        return;
+    }
     let path = log_path(project_file);
     if let Err(e) = append(&path, entry) {
         eprintln!(

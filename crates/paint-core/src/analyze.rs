@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::color::Color;
-use crate::error::Result;
+use crate::error::{PaintError, Result};
 use crate::palette;
 use crate::project::Project;
 use crate::region::NamedRegion;
@@ -85,6 +85,12 @@ pub struct AnalyzeData {
     /// 分析対象を絞った名前付きregion(--region 指定時のみ)。座標は絶対座標。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<NamedRegion>,
+    /// 合成から外したレイヤー(--exclude-layer 指定時のみ)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded_layers: Vec<String>,
+    /// 透明扱いにした背景(--background 指定時のみ)。以降の統計はこれを除いた値
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundInfo>,
     /// 分析対象はアクティブフレーム(のレイヤー/合成結果)
     pub active_frame: usize,
     pub frame_count: usize,
@@ -303,6 +309,86 @@ pub fn dominant_regions(pixels: &[Color], width: u32, top: usize) -> (Vec<Domina
     (regions, total)
 }
 
+/// 背景とみなす色の指定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundSpec {
+    /// 四隅のうち3つ以上が同じ不透明色ならその色
+    Auto,
+    Color(Color),
+}
+
+/// analyze の対象指定。
+#[derive(Debug, Clone, Default)]
+pub struct AnalyzeOptions<'a> {
+    /// 単一レイヤーを分析する(省略時は可視レイヤーの合成結果)
+    pub layer: Option<&'a str>,
+    pub top_colors: usize,
+    pub region: Option<&'a str>,
+    /// 合成から外すレイヤー(layer 指定時は使えない)
+    pub exclude_layers: &'a [String],
+    /// 画像の外周に接する背景色の連結領域を透明として扱う
+    pub background: Option<BackgroundSpec>,
+}
+
+/// 背景除外の結果。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct BackgroundInfo {
+    pub color: Color,
+    /// "auto"(四隅から検出)または "explicit"
+    pub source: &'static str,
+    /// 透明扱いにしたピクセル数(region 指定前のキャンバス全体で数える)
+    pub excluded_pixels: u64,
+}
+
+/// 四隅のうち3つ以上が同じ不透明色ならその色を返す。
+fn detect_corner_background(pixels: &[Color], width: u32, height: u32) -> Option<Color> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let (w, h) = (width as usize, height as usize);
+    let corners = [0, w - 1, (h - 1) * w, (h - 1) * w + w - 1].map(|i| pixels[i]);
+    corners
+        .iter()
+        .filter(|c| !c.is_transparent())
+        .find(|c| corners.iter().filter(|d| d == c).count() >= 3)
+        .copied()
+}
+
+/// 外周に接する `bg` 色の4連結領域を透明にし、置換したピクセル数を返す。
+/// 主題の内側にある同色ピクセル(白背景に白目など)は残す。
+fn clear_border_background(pixels: &mut [Color], width: u32, height: u32, bg: Color) -> u64 {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || bg.is_transparent() {
+        return 0;
+    }
+    let mut stack: Vec<usize> = (0..w)
+        .flat_map(|x| [x, (h - 1) * w + x])
+        .chain((0..h).flat_map(|y| [y * w, y * w + w - 1]))
+        .collect();
+    let mut cleared = 0u64;
+    while let Some(i) = stack.pop() {
+        if pixels[i] != bg {
+            continue;
+        }
+        pixels[i] = Color::TRANSPARENT;
+        cleared += 1;
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            stack.push(i - 1);
+        }
+        if x + 1 < w {
+            stack.push(i + 1);
+        }
+        if y > 0 {
+            stack.push(i - w);
+        }
+        if y + 1 < h {
+            stack.push(i + w);
+        }
+    }
+    cleared
+}
+
 /// `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を分析する。
 /// `region` 指定時は名前付きregionの矩形内だけを分析する(bboxは絶対座標で返す)。
 pub fn analyze(
@@ -311,16 +397,77 @@ pub fn analyze(
     top_colors: usize,
     region: Option<&str>,
 ) -> Result<AnalyzeData> {
+    analyze_with(
+        project,
+        &AnalyzeOptions {
+            layer,
+            top_colors,
+            region,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeData> {
+    let (layer, top_colors, region) = (opts.layer, opts.top_colors, opts.region);
     let named = region
         .map(|n| project.named_region(n))
         .transpose()?
         .cloned();
-    let (target, pixels) = match layer {
+    if layer.is_some() && !opts.exclude_layers.is_empty() {
+        return Err(PaintError::invalid_argument(
+            "exclude-layer cannot be combined with layer",
+        ));
+    }
+    for name in opts.exclude_layers {
+        project.layer_by_name(name)?;
+    }
+    let (target, mut pixels) = match layer {
         Some(name) => (
             name.to_string(),
             project.layer_by_name(name)?.pixels.clone(),
         ),
-        None => ("composite".to_string(), render::composite(project)),
+        None if opts.exclude_layers.is_empty() => {
+            ("composite".to_string(), render::composite(project))
+        }
+        None => {
+            let kept: Vec<_> = project
+                .layers
+                .iter()
+                .filter(|l| !opts.exclude_layers.contains(&l.name))
+                .cloned()
+                .collect();
+            (
+                "composite".to_string(),
+                render::composite_layers(&kept, project.width, project.height),
+            )
+        }
+    };
+    let background = match opts.background {
+        None => None,
+        Some(spec) => {
+            let (color, source) = match spec {
+                BackgroundSpec::Color(c) => (c, "explicit"),
+                BackgroundSpec::Auto => (
+                    detect_corner_background(&pixels, project.width, project.height).ok_or_else(
+                        || {
+                            PaintError::invalid_argument(
+                                "cannot detect background: fewer than 3 corners share an opaque \
+                                 color (specify --background <color>)",
+                            )
+                        },
+                    )?,
+                    "auto",
+                ),
+            };
+            let excluded_pixels =
+                clear_border_background(&mut pixels, project.width, project.height, color);
+            Some(BackgroundInfo {
+                color,
+                source,
+                excluded_pixels,
+            })
+        }
     };
     // region 内に切り抜き。bbox 計算用の幅と絶対座標へのオフセットも region 基準にする。
     let (pixels, bbox_width, off_x, off_y) = match &named {
@@ -375,6 +522,8 @@ pub fn analyze(
         },
         target,
         region: named,
+        excluded_layers: opts.exclude_layers.to_vec(),
+        background,
         active_frame: project.active_frame_index(),
         frame_count: project.frames.len(),
         active_layer: project.active_layer_ref().name.clone(),

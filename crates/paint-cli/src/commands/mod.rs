@@ -39,6 +39,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         Command::Info => read_only(file, |p| Ok(paint_ops::project::info(p, file))),
         Command::Layer { cmd } => match cmd {
             LayerCmd::List => read_only(file, |p| Ok(layer::list(p))),
+            // 選択の切替は内容を変えないので undo 履歴に乗せない(redo も消さない)
+            LayerCmd::Select(args) => mutate_no_history(file, |p| layer::select(p, args)),
             cmd => mutate(file, |p, _| cmd_layer(p, cmd)),
         },
         Command::Draw { cmd } => mutate(file, |p, warnings| match cmd {
@@ -116,6 +118,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         },
         Command::Frame { cmd } => match cmd {
             FrameCmd::List => read_only(file, |p| Ok(frame::list(p))),
+            FrameCmd::Select(args) => mutate_no_history(file, |p| frame::select(p, args)),
             cmd => mutate(file, |p, _| cmd_frame(p, cmd)),
         },
         Command::Sheet {
@@ -129,14 +132,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         Command::Animate {
             cmd: AnimateCmd::Export(args),
         } => read_only(file, |p| {
-            let (w, h) = render::animate_export_png(p, &args.output, args.scale, args.loops)?;
-            Ok(json!({
-                "output": args.output.display().to_string(),
-                "width": w, "height": h,
-                "scale": args.scale.unwrap_or(1),
-                "frame_count": p.frames.len(),
-                "loops": args.loops,
-            }))
+            observe::animate_export(p, &args.output, args.scale, args.loops, args.format)
         }),
         Command::Batch(args) => {
             let batch_id = batch_id.expect("run() generates a batch_id for batch");
@@ -153,9 +149,10 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
 fn cmd_layer(p: &mut Project, cmd: LayerCmd) -> Result<Value> {
     match cmd {
         LayerCmd::Add(args) => layer::add(p, args),
-        LayerCmd::Select(args) => layer::select(p, args),
+        LayerCmd::Select(_) => unreachable!("handled outside undo history"),
         LayerCmd::Show(args) => layer::set_visible(p, args, true),
         LayerCmd::Hide(args) => layer::set_visible(p, args, false),
+        LayerCmd::Opacity(args) => layer::set_opacity(p, args),
         LayerCmd::Describe(args) => layer::describe(p, args),
         LayerCmd::Remove(args) => layer::remove(p, args),
         LayerCmd::Merge(args) => layer::merge(p, args),
@@ -180,7 +177,7 @@ fn cmd_region(p: &mut Project, cmd: RegionCmd, warnings: &mut Vec<String>) -> Re
 fn cmd_frame(p: &mut Project, cmd: FrameCmd) -> Result<Value> {
     match cmd {
         FrameCmd::Add(args) => frame::add(p, args),
-        FrameCmd::Select(args) => frame::select(p, args),
+        FrameCmd::Select(_) => unreachable!("handled outside undo history"),
         FrameCmd::Remove(args) => frame::remove(p, args),
         FrameCmd::Move(args) => frame::reorder(p, args),
         FrameCmd::Duration(args) => frame::duration(p, args),
@@ -271,7 +268,12 @@ fn batch_create(
     oplog::rotate_best_effort(file);
     project.save(file)?;
     let log = oplog::log_path(file);
-    for entry in std::iter::once(&seed).chain(&entries) {
+    let to_write = if oplog::enabled() {
+        entries.len() + 1
+    } else {
+        0
+    };
+    for entry in std::iter::once(&seed).chain(&entries).take(to_write) {
         if let Err(e) = oplog::append(&log, entry) {
             eprintln!("warning: cannot write operation log {}: {e}", log.display());
             break;
@@ -350,7 +352,7 @@ where
     Ok(data)
 }
 
-/// undo / redo / checkpoint / palette mode / region define など、
+/// undo / redo / checkpoint / palette mode / region define / layer・frame select など、
 /// undo履歴に乗せない変更系コマンド: 成功時のみ保存する。
 fn mutate_no_history<F>(file: &Path, f: F) -> Result<Value>
 where

@@ -634,6 +634,33 @@ async fn frame_tools_and_sheet_over_mcp() {
     .await;
     assert_eq!(data["operations_applied"], 2);
 
+    // 単発の frame_select は undo 履歴に乗らない
+    let depth = call_ok(&client, "info", json!({})).await["history"]["undo_depth"].clone();
+    let data = call_ok(&client, "frame_select", json!({ "index": 1 })).await;
+    assert!(data.get("undo_depth").is_none(), "{data}");
+    assert_eq!(
+        call_ok(&client, "info", json!({})).await["history"]["undo_depth"],
+        depth
+    );
+
+    // layer_opacity と GIF 出力
+    let data = call_ok(
+        &client,
+        "layer_opacity",
+        json!({ "name": "background", "opacity": 128 }),
+    )
+    .await;
+    assert_eq!(data["opacity"], 128);
+    let gif = dir.path().join("anim.gif");
+    let data = call_ok(
+        &client,
+        "animate_export",
+        json!({ "output": gif.to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(data["format"], "gif");
+    assert!(std::fs::read(&gif).unwrap().starts_with(b"GIF89a"));
+
     // エラー系: 範囲外 index
     assert_eq!(
         call_err(&client, "frame_select", json!({ "index": 9 })).await,

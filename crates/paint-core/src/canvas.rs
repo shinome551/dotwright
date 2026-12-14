@@ -80,6 +80,13 @@ impl Project {
         Ok(())
     }
 
+    /// レイヤー不透明度(0-255)。合成・export・merge 時にピクセルのアルファへ乗算される。
+    pub fn set_layer_opacity(&mut self, name: &str, opacity: u8) -> Result<()> {
+        let i = self.layer_index_by_name(name)?;
+        self.layers[i].opacity = opacity;
+        Ok(())
+    }
+
     /// semantic_tag / description の登録・更新。空文字列指定でクリア。
     /// `None` のフィールドは変更しない。
     pub fn describe_layer(

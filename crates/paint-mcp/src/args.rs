@@ -69,7 +69,7 @@ pub struct SheetExportArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnimateExportArgs {
-    /// 出力先APNGパス
+    /// 出力先パス(.apng / .png / .gif)
     pub output: String,
     /// 拡大倍率(省略時は1)
     #[serde(default)]
@@ -77,6 +77,9 @@ pub struct AnimateExportArgs {
     /// 再生回数(省略時は0=無限ループ)
     #[serde(default)]
     pub loops: Option<u32>,
+    /// 出力形式 apng / gif(省略時は output の拡張子が .gif なら gif、それ以外は apng)
+    #[serde(default)]
+    pub format: Option<paint_ops::args::AnimateFormat>,
 }
 
 #[derive(Deserialize, JsonSchema)]

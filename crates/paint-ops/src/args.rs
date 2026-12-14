@@ -60,6 +60,16 @@ pub struct LayerAddArgs {
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct LayerOpacityArgs {
+    #[arg(long)]
+    pub name: String,
+    /// 不透明度 0-255(255=不透明、0=完全に透明)。合成時にピクセルのアルファへ乗算される
+    #[arg(long)]
+    pub opacity: u8,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LayerDescribeArgs {
     #[arg(long)]
     pub name: String,
@@ -481,6 +491,14 @@ pub struct AnalyzeArgs {
     #[arg(long, default_value_t = 16)]
     #[serde(default = "sixteen")]
     pub top_colors: usize,
+    /// 合成から外すレイヤー(複数指定可。--layer とは併用不可)
+    #[arg(long = "exclude-layer")]
+    #[serde(default)]
+    pub exclude_layer: Vec<String>,
+    /// 背景色(色 / パレット名 / auto=四隅の色)。画像の外周に接するこの色の連結領域を透明扱いにする
+    #[arg(long)]
+    #[serde(default)]
+    pub background: Option<String>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -739,4 +757,14 @@ pub struct DrawGradientArgs {
     #[arg(long, value_enum, default_value_t = DitherArg::None)]
     #[serde(default = "dither_default")]
     pub dither: DitherArg,
+}
+
+/// アニメーションの出力形式。
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AnimateFormat {
+    /// アニメーションPNG(フルカラー・半透明対応)
+    Apng,
+    /// アニメーションGIF(255色まで・透明は二値・表示時間は10ms単位)
+    Gif,
 }

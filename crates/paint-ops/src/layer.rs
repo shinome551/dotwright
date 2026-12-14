@@ -1,10 +1,10 @@
-//! レイヤー操作(add / select / show / hide / describe / remove / merge / list)。
+//! レイヤー操作(add / select / show / hide / opacity / describe / remove / merge / list)。
 
 use paint_core::analyze::layer_infos;
 use paint_core::{PaintError, Project, Result};
 use serde_json::{json, Value};
 
-use crate::args::{LayerAddArgs, LayerDescribeArgs, LayerMergeArgs, NameArgs};
+use crate::args::{LayerAddArgs, LayerDescribeArgs, LayerMergeArgs, LayerOpacityArgs, NameArgs};
 
 pub fn add(p: &mut Project, a: LayerAddArgs) -> Result<Value> {
     let layer = p.add_layer(&a.name, a.index)?;
@@ -21,6 +21,11 @@ pub fn select(p: &mut Project, a: NameArgs) -> Result<Value> {
 pub fn set_visible(p: &mut Project, a: NameArgs, visible: bool) -> Result<Value> {
     p.set_layer_visible(&a.name, visible)?;
     Ok(json!({ "layer": a.name, "visible": visible }))
+}
+
+pub fn set_opacity(p: &mut Project, a: LayerOpacityArgs) -> Result<Value> {
+    p.set_layer_opacity(&a.name, a.opacity)?;
+    Ok(json!({ "layer": a.name, "opacity": a.opacity }))
 }
 
 pub fn describe(p: &mut Project, a: LayerDescribeArgs) -> Result<Value> {

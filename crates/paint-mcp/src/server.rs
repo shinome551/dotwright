@@ -194,7 +194,7 @@ impl PaintServer {
         &self,
         Parameters(a): Parameters<NameArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.mutate(|p, _| layer::select(p, a))
+        self.mutate_no_history(|p| layer::select(p, a))
     }
 
     #[tool(description = "レイヤー一覧(メタデータ含む)を返す")]
@@ -210,6 +210,16 @@ impl PaintServer {
     #[tool(description = "レイヤーを非表示にする")]
     fn layer_hide(&self, Parameters(a): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, _| layer::set_visible(p, a, false))
+    }
+
+    #[tool(
+        description = "レイヤー不透明度(0-255)を設定する。合成時にピクセルのアルファへ乗算される"
+    )]
+    fn layer_opacity(
+        &self,
+        Parameters(a): Parameters<LayerOpacityArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| layer::set_opacity(p, a))
     }
 
     #[tool(description = "レイヤーの意味タグ・説明を登録/更新する(空文字でクリア)")]
@@ -580,7 +590,7 @@ impl PaintServer {
         &self,
         Parameters(a): Parameters<FrameIndexArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.mutate(|p, _| frame::select(p, a))
+        self.mutate_no_history(|p| frame::select(p, a))
     }
 
     #[tool(description = "フレーム一覧(index・表示時間・レイヤー数)を返す")]
@@ -636,26 +646,21 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "全フレームをAPNG(アニメーションPNG)ファイルへ出力する。フレームごとのduration_msを反映。loops=0で無限ループ"
+        description = "全フレームをAPNGまたはGIFファイルへ出力する。フレームごとのduration_msを反映。loops=0で無限ループ。GIFは255色まで(超過はエラー)・透明は二値・表示時間は10ms単位"
     )]
     fn animate_export(
         &self,
         Parameters(a): Parameters<AnimateExportArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let (w, h) = render::animate_export_png(
+            let data = observe::animate_export(
                 p,
                 &PathBuf::from(&a.output),
                 a.scale,
                 a.loops.unwrap_or(0),
+                a.format,
             )?;
-            Ok(ok(json!({
-                "output": a.output,
-                "width": w, "height": h,
-                "scale": a.scale.unwrap_or(1),
-                "frame_count": p.frames.len(),
-                "loops": a.loops.unwrap_or(0),
-            })))
+            Ok(ok(data))
         })
     }
 

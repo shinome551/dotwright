@@ -20,3 +20,4 @@ assert_cmd = { workspace = true }
 tempfile = { workspace = true }
 predicates = { workspace = true }
 png = { workspace = true }
+gif.workspace = true

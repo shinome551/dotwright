@@ -15,6 +15,10 @@ pub struct Cli {
     #[arg(long, global = true, default_value = "./canvas.paint")]
     pub file: PathBuf,
 
+    /// 操作ログ(<file>.log.jsonl)へ記録しない。環境変数 PAINT_NO_LOG=1 でも同じ
+    #[arg(long, global = true)]
+    pub no_log: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -120,6 +124,7 @@ impl Command {
                     LayerCmd::List => "list",
                     LayerCmd::Show(_) => "show",
                     LayerCmd::Hide(_) => "hide",
+                    LayerCmd::Opacity(_) => "opacity",
                     LayerCmd::Describe(_) => "describe",
                     LayerCmd::Remove(_) => "remove",
                     LayerCmd::Merge(_) => "merge",
@@ -232,6 +237,7 @@ impl Command {
                 | LayerCmd::Show(a)
                 | LayerCmd::Hide(a)
                 | LayerCmd::Remove(a) => v(a),
+                LayerCmd::Opacity(a) => v(a),
                 LayerCmd::Describe(a) => v(a),
                 LayerCmd::Merge(a) => v(a),
                 LayerCmd::List => empty(),
@@ -318,6 +324,8 @@ pub enum LayerCmd {
     Show(NameArgs),
     /// レイヤーを非表示にする
     Hide(NameArgs),
+    /// レイヤー不透明度(0-255)を設定する
+    Opacity(LayerOpacityArgs),
     /// 意味タグ・説明を登録/更新する(空文字でクリア)
     Describe(LayerDescribeArgs),
     /// レイヤーを削除する(最後の1枚は削除不可)
@@ -534,6 +542,9 @@ pub struct AnimateExportArgs {
     /// 再生回数(省略時は0=無限ループ)
     #[arg(long, default_value_t = 0)]
     pub loops: u32,
+    /// 出力形式(省略時は --output の拡張子が .gif なら gif、それ以外は apng)
+    #[arg(long, value_enum)]
+    pub format: Option<AnimateFormat>,
 }
 
 #[derive(Args, serde::Serialize)]
