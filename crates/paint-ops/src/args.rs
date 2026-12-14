@@ -924,4 +924,8 @@ pub struct GetGridArgs {
     #[arg(long)]
     #[serde(default)]
     pub legend: Option<Legend>,
+    /// 凡例の色をパレット名ではなく #RRGGBBAA で返す(パレットの無い別キャンバスへそのまま渡せる)
+    #[arg(long)]
+    #[serde(default)]
+    pub hex: bool,
 }

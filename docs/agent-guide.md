@@ -172,7 +172,7 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 
 ```sh
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
-paint get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}']
+paint get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}'] [--hex]
     # 領域を文字グリッドで返す(省略時はキャンバス全体。最大16384セル)
 paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
     # --fields: 応答を指定フィールドだけに絞る(カンマ区切り・繰り返し可。未知の名前は有効な名前付きで INVALID_ARGUMENT)
@@ -201,6 +201,8 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 `colors`(文字ごとの色・`palette_name`・出現数)と、対象の `x` / `y` / `width` / `height`。透明は `.`、
 それ以外は出現数の多い色から、パレット名の頭文字(空いていれば)か記号・英数字を割り当てる。`--legend` で文字を固定できる。
 `rows` を改行で連結した文字列と `legend` を `draw grid` に渡すと同じ絵が再現される。
+`legend` はパレットにある色をパレット名で書くので、パレットの無い別のキャンバスへ移すときは `--hex`
+(色を `#RRGGBBAA` で書く。文字の割り当てと `rows` は変わらない)で書き出す。
 
 `analyze` の data(画像を見ずに状態を把握するための構造化情報):
 

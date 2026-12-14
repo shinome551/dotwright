@@ -314,6 +314,8 @@ pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
         let name = palette::name_of(&p.palette, *color);
         let spec = if color.is_transparent() {
             "transparent".to_string()
+        } else if a.hex {
+            color.to_hex()
         } else {
             name.map_or_else(|| color.to_hex(), String::from)
         };

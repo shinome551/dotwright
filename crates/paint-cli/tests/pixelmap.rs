@@ -409,3 +409,96 @@ fn draw_grid_mirror_draws_symmetric_motif() {
         assert_eq!(px.at(x, y), r, "({x}, {y})");
     }
 }
+
+/// --hex: パレット名を使った凡例は、パレットの無い別キャンバスでは解決できない(UNKNOWN_COLOR)。
+/// --hex で書き出した凡例なら、そのまま別キャンバスへ移して同じ絵になる。
+#[test]
+fn get_grid_hex_legend_transfers_to_canvas_without_palette() {
+    let dir = TempDir::new().unwrap();
+    let src = canvas(&dir, "src.paint", 4, 2);
+    ok(
+        &src,
+        &["palette", "add", "--name", "skin", "--color", "#ffcc99"],
+    );
+    ok(
+        &src,
+        &[
+            "draw", "rect", "--x", "0", "--y", "0", "--width", "3", "--height", "2", "--color",
+            "skin", "--fill",
+        ],
+    );
+    ok(
+        &src,
+        &[
+            "draw",
+            "pixel",
+            "--x",
+            "1",
+            "--y",
+            "1",
+            "--color",
+            "#11223380",
+        ],
+    );
+
+    let named = get(&src, &[]);
+    assert_eq!(named["legend"]["s"], "skin");
+    let d = get(&src, &["--hex"]);
+    // 文字の割り当てと rows は --hex の有無で変わらない。色の表記だけが変わる
+    assert_eq!(d["rows"], named["rows"]);
+    assert_eq!(d["legend"]["s"], "#ffcc99ff");
+    assert_eq!(d["legend"]["."], "transparent");
+    let skin = d["colors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["char"] == "s")
+        .unwrap()
+        .clone();
+    assert_eq!(skin["palette_name"], "skin");
+
+    let join = |v: &Value| {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let dst = canvas(&dir, "dst.paint", 4, 2);
+    assert_eq!(
+        err_code(
+            &dst,
+            &[
+                "draw",
+                "grid",
+                "--x",
+                "0",
+                "--y",
+                "0",
+                "--map",
+                &join(&named),
+                "--legend",
+                &named["legend"].to_string()
+            ]
+        ),
+        "UNKNOWN_COLOR"
+    );
+    ok(
+        &dst,
+        &[
+            "draw",
+            "grid",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--map",
+            &join(&d),
+            "--legend",
+            &d["legend"].to_string(),
+        ],
+    );
+    assert_eq!(grid(&dst).px, grid(&src).px);
+}

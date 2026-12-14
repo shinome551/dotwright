@@ -470,7 +470,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "領域(省略時はキャンバス全体、最大16384セル)を文字グリッド(rows)と凡例(legend: 文字→色)で返す。透明は '.'、他の色は出現数順に文字を割り当てる(legend で文字を指定可)。layer省略時は合成結果"
+        description = "領域(省略時はキャンバス全体、最大16384セル)を文字グリッド(rows)と凡例(legend: 文字→色)で返す。透明は '.'、他の色は出現数順に文字を割り当てる(legend で文字を指定可)。hex=true で凡例の色をパレット名ではなく #RRGGBBAA で返す(別キャンバスへ移すとき)。layer省略時は合成結果"
     )]
     fn get_grid(
         &self,
