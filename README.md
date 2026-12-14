@@ -12,6 +12,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 - **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録(session_id・リプレイ起点シード付き)。`log analyze` で高レベルAPI候補となる頻出操作列を集計。`--no-log` / `PAINT_NO_LOG=1` で無効化
+- **出力の要約**: `--summary`(batch は効かなかった操作と警告だけ、info はパレット省略)、`analyze --fields`、`info --no-palette`
 - **Web UI**: `paint-web` がログをリプレイして各ステップの中間画像・差分・統計をブラウザで可視化
 
 ## インストール
@@ -56,7 +57,7 @@ paint export --output final.png --scale 8
 |---|---|
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / opacity / describe / remove / merge` |
-| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid`, `fill`, `outline` |
+| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |

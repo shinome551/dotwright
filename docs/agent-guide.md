@@ -8,6 +8,9 @@
 
 - 対象ファイルは `--file <path>`(既定 `./canvas.paint`)。全コマンド共通のグローバルオプション。
 - `--no-log`(または環境変数 `PAINT_NO_LOG=1`)で操作ログ `<file>.log.jsonl` を書かない(後述「操作ログ」)。
+- `--summary` で応答を要約する(文脈を節約したいとき)。`batch` は操作ごとの `results` を省き、効かなかった操作
+  (`no_effect`: `changed_pixels` が 0 の操作の index と command)と警告の出た操作(`warnings`)だけを返す。
+  `info` はパレット一覧を省く。他のコマンドは変わらない。既定(`--summary` なし)の出力形式は従来どおり。
 - 座標は左上原点、x右方向・y下方向、`0 <= x < width`。
 - 色指定は `#RRGGBB` / `#RRGGBBAA`(`#`省略可)/ パレット登録名 / `transparent`。
 - 描画は既定で**置換**(アルファ合成なし)。`transparent` を描くと消去になる。`--blend` 指定時のみ alpha over 合成。
@@ -43,7 +46,7 @@
 
 ```sh
 paint new --width 32 --height 32 [--background <color>] [--palette art/palettes/pawa.gpl] [--force]
-paint info
+paint info [--no-palette]    # --no-palette でパレット一覧を省く(件数は palette_size)
 ```
 
 - `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 4096x4096。
@@ -73,19 +76,27 @@ paint layer merge --name body --into background   # 上を下へ合成して上�
 ```sh
 paint draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
 paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,1] [--blend]
-paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--blend]
+paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
 paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
-paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--rule evenodd|nonzero]
+paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
 paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
 paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
 paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
+paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
 paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend]  # 文字グリッドで一括描画
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
-- `rect` は既定で1px枠線、`--fill` で塗りつぶし。
+- `rect` は既定で1px枠線、`--fill` で塗りつぶし。`rect` / `polygon` / `ellipse` の `--stroke` は輪郭だけ別色にし、
+  `--fill` と併用すると内側(輪郭を除く)を `--color`、輪郭を `--stroke` で1操作で描く。幅・高さ2以下の `rect` は内側が無い。
+- **対称描画**: `outline` 以外の描画コマンドと `fill` は `--mirror-x [軸]` / `--mirror-y [軸]` で軸の反対側へ鏡写しを
+  描き足す(両方指定で4箇所)。軸を省略するとキャンバス中央(幅64なら 31.5)、数値はピクセル中心を整数とする軸の座標で
+  0.5刻み(`--mirror-x 31` は x=31 の列が軸)。描いた結果をそのまま写すので、`text` は鏡文字、`gradient` は色の並びも反転する。
+  軸をまたいで本体と鏡写しが重なるピクセルは本体の色が優先され、`--blend` も1回だけ掛かる。`fill` は鏡像の開始点からもう一度
+  塗る(開始点がキャンバス外なら `warnings`)。undo は1回で両側とも戻り、応答の `mirror` に解決した軸が入る。
+  batch / MCP では `"mirror_x": true`(中央)/ `31.5` / `"center"` を受け付ける。
 - 座標の整数値はピクセル中心を指す。`polygon` / `curve` の頂点は小数も可。
 - `line --width N`(N>=2)は幅 N の帯を塗る。端点は角で、始点・終点ピクセルまで。偶数幅は中心線の上/左へ寄る。
   `--dash on,off` はピクセル単位の破線(`line` / `curve` 共通)。
@@ -161,7 +172,8 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
 paint get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}']
     # 領域を文字グリッドで返す(省略時はキャンバス全体。最大16384セル)
-paint analyze [--layer body] [--region head] [--top-colors 16]
+paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
+    # --fields: 応答を指定フィールドだけに絞る(カンマ区切り・繰り返し可。未知の名前は有効な名前付きで INVALID_ARGUMENT)
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
     # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
@@ -290,6 +302,7 @@ paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 ```sh
 paint batch ops.json
 paint batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [--background <color>] [--force] ops.json
+paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)。MCP では batch の summary: true
 ```
 
 `ops.json` は操作の配列。`command` はサブコマンド名をドット区切り、`args` はCLIオプションと同名

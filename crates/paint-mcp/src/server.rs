@@ -178,9 +178,11 @@ impl PaintServer {
         }
     }
 
-    #[tool(description = "プロジェクトの概要(サイズ・レイヤー・パレット・履歴)を返す")]
-    fn info(&self) -> Result<CallToolResult, ErrorData> {
-        self.read(|p| Ok(ok(paint_ops::project::info(p, &self.file))))
+    #[tool(
+        description = "プロジェクトの概要(サイズ・レイヤー・パレット・履歴)を返す。no_palette=true でパレット一覧を省く(件数は palette_size)"
+    )]
+    fn info(&self, Parameters(a): Parameters<InfoArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(paint_ops::project::info(p, &self.file, &a))))
     }
 
     #[tool(description = "透明レイヤーを追加してアクティブにする(既定は最上層)")]
@@ -686,11 +688,21 @@ impl PaintServer {
         })
     }
 
-    #[tool(description = "操作列を一括実行する(全成功時のみ保存、単一undoエントリ)")]
+    #[tool(
+        description = "操作列を一括実行する(全成功時のみ保存、単一undoエントリ)。summary=true で操作ごとの結果を省き、効かなかった操作(changed_pixels: 0)と警告だけを返す"
+    )]
     fn batch(&self, Parameters(a): Parameters<BatchArgs>) -> Result<CallToolResult, ErrorData> {
         let batch_id = oplog::new_batch_id();
         let file = self.file.clone();
-        self.mutate(|p, _| batch::run(p, &file, a.operations, &batch_id))
+        let summary = a.summary;
+        self.mutate(|p, _| {
+            let data = batch::run(p, &file, a.operations, &batch_id)?;
+            Ok(if summary {
+                paint_ops::summary::summarize("batch", data)
+            } else {
+                data
+            })
+        })
     }
 }
 

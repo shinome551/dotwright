@@ -8,7 +8,7 @@ use paint_core::{interchange, oplog};
 use paint_core::{Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
-use crate::args::NewArgs;
+use crate::args::{InfoArgs, NewArgs};
 
 /// 作成先の検査: 既存ファイルは force 指定時のみ上書きを許す。
 pub fn check_target(file: &Path, force: bool) -> Result<()> {
@@ -51,8 +51,8 @@ pub fn create(file: &Path, a: NewArgs) -> Result<(Project, Value)> {
 }
 
 /// プロジェクト概要の応答データ。
-pub fn info(p: &Project, file: &Path) -> Value {
-    json!({
+pub fn info(p: &Project, file: &Path, a: &InfoArgs) -> Value {
+    let mut data = json!({
         "format_version": FORMAT_VERSION,
         "file": file.display().to_string(),
         "width": p.width,
@@ -72,5 +72,10 @@ pub fn info(p: &Project, file: &Path) -> Value {
             "checkpoints": p.history.checkpoints.keys().collect::<Vec<_>>(),
         },
         "metadata": p.metadata,
-    })
+        "palette_size": p.palette.len(),
+    });
+    if a.no_palette {
+        data.as_object_mut().expect("object").remove("palette");
+    }
+    data
 }

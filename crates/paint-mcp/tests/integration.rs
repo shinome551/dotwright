@@ -861,3 +861,51 @@ async fn pixel_grid_round_trip_over_mcp() {
     );
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn compact_outputs_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    call_ok(
+        &client,
+        "palette_add",
+        json!({ "name": "red", "color": "#ff0000" }),
+    )
+    .await;
+    let px = json!({ "command": "draw.pixel", "args": { "x": 0, "y": 0, "color": "red" } });
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [px, px], "summary": true }),
+    )
+    .await;
+    assert_eq!(data["operations_applied"], 2);
+    assert!(data.get("results").is_none());
+    assert_eq!(
+        data["no_effect"],
+        json!([{ "index": 1, "command": "draw.pixel" }])
+    );
+    // 既定は従来どおり
+    let data = call_ok(&client, "batch", json!({ "operations": [px] })).await;
+    assert_eq!(data["results"].as_array().unwrap().len(), 1);
+
+    let info = call_ok(&client, "info", json!({ "no_palette": true })).await;
+    assert!(info.get("palette").is_none());
+    assert_eq!(info["palette_size"], 1);
+    assert!(call_ok(&client, "info", json!({})).await["palette"].is_array());
+
+    let data = call_ok(
+        &client,
+        "analyze",
+        json!({ "fields": ["non_transparent_bbox"] }),
+    )
+    .await;
+    assert_eq!(data.as_object().unwrap().len(), 1);
+    assert_eq!(
+        call_err(&client, "analyze", json!({ "fields": ["nope"] })).await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}
