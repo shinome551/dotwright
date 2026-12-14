@@ -26,7 +26,7 @@ jobs:
     outputs:
       label: ${{ steps.label.outputs.label }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: label
         shell: bash
         run: |
@@ -52,11 +52,11 @@ jobs:
             os: ubuntu-latest
             smoke: true
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
             smoke: true
-          # Apple Silicon ランナーでのクロスビルド(Rosetta を前提にしないので実行確認はしない)
+          # Apple Silicon ランナー(macos-latest)でのクロスビルド(Rosetta を前提にしないので実行確認はしない)
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-latest
             smoke: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -66,7 +66,7 @@ jobs:
       NAME: sprite-paint-tool-${{ needs.version.outputs.label }}-${{ matrix.target }}
       EXT: ${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -102,7 +102,7 @@ jobs:
             shasum -a 256 "$archive" > "$archive.sha256"
           fi
           cat "$archive.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
           path: |
@@ -118,7 +118,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
