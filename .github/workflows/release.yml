@@ -11,7 +11,7 @@ on:
     branches: ["**"]
     tags: ["v*"]
     # パスの絞り込みはブランチの push にだけ効く(タグの push では常に実行される)
-    paths: [".github/workflows/release.yml", "scripts/release-smoke.sh"]
+    paths: [".github/workflows/release.yml", "scripts/release-smoke.sh", ".gitattributes"]
   workflow_dispatch:
 
 permissions:
