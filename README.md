@@ -17,6 +17,30 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 
 ## インストール
 
+### ビルド済みバイナリ(Rust 環境不要)
+
+[Releases](https://github.com/shinome551/sprite-paint-tool/releases) から環境に合うアーカイブを取得して展開する。
+`paint`(CLI)・`paint-mcp`(MCPサーバ)・`paint-web`(ログビューア)と、README・`docs/agent-guide.md` が入っている。
+
+| 環境 | アーカイブ |
+|---|---|
+| Linux x86_64(静的リンク) | `sprite-paint-tool-<版>-x86_64-unknown-linux-musl.tar.gz` |
+| macOS Apple Silicon | `sprite-paint-tool-<版>-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `sprite-paint-tool-<版>-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `sprite-paint-tool-<版>-x86_64-pc-windows-msvc.zip` |
+
+```sh
+# 例: Linux x86_64 で最新リリースを取得する(gh が無ければ Releases ページから直接ダウンロード)
+gh release download --repo shinome551/sprite-paint-tool --pattern "*x86_64-unknown-linux-musl.tar.gz"
+tar xzf sprite-paint-tool-*-x86_64-unknown-linux-musl.tar.gz
+./sprite-paint-tool-*-x86_64-unknown-linux-musl/paint --help
+```
+
+`SHA256SUMS` で改ざんや破損を確認できる(`sha256sum -c SHA256SUMS --ignore-missing`)。
+macOS で「開発元を確認できない」と表示された場合は `xattr -d com.apple.quarantine paint paint-mcp paint-web` で隔離属性を外す。
+
+### ソースからビルド
+
 ```sh
 git clone <this-repo>
 cd paint-tool
@@ -113,6 +137,9 @@ cargo build
 cargo test          # paint-core ユニットテスト + CLI/MCP統合テスト
 cargo clippy --workspace --all-targets
 ```
+
+リリース: ワークスペースの `version`(`Cargo.toml`)と同じ `v<版>` のタグを push すると、`.github/workflows/release.yml` が
+4 プラットフォーム分をビルド・スモークテスト(`scripts/release-smoke.sh`)し、Release を作ってアーカイブと `SHA256SUMS` を添付する。
 
 ワークスペース構成:
 
