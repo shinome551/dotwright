@@ -16,5 +16,6 @@ pub mod palette;
 pub mod project;
 pub mod region;
 pub mod share;
+pub mod summary;
 
 mod util;

@@ -8,6 +8,9 @@
 
 - 対象ファイルは `--file <path>`(既定 `./canvas.paint`)。全コマンド共通のグローバルオプション。
 - `--no-log`(または環境変数 `PAINT_NO_LOG=1`)で操作ログ `<file>.log.jsonl` を書かない(後述「操作ログ」)。
+- `--summary` で応答を要約する(文脈を節約したいとき)。`batch` は操作ごとの `results` を省き、効かなかった操作
+  (`no_effect`: `changed_pixels` が 0 の操作の index と command)と警告の出た操作(`warnings`)だけを返す。
+  `info` はパレット一覧を省く。他のコマンドは変わらない。既定(`--summary` なし)の出力形式は従来どおり。
 - 座標は左上原点、x右方向・y下方向、`0 <= x < width`。
 - 色指定は `#RRGGBB` / `#RRGGBBAA`(`#`省略可)/ パレット登録名 / `transparent`。
 - 描画は既定で**置換**(アルファ合成なし)。`transparent` を描くと消去になる。`--blend` 指定時のみ alpha over 合成。
@@ -43,7 +46,7 @@
 
 ```sh
 paint new --width 32 --height 32 [--background <color>] [--palette art/palettes/pawa.gpl] [--force]
-paint info
+paint info [--no-palette]    # --no-palette でパレット一覧を省く(件数は palette_size)
 ```
 
 - `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 4096x4096。
@@ -162,7 +165,8 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 
 ```sh
 paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
-paint analyze [--layer body] [--region head] [--top-colors 16]
+paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
+    # --fields: 応答を指定フィールドだけに絞る(カンマ区切り・繰り返し可。未知の名前は有効な名前付きで INVALID_ARGUMENT)
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
     # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
@@ -286,6 +290,7 @@ paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 ```sh
 paint batch ops.json
 paint batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [--background <color>] [--force] ops.json
+paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)。MCP では batch の summary: true
 ```
 
 `ops.json` は操作の配列。`command` はサブコマンド名をドット区切り、`args` はCLIオプションと同名

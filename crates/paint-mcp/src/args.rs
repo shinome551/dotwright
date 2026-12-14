@@ -87,4 +87,7 @@ pub struct AnimateExportArgs {
 pub struct BatchArgs {
     /// 操作列(形式: [{"command": "draw.pixel", "args": {"x": 1, "y": 2, "color": "#ff0000"}}, ...])
     pub operations: Vec<BatchOpSpec>,
+    /// true で操作ごとの結果を省き、効かなかった操作(changed_pixels: 0)と警告だけを返す
+    #[serde(default)]
+    pub summary: bool,
 }

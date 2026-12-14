@@ -46,7 +46,37 @@ pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
             background,
         },
     )?;
-    Ok(serde_json::to_value(data).expect("serializable"))
+    select_fields(serde_json::to_value(data).expect("serializable"), &a.fields)
+}
+
+/// 応答オブジェクトを指定フィールドだけに絞る(空なら全部)。未知の名前は有効な名前を添えてエラー。
+pub fn select_fields(data: Value, fields: &[String]) -> Result<Value> {
+    if fields.is_empty() {
+        return Ok(data);
+    }
+    let Value::Object(mut map) = data else {
+        return Ok(data);
+    };
+    let unknown: Vec<&str> = fields
+        .iter()
+        .map(|f| f.trim())
+        .filter(|f| !map.contains_key(*f))
+        .collect();
+    if !unknown.is_empty() {
+        let valid: Vec<&str> = map.keys().map(String::as_str).collect();
+        return Err(PaintError::invalid_argument(format!(
+            "unknown field(s): {} (valid: {})",
+            unknown.join(", "),
+            valid.join(", ")
+        )));
+    }
+    let mut out = serde_json::Map::new();
+    for f in fields {
+        if let Some(v) = map.remove(f.trim()) {
+            out.insert(f.trim().to_string(), v);
+        }
+    }
+    Ok(Value::Object(out))
 }
 
 /// checkpointとの差分統計。画像化(ファイル出力 / base64)はフロントエンド側で

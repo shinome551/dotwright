@@ -19,6 +19,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_log: bool,
 
+    /// 応答を要約する(batch は操作ごとの結果を省き、効かなかった操作と警告だけを返す。info はパレット一覧を省く)
+    #[arg(long, global = true)]
+    pub summary: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -28,7 +32,7 @@ pub enum Command {
     /// プロジェクトファイルを新規作成する
     New(NewArgs),
     /// プロジェクトの概要(サイズ・レイヤー・パレット・履歴)を表示する
-    Info,
+    Info(InfoArgs),
     /// レイヤー操作
     Layer {
         #[command(subcommand)]
@@ -115,7 +119,7 @@ impl Command {
     pub fn name(&self) -> String {
         match self {
             Command::New(_) => "new".into(),
-            Command::Info => "info".into(),
+            Command::Info(_) => "info".into(),
             Command::Layer { cmd } => format!(
                 "layer.{}",
                 match cmd {
@@ -230,7 +234,7 @@ impl Command {
         let empty = || serde_json::Value::Object(serde_json::Map::new());
         match self {
             Command::New(a) => v(a),
-            Command::Info => empty(),
+            Command::Info(a) => v(a),
             Command::Layer { cmd } => match cmd {
                 LayerCmd::Add(a) => v(a),
                 LayerCmd::Select(a)
