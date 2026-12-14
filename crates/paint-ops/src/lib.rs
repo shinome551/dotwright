@@ -12,6 +12,7 @@ pub mod history;
 pub mod layer;
 pub mod observe;
 pub mod palette;
+pub mod pixelmap;
 pub mod project;
 pub mod region;
 pub mod share;

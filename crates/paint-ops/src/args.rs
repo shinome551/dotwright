@@ -3,6 +3,8 @@
 //! 未知フィールドはCLIの未知フラグ同様エラーにする(deny_unknown_fields)。
 
 use clap::{Args, ValueEnum};
+
+pub use crate::pixelmap::Legend;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -767,4 +769,57 @@ pub enum AnimateFormat {
     Apng,
     /// アニメーションGIF(255色まで・透明は二値・表示時間は10ms単位)
     Gif,
+}
+
+/// 文字グリッドで一括描画する(1文字=1ピクセル)。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawGridArgs {
+    /// グリッド左上X
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    /// グリッド左上Y
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    /// 行を改行(または2文字の \n)で区切った文字グリッド。空白は凡例に無ければ描かない
+    #[arg(long, allow_hyphen_values = true)]
+    pub map: String,
+    /// 文字→色の凡例(JSON。例: {".": "transparent", "#": "outline"})。値 null は描かない
+    #[arg(long)]
+    pub legend: Legend,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
+/// 領域を文字グリッド+凡例で返す。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetGridArgs {
+    /// 領域の左上X(x / y / width / height は4つ全部指定か全部省略。省略時はキャンバス全体)
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub y: Option<i64>,
+    #[arg(long)]
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[arg(long)]
+    #[serde(default)]
+    pub height: Option<u32>,
+    /// 名前付きregionの矩形を対象にする(x / y / width / height とは併用不可)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
+    /// 対象レイヤー(省略時は合成結果)
+    #[arg(long)]
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 使いたい文字の凡例(draw grid と同じ形式)。含まれない色には自動で文字を割り当てる
+    #[arg(long)]
+    #[serde(default)]
+    pub legend: Option<Legend>,
 }

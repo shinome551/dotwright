@@ -141,6 +141,7 @@ impl Command {
                     DrawCmd::Curve(_) => "curve",
                     DrawCmd::Text(_) => "text",
                     DrawCmd::Gradient(_) => "gradient",
+                    DrawCmd::Grid(_) => "grid",
                 }
             ),
             Command::Fill(_) => "fill".into(),
@@ -165,6 +166,7 @@ impl Command {
             ),
             Command::Get { cmd } => match cmd {
                 GetCmd::Pixel(_) => "get.pixel".into(),
+                GetCmd::Grid(_) => "get.grid".into(),
             },
             Command::Analyze(_) => "analyze".into(),
             Command::Diff(_) => "diff".into(),
@@ -251,6 +253,7 @@ impl Command {
                 DrawCmd::Curve(a) => v(a),
                 DrawCmd::Text(a) => v(a),
                 DrawCmd::Gradient(a) => v(a),
+                DrawCmd::Grid(a) => v(a),
             },
             Command::Fill(a) => v(a),
             Command::Outline(a) => v(a),
@@ -268,9 +271,10 @@ impl Command {
                 RegionCmd::Undefine(a) => v(a),
                 RegionCmd::List => empty(),
             },
-            Command::Get {
-                cmd: GetCmd::Pixel(a),
-            } => v(a),
+            Command::Get { cmd } => match cmd {
+                GetCmd::Pixel(a) => v(a),
+                GetCmd::Grid(a) => v(a),
+            },
             Command::Analyze(a) => v(a),
             Command::Diff(a) => v(a),
             Command::Export(a) => v(a),
@@ -352,6 +356,8 @@ pub enum DrawCmd {
     Text(DrawTextArgs),
     /// 矩形グラデーション(--dither bayer4 で両端の2色だけを使う)
     Gradient(DrawGradientArgs),
+    /// 文字グリッド(1文字=1ピクセル)と凡例で一括描画する
+    Grid(DrawGridArgs),
 }
 
 #[derive(Subcommand)]
@@ -380,6 +386,8 @@ pub enum RegionCmd {
 pub enum GetCmd {
     /// 指定位置の色を返す(--layer省略時は合成結果)
     Pixel(GetPixelArgs),
+    /// 領域を文字グリッド+凡例で返す(draw grid の入力形式と同じ)
+    Grid(GetGridArgs),
 }
 
 #[derive(Subcommand)]
