@@ -3,6 +3,8 @@
 //! 未知フィールドはCLIの未知フラグ同様エラーにする(deny_unknown_fields)。
 
 use clap::{Args, ValueEnum};
+
+pub use crate::mirror::MirrorAxis;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +110,14 @@ pub struct DrawPixelArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -136,6 +146,14 @@ pub struct DrawLineArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -168,6 +186,14 @@ pub struct DrawEllipseArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Clone, Copy, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
@@ -193,6 +219,10 @@ pub struct DrawPolygonArgs {
     #[arg(long)]
     #[serde(default)]
     pub fill: bool,
+    /// 輪郭の色(省略時はcolor)。fillと併用すると塗りと縁取りを1操作で描く
+    #[arg(long)]
+    #[serde(default)]
+    pub stroke: Option<String>,
     /// 自己交差時の塗り規則(evenodd / nonzero。省略時はevenodd)
     #[arg(long, value_enum, default_value_t = FillRuleArg::Evenodd)]
     #[serde(default)]
@@ -201,6 +231,14 @@ pub struct DrawPolygonArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -224,6 +262,14 @@ pub struct DrawCurveArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -264,10 +310,22 @@ pub struct DrawRectArgs {
     #[arg(long)]
     #[serde(default)]
     pub fill: bool,
+    /// 枠線の色(省略時はcolor)。fillと併用すると塗りと縁取りを1操作で描く
+    #[arg(long)]
+    #[serde(default)]
+    pub stroke: Option<String>,
     /// 置換ではなくalpha over合成で描画する
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -280,6 +338,14 @@ pub struct FillArgs {
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -704,6 +770,14 @@ pub struct DrawTextArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 #[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]
@@ -757,6 +831,14 @@ pub struct DrawGradientArgs {
     #[arg(long, value_enum, default_value_t = DitherArg::None)]
     #[serde(default = "dither_default")]
     pub dither: DitherArg,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 /// アニメーションの出力形式。

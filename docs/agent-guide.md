@@ -73,18 +73,26 @@ paint layer merge --name body --into background   # 上を下へ合成して上�
 ```sh
 paint draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
 paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,1] [--blend]
-paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--blend]
+paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
 paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
-paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--rule evenodd|nonzero]
+paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
 paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
 paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
 paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
+paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
-- `rect` は既定で1px枠線、`--fill` で塗りつぶし。
+- `rect` は既定で1px枠線、`--fill` で塗りつぶし。`rect` / `polygon` / `ellipse` の `--stroke` は輪郭だけ別色にし、
+  `--fill` と併用すると内側(輪郭を除く)を `--color`、輪郭を `--stroke` で1操作で描く。幅・高さ2以下の `rect` は内側が無い。
+- **対称描画**: `outline` 以外の描画コマンドと `fill` は `--mirror-x [軸]` / `--mirror-y [軸]` で軸の反対側へ鏡写しを
+  描き足す(両方指定で4箇所)。軸を省略するとキャンバス中央(幅64なら 31.5)、数値はピクセル中心を整数とする軸の座標で
+  0.5刻み(`--mirror-x 31` は x=31 の列が軸)。描いた結果をそのまま写すので、`text` は鏡文字、`gradient` は色の並びも反転する。
+  軸をまたいで本体と鏡写しが重なるピクセルは本体の色が優先され、`--blend` も1回だけ掛かる。`fill` は鏡像の開始点からもう一度
+  塗る(開始点がキャンバス外なら `warnings`)。undo は1回で両側とも戻り、応答の `mirror` に解決した軸が入る。
+  batch / MCP では `"mirror_x": true`(中央)/ `31.5` / `"center"` を受け付ける。
 - 座標の整数値はピクセル中心を指す。`polygon` / `curve` の頂点は小数も可。
 - `line --width N`(N>=2)は幅 N の帯を塗る。端点は角で、始点・終点ピクセルまで。偶数幅は中心線の上/左へ寄る。
   `--dash on,off` はピクセル単位の破線(`line` / `curve` 共通)。

@@ -50,6 +50,13 @@ impl Mask {
         }
     }
 
+    /// `other` で立っているピクセルを落とす(塗りから輪郭を除くなど)。同じキャンバス大であること。
+    pub fn subtract(&mut self, other: &Mask) {
+        for (bit, &o) in self.bits.iter_mut().zip(&other.bits) {
+            *bit &= !o;
+        }
+    }
+
     /// 立っているピクセルへ色を書き込み、実際に変わった数を返す。
     pub fn paint(&self, layer: &mut Layer, color: Color, mode: PaintMode) -> u64 {
         let mut changed = 0;
