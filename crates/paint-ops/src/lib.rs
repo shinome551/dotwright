@@ -10,6 +10,7 @@ pub mod draw;
 pub mod frame;
 pub mod history;
 pub mod layer;
+pub mod mirror;
 pub mod observe;
 pub mod palette;
 pub mod project;
