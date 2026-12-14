@@ -338,3 +338,74 @@ fn get_grid_output_round_trips_through_draw_grid() {
     );
     assert_eq!(grid(&dst).px, grid(&src).px);
 }
+
+/// 対称描画(--mirror-x / --mirror-y)。失敗モード: 鏡像側で空白・null の下地まで消す、
+/// transparent の消去が鏡像側に効かない、軸をまたぐ行で鏡像が本体を上書きする、undo が2段になる、batch で受け付けない。
+#[test]
+fn draw_grid_mirror_draws_symmetric_motif() {
+    let dir = TempDir::new().unwrap();
+    let f = canvas(&dir, "c.paint", 8, 4);
+    ok(&f, &["fill", "--x", "0", "--y", "0", "--color", "#0000ff"]);
+    // 左半分だけ描く。行0: 赤・空白(下地)・null(下地)・透明(消す)。行1は軸をまたぐ6文字で、右側は本体が優先される
+    let d = ok(
+        &f,
+        &[
+            "draw",
+            "grid",
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--map",
+            "r n.\nrrrrgg",
+            "--legend",
+            r##"{"r": "#ff0000", "g": "#00ff00", "n": null, ".": "transparent"}"##,
+            "--mirror-x",
+        ],
+    );
+    assert_eq!(d["mirror"]["x"], 3.5);
+    let r = rgba("#ff0000");
+    let g = rgba("#00ff00");
+    let b = rgba("#0000ff");
+    let t = [0, 0, 0, 0];
+    let px = grid(&f);
+    let row = |y: u32| (0..8).map(|x| px.at(x, y)).collect::<Vec<_>>();
+    assert_eq!(row(0), vec![r, b, b, t, t, b, b, r]);
+    // 本体: x0-3 赤, x4-5 緑。鏡像は x7-4 へ赤、x3-2 へ緑だが、本体が描いた x2-5 は本体の色のまま。
+    // 鏡像だけが届く x6, x7 は赤
+    assert_eq!(row(1), vec![r, r, r, r, g, g, r, r]);
+    assert_eq!(row(2), vec![b; 8]);
+    // 応答の changed_pixels は両側の合計: 行0 で赤2 + 透明2、行1 で 8
+    assert_eq!(d["changed_pixels"], 12);
+
+    // get grid で書き出すと行0は左右対称の文字列になる
+    let rows = ok(
+        &f,
+        &[
+            "get", "grid", "--x", "0", "--y", "0", "--width", "8", "--height", "1",
+        ],
+    )["rows"]
+        .clone();
+    let s0 = rows[0].as_str().unwrap();
+    assert_eq!(s0, s0.chars().rev().collect::<String>());
+
+    ok(&f, &["undo"]);
+    assert_eq!(grid(&f).at(7, 0), b);
+    assert_eq!(grid(&f).at(0, 0), b);
+
+    // 上下対称の併用と batch の JSON 形式
+    let ops = dir.path().join("ops.json");
+    std::fs::write(
+        &ops,
+        json!([{ "command": "draw.grid", "args": {
+            "x": 0, "y": 0, "map": "r", "legend": { "r": "#ff0000" }, "mirror_x": true, "mirror_y": 1.5
+        }}])
+        .to_string(),
+    )
+    .unwrap();
+    ok(&f, &["batch", s(&ops)]);
+    let px = grid(&f);
+    for (x, y) in [(0, 0), (7, 0), (0, 3), (7, 3)] {
+        assert_eq!(px.at(x, y), r, "({x}, {y})");
+    }
+}

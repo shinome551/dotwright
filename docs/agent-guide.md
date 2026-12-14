@@ -85,7 +85,7 @@ paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--ax
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
-paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend]  # 文字グリッドで一括描画
+paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
@@ -116,6 +116,8 @@ paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "ou
   (パレット名 / `#RRGGBB(AA)` / `transparent`、`null` は描かない)。凡例に無い空白は描かない。それ以外の未定義文字は
   何も描かずに `INVALID_ARGUMENT`(行・列の位置付き)。キャンバス外はクリップ。undo は1回で全体が戻る。
   batch / MCP では `legend` に JSON オブジェクトをそのまま渡す。口・目・装飾など `draw pixel` の列挙になる細部向け。
+  `--mirror-x` / `--mirror-y` で片側だけ書いたグリッドを対称にできる(写るのは描いた・消したピクセルだけで、空白と `null` の位置の下地は
+  反対側でもそのまま残る)。
 - `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
   外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。
 

@@ -885,6 +885,14 @@ pub struct DrawGridArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_x: Option<MirrorAxis>,
+    /// 上下対称に描く: 横の軸で鏡写しを描き足す(値省略で中央、数値は軸のY座標で0.5刻み)
+    #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
+    #[serde(default)]
+    pub mirror_y: Option<MirrorAxis>,
 }
 
 /// 領域を文字グリッド+凡例で返す。
