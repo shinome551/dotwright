@@ -499,6 +499,19 @@ pub struct AnalyzeArgs {
     #[arg(long)]
     #[serde(default)]
     pub background: Option<String>,
+    /// 応答に含めるフィールド(カンマ区切り。例: non_transparent_bbox,symmetry)。省略時は全部
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub fields: Vec<String>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct InfoArgs {
+    /// パレットの一覧を省く(件数は palette_size に残る)
+    #[arg(long)]
+    #[serde(default)]
+    pub no_palette: bool,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]

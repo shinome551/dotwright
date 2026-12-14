@@ -36,7 +36,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
     let file = cli.file.as_path();
     match cli.command {
         Command::New(args) => paint_ops::project::create(file, args).map(|(_, data)| data),
-        Command::Info => read_only(file, |p| Ok(paint_ops::project::info(p, file))),
+        Command::Info(args) => read_only(file, |p| Ok(paint_ops::project::info(p, file, &args))),
         Command::Layer { cmd } => match cmd {
             LayerCmd::List => read_only(file, |p| Ok(layer::list(p))),
             // 選択の切替は内容を変えないので undo 履歴に乗せない(redo も消さない)
