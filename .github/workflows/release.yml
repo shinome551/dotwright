@@ -93,7 +93,13 @@ jobs:
             7z a -tzip "$NAME.zip" "$NAME" > /dev/null
             archive="$NAME.zip"
           else
-            tar czf "$NAME.tar.gz" "$NAME"
+            # ランナーの uid/gid を残すと、所有者を変更できない環境の root で展開に失敗する(issue #11)
+            if [[ "$(tar --version)" == *"GNU tar"* ]]; then
+              owner=(--owner=0 --group=0 --numeric-owner)
+            else # macOS の bsdtar
+              owner=(--uid 0 --gid 0 --numeric-owner)
+            fi
+            tar "${owner[@]}" -czf "$NAME.tar.gz" "$NAME"
             archive="$NAME.tar.gz"
           fi
           if command -v sha256sum > /dev/null; then
@@ -102,6 +108,20 @@ jobs:
             shasum -a 256 "$archive" > "$archive.sha256"
           fi
           cat "$archive.sha256"
+      - name: Verify archive ownership
+        if: "!contains(matrix.target, 'windows')"
+        shell: bash
+        run: |
+          # GNU tar は「権限 uid/gid …」、bsdtar は「権限 リンク数 uid gid …」の順に表示する
+          tar --numeric-owner -tvzf "dist/$NAME.tar.gz" \
+            | awk '{ print } !($2 == "0/0" || ($3 == "0" && $4 == "0")) { bad = 1 } END { exit bad || NR == 0 }'
+      - name: Extract without CAP_CHOWN
+        if: contains(matrix.target, 'linux')
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          sudo setpriv --bounding-set -chown --inh-caps -chown tar -xzf "dist/$NAME.tar.gz" -C "$work"
+          bash scripts/release-smoke.sh "$work/$NAME"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
