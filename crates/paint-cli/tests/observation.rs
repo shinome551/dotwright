@@ -505,3 +505,91 @@ fn flipped_grid_labels_show_original_coordinates() {
         assert_eq!(label_y(&v, i), label_y(&normal, 3 - i), "行 {i}");
     }
 }
+
+/// 細かさの指標(項目4)。失敗モード: 1px の斜め線をゴミと数える、region / layer の絞り込みが効かない、
+/// ノイズを足しても超高域が増えない、見本と絵で同じ内容なのに値が食い違う、既定の応答が重くなる。
+#[test]
+fn analyze_reports_clusters_and_frequency_bands() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 32);
+    // 左が暗く右が明るい大きな塊(周囲は透明)
+    fill_rect(&file, [4, 4, 12, 24], "#404040");
+    fill_rect(&file, [16, 4, 12, 24], "#c0c0c0");
+    ok(&file, &["checkpoint", "save", "--name", "clean"]);
+    let bands = |args: &[&str]| {
+        let mut all = vec!["analyze", "--bands"];
+        all.extend_from_slice(args);
+        ok(&file, &all)["frequency_bands"].clone()
+    };
+    let ratio = |b: &Value, name: &str| b[name]["ratio"].as_f64().unwrap();
+    let clean = bands(&[]);
+    assert!(ratio(&clean, "low") > 0.6, "{clean}");
+
+    // 斜め線はつながった線、離れた点だけが孤立
+    for i in 0..4 {
+        fill_rect(&file, [6 + i, 6 + i, 1, 1], "#ff0000");
+    }
+    fill_rect(&file, [20, 20, 1, 1], "#ff0000");
+    let a = ok(&file, &["analyze"]);
+    assert!(
+        a.get("frequency_bands").is_none(),
+        "指定しなければ計算しない"
+    );
+    let c = &a["clusters"];
+    assert_eq!(c["isolated_pixels"], 1);
+    assert_eq!(c["median_size"], 1);
+    let dist: Vec<_> = c["size_distribution"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            (
+                b["clusters"].as_u64().unwrap(),
+                b["pixels"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(dist, [(5, 5), (0, 0), (0, 0), (0, 0), (0, 0), (2, 571)]);
+    let a = ok(&file, &["analyze", "--region", "18,18,5,5"]);
+    assert_eq!(a["clusters"]["size_distribution"][3]["pixels"], 24);
+
+    // 市松模様のノイズを足すと超高域が増え、低域の割合が下がる
+    ok(&file, &["checkpoint", "restore", "--name", "clean"]);
+    for y in 10..22 {
+        for x in (8 + y % 2..24).step_by(4) {
+            fill_rect(&file, [x, y, 1, 1], "#ffffff");
+        }
+    }
+    let noisy = bands(&[]);
+    assert!(
+        ratio(&noisy, "ultra_high") > 3.0 * ratio(&clean, "ultra_high"),
+        "{noisy}"
+    );
+    assert!(ratio(&noisy, "low") < ratio(&clean, "low"));
+
+    // 同じ絵を見本にすれば同じ値になる。--fields で名指ししても計算される
+    let png = dir.path().join("ref.png");
+    ok(&file, &["export", "--output", s(&png)]);
+    assert_eq!(err_code(&file, &["analyze", "--guide"]), "INVALID_ARGUMENT");
+    ok(&file, &["guide", "set", "--input", s(&png)]);
+    ok(&file, &["checkpoint", "restore", "--name", "clean"]);
+    let g = ok(
+        &file,
+        &["analyze", "--guide", "--fields", "target,frequency_bands"],
+    );
+    assert_eq!(g, json!({"target": "guide", "frequency_bands": noisy}));
+    assert_eq!(bands(&[]), clean, "ガイドを置いても絵の値は変わらない");
+    assert_eq!(
+        err_code(&file, &["analyze", "--guide", "--layer", "background"]),
+        "INVALID_ARGUMENT"
+    );
+
+    // 単色・全透明
+    assert_eq!(
+        bands(&["--region", "5,5,8,8"])["ultra_high"]["ratio"],
+        Value::Null
+    );
+    let empty = ok(&file, &["analyze", "--bands", "--region", "0,0,3,3"]);
+    assert_eq!(empty["frequency_bands"], Value::Null);
+    assert_eq!(empty["clusters"]["median_size"], Value::Null);
+}

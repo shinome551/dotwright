@@ -181,6 +181,8 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
     # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
+    # --bands: 周波数帯域比 frequency_bands も計算する(--fields frequency_bands でも可)
+    # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
 paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
 paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide]
@@ -237,7 +239,15 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   "dominant_regions": [
     { "color": "#00ff00ff", "palette_name": "green", "palette_index": 0, "pixel_count": 80,
       "bbox": { "x": 8, "y": 4, "width": 12, "height": 10 } }
-  ]
+  ],
+  "clusters": {
+    "isolated_pixels": 2, "median_size": 14,
+    "size_distribution": [ { "min_size": 1, "max_size": 1, "clusters": 2, "pixels": 2 }, "..." ]
+  },
+  "frequency_bands": {
+    "low": { "ratio": 0.61, "rms": 38.2 }, "mid": { "ratio": 0.17, "rms": 20.1 },
+    "high": { "ratio": 0.12, "rms": 16.9 }, "ultra_high": { "ratio": 0.10, "rms": 15.4 }
+  }
 }
 ```
 
@@ -252,6 +262,15 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   「形は対称だが配色が非対称」。全透明なら `null`。
 - `dominant_regions` は同色4連結の塊をピクセル数降順で上位5件(総数は `dominant_region_count`)。
   「帽子の赤い塊」のような局所参照や、意図しない飛び地の検出に使える。
+- `clusters` は同色4連結の塊の統計。`isolated_pixels` は周囲8画素に同じ色がない画素(ノイズやゴミの疑い。
+  1px 幅の斜め線は数えない)、`size_distribution` は大きさの区間(1 / 2-4 / 5-16 / 17-64 / 65-256 / 257-)ごとの塊の数と画素数。
+- `frequency_bands`(`--bands` 指定時)は明るさの変化を細かさで4つに分けた割合 `ratio`(合計1)と振れ幅 `rms`(輝度 0〜255)。
+  境目は約 5 / 11 / 21 画素周期で固定。`ultra_high` はドット単位の細部やノイズ、`low` は大きな明暗の塊。
+  透明部分は計算に入らないので輪郭の段差は混ざらない。単色なら `ratio` は `null`。平坦な絵ではわずかなゴミでも
+  `ultra_high` の割合が大きくなるので、`rms` と合わせて読む。厳密な定義は design.md §3.4。
+- 見本と比べるときは `analyze --guide --bands` と `analyze --bands` を並べる。見本は絵と同じ解像度へ写してから測るので、
+  定義も解像度も揃う。見本を縮小したときの中間色は塊を細かくするので、`clusters` と `color_count` は直接比べない。
+  絵に不透明な背景があるなら `--exclude-layer` / `--background` で両方の条件を揃える。
 - `--region` 指定時は統計がregion内に限定され、`region` フィールドに対象のbboxが入る
   (`non_transparent_bbox` や `dominant_regions` のbboxはキャンバス絶対座標のまま)。
 

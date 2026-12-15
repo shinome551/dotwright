@@ -8,6 +8,7 @@ use crate::palette;
 use crate::project::Project;
 use crate::region::NamedRegion;
 use crate::render;
+use crate::texture::{self, ClusterStats, FrequencyBands};
 
 pub const DEFAULT_TOP_COLORS: usize = 16;
 pub const DEFAULT_TOP_REGIONS: usize = 5;
@@ -110,6 +111,11 @@ pub struct AnalyzeData {
     pub dominant_region_count: usize,
     /// ピクセル数上位の同色4連結成分(既定5件)。bboxは絶対座標。
     pub dominant_regions: Vec<DominantRegion>,
+    /// 同色4連結成分の大きさの分布と孤立ピクセル
+    pub clusters: ClusterStats,
+    /// 周波数帯域比(bands 指定時のみ。全透明なら null)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_bands: Option<Option<FrequencyBands>>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -244,12 +250,16 @@ pub fn symmetry_stats(pixels: &[Color], width: u32, bbox: BBox) -> SymmetryStats
     }
 }
 
-/// 同色4連結成分を検出し、(ピクセル数降順・同数なら走査順の上位top件, 成分総数) を返す。
+/// 同色4連結成分を検出し、(ピクセル数降順・同数なら走査順の上位top件, 全成分のピクセル数の降順) を返す。
 /// bboxはバッファ相対座標、palette_nameは未設定(呼び出し側で付与)。
-pub fn dominant_regions(pixels: &[Color], width: u32, top: usize) -> (Vec<DominantRegion>, usize) {
+pub fn dominant_regions(
+    pixels: &[Color],
+    width: u32,
+    top: usize,
+) -> (Vec<DominantRegion>, Vec<u64>) {
     let w = width as usize;
     if w == 0 || pixels.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), Vec::new());
     }
     let h = pixels.len() / w;
     let mut visited = vec![false; pixels.len()];
@@ -302,11 +312,11 @@ pub fn dominant_regions(pixels: &[Color], width: u32, top: usize) -> (Vec<Domina
             },
         });
     }
-    let total = regions.len();
     // 安定ソートなので同数時は走査順(左上優先)が保たれ決定的
     regions.sort_by_key(|r| std::cmp::Reverse(r.pixel_count));
+    let sizes = regions.iter().map(|r| r.pixel_count).collect();
     regions.truncate(top);
-    (regions, total)
+    (regions, sizes)
 }
 
 /// 背景とみなす色の指定。
@@ -328,6 +338,10 @@ pub struct AnalyzeOptions<'a> {
     pub exclude_layers: &'a [String],
     /// 画像の外周に接する背景色の連結領域を透明として扱う
     pub background: Option<BackgroundSpec>,
+    /// 絵の代わりに参照ガイドを、キャンバスに写した状態で分析する
+    pub guide: bool,
+    /// 周波数帯域比も計算する(ぼかしを伴うので大判では重い)
+    pub bands: bool,
 }
 
 /// 背景除外の結果。
@@ -437,7 +451,20 @@ pub fn analyze(
 pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeData> {
     let (layer, top_colors, region) = (opts.layer, opts.top_colors, opts.region);
     let named = region.map(|n| project.named_region(n)).transpose()?;
-    let (target, mut pixels) = render::select_pixels(project, layer, opts.exclude_layers)?;
+    let (target, mut pixels) = if opts.guide {
+        if layer.is_some() || !opts.exclude_layers.is_empty() {
+            return Err(PaintError::invalid_argument(
+                "guide cannot be combined with layer or exclude-layer",
+            ));
+        }
+        let guide = project.guide_ref()?;
+        (
+            "guide".to_string(),
+            guide.sample(project.width, project.height),
+        )
+    } else {
+        render::select_pixels(project, layer, opts.exclude_layers)?
+    };
     let background = opts
         .background
         .map(|spec| clear_background(&mut pixels, project.width, project.height, spec))
@@ -453,13 +480,19 @@ pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeD
         None => (pixels, project.width, 0, 0),
     };
 
+    let clusters_of = |sizes: &[u64]| texture::cluster_stats(&pixels, bbox_width, sizes);
+    let frequency_bands = opts.bands.then(|| {
+        let height = pixels.len() as u32 / bbox_width;
+        texture::frequency_bands(&pixels, bbox_width, height)
+    });
+
     let total = pixels.len() as f64;
     let transparent = pixels.iter().filter(|p| p.is_transparent()).count() as f64;
 
     let rel_bbox = non_transparent_bbox(&pixels, bbox_width);
     let edges = edge_stats(&pixels, bbox_width);
     let symmetry = rel_bbox.map(|b| symmetry_stats(&pixels, bbox_width, b));
-    let (mut dominant_regions, dominant_region_count) =
+    let (mut dominant_regions, cluster_sizes) =
         dominant_regions(&pixels, bbox_width, DEFAULT_TOP_REGIONS);
     for r in &mut dominant_regions {
         r.palette_name = palette::name_of(&project.palette, r.color).map(String::from);
@@ -517,8 +550,10 @@ pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeD
         other_colors_count,
         edges,
         symmetry,
-        dominant_region_count,
+        dominant_region_count: cluster_sizes.len(),
         dominant_regions,
+        clusters: clusters_of(&cluster_sizes),
+        frequency_bands,
     })
 }
 

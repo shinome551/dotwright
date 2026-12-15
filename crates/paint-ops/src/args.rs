@@ -566,6 +566,14 @@ pub struct AnalyzeArgs {
     #[arg(long)]
     #[serde(default)]
     pub background: Option<String>,
+    /// 絵の代わりに参照ガイド(guide set で設定)を、キャンバスに写した状態で分析する(レイヤー指定とは併用不可)
+    #[arg(long)]
+    #[serde(default)]
+    pub guide: bool,
+    /// 周波数帯域比 frequency_bands(低/中/高/超高域。細かさの指標)も計算する
+    #[arg(long)]
+    #[serde(default)]
+    pub bands: bool,
     /// 応答に含めるフィールド(カンマ区切り。例: non_transparent_bbox,symmetry)。省略時は全部
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
