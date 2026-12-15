@@ -79,21 +79,29 @@ pub fn select_fields(data: Value, fields: &[String]) -> Result<Value> {
     Ok(Value::Object(out))
 }
 
-/// checkpointとの差分統計。画像化(ファイル出力 / base64)はフロントエンド側で
+/// checkpoint 間(to 省略時は現在まで)の差分統計とレイヤー別内訳。画像化(ファイル出力 / base64)はフロントエンド側で
 /// DiffResult から行う。
 pub fn diff_stats(
     p: &Project,
     from: &str,
+    to: Option<&str>,
     region: Option<&str>,
 ) -> Result<(diff::DiffResult, Value)> {
-    let result = diff::diff_from_checkpoint(p, from, region)?;
+    let result = diff::diff_checkpoints(p, from, to, region)?;
     let mut data = serde_json::to_value(&result.stats).expect("serializable");
     data["from"] = json!(from);
+    if let Some(to) = to {
+        data["to"] = json!(to);
+    }
+    data["layers"] = json!(result.layers);
     if let Some(region) = region {
         data["region"] = json!(region);
     }
     Ok((result, data))
 }
+
+/// 出力画像 (pixels, width, height)。
+pub type Image = (Vec<Color>, u32, u32);
 
 /// preview 画像の指定(CLI / MCP 共通)。
 pub struct PreviewSpec<'a> {
@@ -102,6 +110,10 @@ pub struct PreviewSpec<'a> {
     pub max_side: Option<u32>,
     pub grid: bool,
     pub background: Option<&'a str>,
+    pub layer: Option<&'a str>,
+    pub exclude_layers: &'a [String],
+    /// 参照ガイドを半透明で重ねる
+    pub guide: bool,
 }
 
 /// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
@@ -112,13 +124,21 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
             "max-side cannot be combined with scale or grid",
         ));
     }
+    let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
+    if spec.guide {
+        let guide = p.guide_ref()?;
+        for (dst, g) in canvas.iter_mut().zip(guide.sample(p.width, p.height)) {
+            *dst = g.over(*dst, guide.opacity);
+        }
+    }
+    let view = render::View::new(p, canvas, spec.region)?;
     let (mut pixels, w, h, scale, downscale) = match spec.max_side {
-        Some(max_side) => render::preview_fit(p, max_side, spec.region)?,
+        Some(max_side) => render::preview_fit(&view, max_side)?,
         None => {
             let (px, w, h, s) = if spec.grid {
-                grid::grid_preview(p, spec.scale, spec.region)?
+                grid::grid_view(&view, spec.scale)?
             } else {
-                render::preview_pixels(p, spec.scale, spec.region)?
+                render::preview_view(&view, spec.scale)?
             };
             (px, w, h, s, 1)
         }
@@ -132,6 +152,15 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
     }
     if let Some(name) = spec.region {
         data["region"] = json!(name);
+    }
+    if spec.layer.is_some() {
+        data["layer"] = json!(target);
+    }
+    if !spec.exclude_layers.is_empty() {
+        data["excluded_layers"] = json!(spec.exclude_layers);
+    }
+    if spec.guide {
+        data["guide"] = crate::guide::describe(p);
     }
     if let Some(bg) = background {
         data["background"] = json!(bg.to_hex());

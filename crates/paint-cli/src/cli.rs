@@ -66,7 +66,7 @@ pub enum Command {
     },
     /// 構造化状態分析(bbox・透明率・色分布)
     Analyze(AnalyzeArgs),
-    /// checkpointと現在の合成結果を比較する
+    /// checkpointと現在(または --to の別checkpoint)を比較する
     Diff(DiffArgs),
     /// 合成結果をPNG出力する
     Export(ExportArgs),
@@ -107,6 +107,11 @@ pub enum Command {
     Batch(BatchArgs),
     /// 不透明ピクセルをパレット最近傍色へ置換する減色(アクティブレイヤー対象)
     Quantize(QuantizeArgs),
+    /// 参照ガイド画像(下絵)の設定と、絵との差分測定
+    Guide {
+        #[command(subcommand)]
+        cmd: GuideCmd,
+    },
     /// 操作ログ(JSONL)の分析
     Log {
         #[command(subcommand)]
@@ -217,6 +222,16 @@ impl Command {
             },
             Command::Batch(_) => "batch".into(),
             Command::Quantize(_) => "quantize".into(),
+            Command::Guide { cmd } => format!(
+                "guide.{}",
+                match cmd {
+                    GuideCmd::Set(_) => "set",
+                    GuideCmd::Adjust(_) => "adjust",
+                    GuideCmd::Info => "info",
+                    GuideCmd::Clear => "clear",
+                    GuideCmd::Diff(_) => "diff",
+                }
+            ),
             Command::Log { cmd } => match cmd {
                 LogCmd::Analyze(_) => "log.analyze".into(),
                 LogCmd::Seed => "log.seed".into(),
@@ -312,6 +327,12 @@ impl Command {
             } => v(a),
             Command::Batch(a) => v(a),
             Command::Quantize(a) => v(a),
+            Command::Guide { cmd } => match cmd {
+                GuideCmd::Set(a) => v(a),
+                GuideCmd::Adjust(a) => v(a),
+                GuideCmd::Diff(a) => v(a),
+                GuideCmd::Info | GuideCmd::Clear => empty(),
+            },
             Command::Log { cmd } => match cmd {
                 LogCmd::Analyze(a) => v(a),
                 LogCmd::Seed => empty(),
@@ -455,6 +476,33 @@ pub enum AnimateCmd {
 }
 
 #[derive(Subcommand)]
+pub enum GuideCmd {
+    /// PNGを参照ガイドとして埋め込む(既存のガイドは置き換え。undo対象外、exportには出ない)
+    Set(GuideSetArgs),
+    /// 位置・倍率・不透明度を変える(指定した項目だけ)
+    Adjust(GuideAdjustArgs),
+    /// 現在の設定を表示する
+    Info,
+    /// ガイドを外す
+    Clear,
+    /// ガイドと絵の形・色の差を測り、差分画像を出力する
+    Diff(GuideDiffArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct GuideDiffArgs {
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub compare: GuideCompareArgs,
+    /// 差分画像PNGの出力先(省略時は統計のみ)
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率)
+    #[arg(long)]
+    pub scale: Option<u32>,
+}
+
+#[derive(Subcommand)]
 pub enum LogCmd {
     /// 操作ログからコマンド頻度と頻出操作シーケンス(高レベルAPI候補)を集計する
     Analyze(LogAnalyzeArgs),
@@ -467,7 +515,10 @@ pub struct DiffArgs {
     /// 比較元checkpoint名
     #[arg(long)]
     pub from: String,
-    /// 名前付きregionの矩形内だけを比較する
+    /// 比較先checkpoint名(省略時は現在の状態)
+    #[arg(long)]
+    pub to: Option<String>,
+    /// 指定した矩形内だけを比較する(名前付きregion または座標 x,y,width,height)
     #[arg(long)]
     pub region: Option<String>,
     /// 差分可視化PNGの出力先
@@ -491,7 +542,7 @@ pub struct ExportArgs {
 pub struct PreviewArgs {
     #[arg(long)]
     pub output: PathBuf,
-    /// 名前付きregionの矩形に切り抜いて出力する(--grid時のラベルは絶対座標)
+    /// 指定した矩形に切り抜いて出力する(名前付きregion または座標 x,y,width,height。--grid時のラベルは絶対座標)
     #[arg(long)]
     pub region: Option<String>,
     /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。--grid時は最低8)
@@ -506,6 +557,15 @@ pub struct PreviewArgs {
     /// 長辺をこのピクセル数以下に収める(大判は整数分の1へ平均縮小、小さければ整数倍拡大。--scale / --grid と併用不可)
     #[arg(long)]
     pub max_side: Option<u32>,
+    /// 単一レイヤーだけを表示する(非表示でも可。省略時は可視レイヤーの合成結果)
+    #[arg(long)]
+    pub layer: Option<String>,
+    /// 合成から外すレイヤー(複数指定可。--layer とは併用不可)
+    #[arg(long = "exclude-layer")]
+    pub exclude_layer: Vec<String>,
+    /// 参照ガイド(guide set で設定)を半透明で重ねる
+    #[arg(long)]
+    pub guide: bool,
 }
 
 #[derive(Args, serde::Serialize)]

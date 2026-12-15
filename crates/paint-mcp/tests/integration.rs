@@ -909,3 +909,58 @@ async fn compact_outputs_over_mcp() {
     );
     client.cancel().await.unwrap();
 }
+
+/// 参照ガイド・座標 region・checkpoint 同士の diff(issue #12)が MCP からも使え、画像が返る。
+#[tokio::test]
+async fn visual_observation_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let reference = dir.path().join("ref.png");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
+    call_ok(&client, "checkpoint_save", json!({ "name": "a" })).await;
+    let rect = json!({ "x": 2, "y": 2, "width": 4, "height": 4, "color": "#ff0000", "fill": true });
+    call_ok(&client, "draw_rect", rect).await;
+    call_ok(&client, "checkpoint_save", json!({ "name": "b" })).await;
+    call_ok(&client, "export", json!({ "output": reference })).await;
+    call_ok(&client, "undo", json!({})).await;
+
+    let d = call_ok(&client, "diff", json!({ "from": "a", "to": "b" })).await;
+    assert_eq!(d["layers"][0]["added_pixels"], 16);
+
+    call_ok(&client, "guide_set", json!({ "input": reference })).await;
+    call_ok(&client, "guide_adjust", json!({ "x": 1 })).await;
+    let result = call(
+        &client,
+        "preview",
+        json!({ "guide": true, "region": "3,2,4,4", "scale": 1 }),
+    )
+    .await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(
+        (&data["width"], &data["guide"]["x"]),
+        (&json!(4), &json!(1))
+    );
+
+    let result = call(&client, "guide_diff", json!({ "mode": "heatmap" })).await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(data["silhouette"]["guide_only_pixels"], 16);
+    assert_eq!(
+        data["silhouette"]["guide_bbox"],
+        json!({ "x": 3, "y": 2, "width": 4, "height": 4 })
+    );
+    client.cancel().await.unwrap();
+
+    // ガイドは保存され、再起動後も残る
+    let client = spawn_server(&file).await;
+    let info = call_ok(&client, "guide_info", json!({})).await;
+    assert_eq!(info["guide"]["source"], "ref.png");
+    call_ok(&client, "guide_clear", json!({})).await;
+    assert_eq!(
+        call_err(&client, "guide_diff", json!({})).await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}

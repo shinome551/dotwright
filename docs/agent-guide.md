@@ -162,6 +162,8 @@ paint diff --from cp --region head   # region内の変更だけ数える
 paint preview --output head.png --region head [--grid]   # regionを切り抜き
 ```
 
+- 登録しなくても `--region 8,2,12,10`(`x,y,width,height`)のように座標をその場で渡せる。
+  同じ綴りの登録名があればそちらが優先。キャンバスに収まらなければ `OUT_OF_BOUNDS`。
 - `--region` と座標指定(`--x` 等)の併用はエラー。`copy` / `move` はどちらか一方が必須。
 - **bboxは静的**: `region move` などでピクセルを動かしても登録済みbboxは追従しない。
   動かした後は `region define` で再登録する。
@@ -179,12 +181,15 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
     # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
-paint diff --from <checkpoint> [--region head] [--output diff.png] [--scale <n>]
+paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
-paint preview --output preview.png [--region head] [--scale <n>] [--grid]
+paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
-    # --region: 名前付きregionの矩形に切り抜き(--gridのラベルは絶対座標のまま)
+    # --region: 指定した矩形に切り抜き(--gridのラベルは絶対座標のまま)
+    # --layer body: そのレイヤーだけを表示(非表示でも可。不透明度は掛けない)
+    # --exclude-layer background: 指定レイヤーを合成から外す(複数指定可。--layer とは併用不可)
+    # --guide: 参照ガイドを半透明で重ねる(下の「参照ガイド」)
     # --background "#282c34": 透明部をその色で埋める(UI の背景色上での見え方の確認。--grid と併用可)
     # --max-side 640: 長辺を 640px 以下に収める。大判(背景など)は整数分の1へ平均縮小(応答の downscale)、
     #   小さい素材は収まる最大の整数倍で拡大。--scale / --grid とは併用不可。export には影響しない
@@ -245,18 +250,48 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 - `--region` 指定時は統計がregion内に限定され、`region` フィールドに対象のbboxが入る
   (`non_transparent_bbox` や `dominant_regions` のbboxはキャンバス絶対座標のまま)。
 
-`diff` の data(checkpoint保存時と現在の合成結果の比較):
+`diff` の data(checkpoint `--from` と、現在または `--to` の checkpoint の合成結果の比較):
 
 ```json
 {
   "from": "before-shading",
   "changed_pixels": 34, "added_pixels": 20, "removed_pixels": 14, "recolored_pixels": 0,
-  "bbox": { "x": 10, "y": 5, "width": 8, "height": 12 }
+  "bbox": { "x": 10, "y": 5, "width": 8, "height": 12 },
+  "layers": [
+    { "name": "body", "status": "modified", "changed_pixels": 34, "added_pixels": 20, "removed_pixels": 14,
+      "recolored_pixels": 0, "bbox": { "x": 10, "y": 5, "width": 8, "height": 12 }, "opacity": [255, 200] }
+  ]
 }
 ```
 
+- `layers` は変更のあったレイヤーだけ(`status` は `added` / `removed` / `modified`)。生の画素の比較なので、
+  非表示レイヤーや隠れた部分の変更も数える。表示状態・不透明度が変わると `visible` / `opacity` に [変更前, 変更後] が付く。
 - `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
 - `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
+
+### 参照ガイド(guide)
+
+見本の画像を下絵として `.paint` に埋め込み、重ねて見る・差を測る。
+
+```sh
+paint guide set --input ref.png [--x 0 --y 0] [--scale 0.25] [--opacity 128] [--background auto]
+paint guide adjust [--x 2] [--y -1] [--scale 0.3] [--opacity 96]   # 指定した項目だけ変える
+paint guide info
+paint guide clear
+paint preview --output over.png --guide [--region 8,2,12,10] [--grid]
+paint guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --exclude-layer background] \
+    [--output gd.png] [--scale <n>]
+```
+
+- `--scale` は元画像に対する倍率(小数可)。省略時はキャンバスに収まる最大倍率で中央に置く。`--x` / `--y` は画像の左上。
+- ガイドはレイヤーではない: `export` / `analyze` / `diff` / `checkpoint` に影響せず、undo でも変わらない。
+- 画像は埋め込むので元ファイルは不要になる。長辺が 1024px(キャンバスの方が大きければその長辺)を超える画像は
+  整数分の1へ縮小して持つ(`reduction`)。`x` / `y` / `scale` の意味は変わらない。
+- `guide diff` の data: `silhouette`(`overlap_pixels` / `canvas_only_pixels`=はみ出し / `guide_only_pixels`=描き足りない /
+  `iou` / `canvas_bbox` / `guide_bbox`)と `color`(両方が塗られた画素の色の差。0=同色〜1=白と黒。`mean_error` / `max_error`)。
+- 画像の色: `silhouette` は 灰=重なり・赤=はみ出し・青=描き足りない。`heatmap` は 黒(同色)→赤→黄→白(最大)、片方だけの所はマゼンタ。
+- **背景が不透明だと形の比較にならない**(応答の `warnings` で知らせる)。見本側は `guide set --background auto`
+  (外周に接する単色の背景を透明にする。完全に同じ色の画素だけ)、絵の側は `--exclude-layer` で背景を外す。
 
 ### 部品の流用(stamp / import png)
 
@@ -423,6 +458,16 @@ paint undo
 paint checkpoint restore --name before-shading
 ```
 
+別案を比べるときは、案ごとに checkpoint を保存して戻ると分岐になる:
+
+```sh
+paint checkpoint save --name plan-a              # 案Aを保存
+paint checkpoint restore --name before-shading   # 分岐点へ戻って案Bを描く
+paint checkpoint save --name plan-b
+paint diff --from plan-a --to plan-b --output ab.png
+paint checkpoint restore --name plan-a           # 採用する案へ
+```
+
 ### 3. 誤描画の修正
 
 ```sh
@@ -474,7 +519,8 @@ claude mcp add paint -- /path/to/paint-mcp --file ./canvas.paint
   引数名はCLIのロングオプションと同じ(`--to-x` → `to_x`)。
 - 応答はCLIの `data` 相当がstructured contentで返る(変更系は `changed_pixels` / `undo_depth` / `warnings` も同様)。
   エラーはツールエラーとして `code` / `message` が返る。
-- `preview` / `diff` はPNGファイルを書かず **base64画像コンテンツ** で返す(`diff` は `image: false` で統計のみ)。
+- `preview` / `diff` / `guide_diff` はPNGファイルを書かず **base64画像コンテンツ** で返す
+  (`diff` / `guide_diff` は `image: false` で統計のみ)。
   `export` / `animate_export` はファイル出力。`sheet_export` は `output` 省略時にbase64画像で返る
   (全フレームの見た目を一度に確認する用途に便利)。
 - `batch` はスクリプトファイルではなく `operations` 配列を直接渡す

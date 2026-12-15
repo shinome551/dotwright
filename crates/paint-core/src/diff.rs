@@ -108,50 +108,112 @@ pub fn diff_image(before: &[Color], after: &[Color]) -> Vec<Color> {
         .collect()
 }
 
-/// `diff_from_checkpoint` の結果。region指定時、合成バッファは切り抜き済みで
+/// レイヤー1枚ぶんの変更。統計は不透明度・表示状態を掛けない生の画素の比較なので、
+/// 非表示レイヤーや上のレイヤーに隠れた変更も数える。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LayerDiff {
+    pub name: String,
+    /// "added" / "removed" / "modified"
+    pub status: &'static str,
+    #[serde(flatten)]
+    pub stats: DiffStats,
+    /// 表示状態が変わったときだけ [変更前, 変更後]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible: Option<[bool; 2]>,
+    /// 不透明度が変わったときだけ [変更前, 変更後]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<[u8; 2]>,
+}
+
+/// `diff_checkpoints` の結果。region指定時、合成バッファは切り抜き済みで
 /// width/height はその矩形サイズになる。
 #[derive(Debug)]
 pub struct DiffResult {
     pub stats: DiffStats,
-    /// checkpoint側の合成結果
+    /// 変更のあったレイヤーだけ(比較先の並び順。削除されたレイヤーは末尾)
+    pub layers: Vec<LayerDiff>,
+    /// 比較元の合成結果
     pub before: Vec<Color>,
-    /// 現在側の合成結果
+    /// 比較先の合成結果
     pub after: Vec<Color>,
     pub width: u32,
     pub height: u32,
 }
 
-/// checkpoint 保存時と現在の可視レイヤー合成結果を比較する。
-/// 比較対象は双方とも「それぞれの時点のアクティブフレーム」の合成結果。
-/// `region` 指定時は名前付きregionの矩形内だけを比較し、bboxは絶対座標で返す。
-pub fn diff_from_checkpoint(
+/// checkpoint `from` と `to`(省略時は現在)の可視レイヤー合成結果を比較する。
+/// 比較対象は双方とも「それぞれの時点のアクティブフレーム」。
+/// `region` 指定時はその矩形内だけを比較し、bboxは絶対座標で返す。
+pub fn diff_checkpoints(
     project: &Project,
-    checkpoint: &str,
+    from: &str,
+    to: Option<&str>,
     region: Option<&str>,
 ) -> Result<DiffResult> {
     let rect = project.resolve_region(region)?;
-    let snap = project.checkpoint(checkpoint)?;
-    let mut before = render::composite_layers(
-        &snap.active_frame_ref().layers,
-        project.width,
-        project.height,
-    );
-    let mut after = render::composite(project);
-    let (width, height) = match rect {
-        Some(r) => {
-            before = render::crop_pixels(&before, project.width, r);
-            after = render::crop_pixels(&after, project.width, r);
-            (r.width, r.height)
-        }
-        None => (project.width, project.height),
+    let from = project.checkpoint(from)?.active_frame_ref();
+    let to = match to {
+        Some(name) => project.checkpoint(name)?.active_frame_ref(),
+        None => project.active_frame_ref(),
     };
-    let mut stats = diff_stats(&before, &after, width);
-    if let (Some(r), Some(bbox)) = (rect, &mut stats.bbox) {
-        bbox.x += r.x as u32;
-        bbox.y += r.y as u32;
+    let (w, h) = (project.width, project.height);
+    let crop = |pixels: Vec<Color>| match rect {
+        Some(r) => render::crop_pixels(&pixels, w, r),
+        None => pixels,
+    };
+    let (width, height) = rect.map_or((w, h), |r| (r.width, r.height));
+    let stats_of = |before: &[Color], after: &[Color]| {
+        let mut stats = diff_stats(before, after, width);
+        if let (Some(r), Some(bbox)) = (rect, &mut stats.bbox) {
+            bbox.x += r.x as u32;
+            bbox.y += r.y as u32;
+        }
+        stats
+    };
+
+    // レイヤー名はフレーム内で一意で改名操作も無いため、名前で対応づける(id は削除後に再利用されうる)
+    let blank = vec![Color::TRANSPARENT; (width * height) as usize];
+    let mut layers = Vec::new();
+    for after in &to.layers {
+        let before = from.layers.iter().find(|l| l.name == after.name);
+        let before_pixels = before.map_or_else(|| blank.clone(), |l| crop(l.pixels.clone()));
+        let stats = stats_of(&before_pixels, &crop(after.pixels.clone()));
+        let visible = before
+            .filter(|b| b.visible != after.visible)
+            .map(|b| [b.visible, after.visible]);
+        let opacity = before
+            .filter(|b| b.opacity != after.opacity)
+            .map(|b| [b.opacity, after.opacity]);
+        if before.is_none() || stats.changed_pixels > 0 || visible.is_some() || opacity.is_some() {
+            layers.push(LayerDiff {
+                name: after.name.clone(),
+                status: if before.is_none() {
+                    "added"
+                } else {
+                    "modified"
+                },
+                stats,
+                visible,
+                opacity,
+            });
+        }
     }
+    for before in &from.layers {
+        if !to.layers.iter().any(|l| l.name == before.name) {
+            layers.push(LayerDiff {
+                name: before.name.clone(),
+                status: "removed",
+                stats: stats_of(&crop(before.pixels.clone()), &blank),
+                visible: None,
+                opacity: None,
+            });
+        }
+    }
+
+    let before = crop(render::composite_layers(&from.layers, w, h));
+    let after = crop(render::composite_layers(&to.layers, w, h));
     Ok(DiffResult {
-        stats,
+        stats: stats_of(&before, &after),
+        layers,
         before,
         after,
         width,
@@ -236,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn diff_from_checkpoint_composites() {
+    fn diff_checkpoint_composites() {
         let mut p = Project::new(2, 1, None).unwrap();
         p.checkpoint_save("cp").unwrap();
         p.layers[0].pixels[0] = R;
@@ -244,14 +306,14 @@ mod tests {
         p.add_layer("hidden", None).unwrap();
         p.layers[1].pixels[1] = G;
         p.set_layer_visible("hidden", false).unwrap();
-        let r = diff_from_checkpoint(&p, "cp", None).unwrap();
+        let r = diff_checkpoints(&p, "cp", None, None).unwrap();
         assert_eq!((r.width, r.height), (2, 1));
         assert_eq!(r.before, vec![T, T]);
         assert_eq!(r.after, vec![R, T]);
         assert_eq!(r.stats.added_pixels, 1);
         assert_eq!(r.stats.changed_pixels, 1);
         assert_eq!(
-            diff_from_checkpoint(&p, "nope", None).unwrap_err().code(),
+            diff_checkpoints(&p, "nope", None, None).unwrap_err().code(),
             "UNKNOWN_CHECKPOINT"
         );
     }
@@ -263,7 +325,7 @@ mod tests {
         p.checkpoint_save("cp").unwrap();
         p.layers[0].pixels[3 * 8 + 3] = R; // (3,3) region内
         p.layers[0].pixels[7 * 8 + 7] = G; // (7,7) region外
-        let r = diff_from_checkpoint(&p, "cp", Some("head")).unwrap();
+        let r = diff_checkpoints(&p, "cp", None, Some("head")).unwrap();
         assert_eq!((r.width, r.height), (3, 3));
         assert_eq!(r.before.len(), 9);
         assert_eq!(r.after.len(), 9);
@@ -278,7 +340,7 @@ mod tests {
             })
         );
         assert_eq!(
-            diff_from_checkpoint(&p, "cp", Some("nope"))
+            diff_checkpoints(&p, "cp", None, Some("nope"))
                 .unwrap_err()
                 .code(),
             "UNKNOWN_REGION"

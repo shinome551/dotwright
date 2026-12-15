@@ -149,7 +149,10 @@ fn session_id() -> &'static str {
 /// 現在のProject全体(履歴・checkpoint込み)を圧縮して `log.seed` エントリを作る。
 /// リプレイはこのエントリを起点に後続の操作を再実行する。
 pub fn seed_entry(source: &str, project: &Project) -> Result<LogEntry> {
-    let json = serde_json::to_vec(project)
+    // ガイドは絵の状態に影響しない(リプレイでも使わない)ので、ログを太らせないよう外す
+    let mut stripped = project.clone();
+    stripped.guide = None;
+    let json = serde_json::to_vec(&stripped)
         .map_err(|e| PaintError::invalid_format(format!("cannot serialize project: {e}")))?;
     let mut entry = LogEntry::new(source, SEED_COMMAND, Value::Null);
     entry.state = Some(pixel_codec::compress_b64(&json));

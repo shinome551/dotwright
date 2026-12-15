@@ -65,6 +65,7 @@ pub fn info(p: &Project, file: &Path, a: &InfoArgs) -> Value {
         "palette": p.palette,
         "palette_mode": p.palette_mode.as_str(),
         "regions": p.regions,
+        "guide": crate::guide::describe(p),
         "history": {
             "undo_depth": p.history.undo.len(),
             "redo_depth": p.history.redo.len(),

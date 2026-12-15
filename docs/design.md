@@ -340,9 +340,11 @@ enum PixelDelta {
 |---|---|---|
 | `paint get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
 | `paint analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
-| `paint diff` | `--from <checkpoint> [--output <path>] [--scale <n>]` | チェックポイントと現在の合成結果を比較(§3.5) |
+| `paint diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
+| `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
+| `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
-| `paint preview` | `--output <path> [--scale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
+| `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
 
 #### palette
 
@@ -436,7 +438,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 ### 3.5 diff出力仕様
 
-チェックポイント保存時と現在の可視レイヤー合成結果をピクセル単位で比較する。
+チェックポイント保存時と現在(`--to` 指定時はそのチェックポイント)の可視レイヤー合成結果をピクセル単位で比較する。
 
 ```json
 {
@@ -455,6 +457,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 * 分類: `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士で色が異なる。`changed_pixels` は3分類の合計。
 * 変更なしの場合 `bbox` は `null`。
+* `layers` に変更のあったレイヤーの内訳(生の画素の統計と、表示状態・不透明度の変化)を載せる。レイヤーは名前で対応づける(id は削除後に再利用されうるため)。
 * `--output <path>` 指定時は差分可視化PNGも生成: 変更なし=現在色を減光グレースケール、added=緑 `#00ff00`、removed=赤 `#ff0000`、recolored=黄 `#ffff00`。`--scale` はpreviewと同じ既定(長辺256px以上)。
 * 読み取り専用コマンドであり、undo履歴には乗らない。
 
@@ -523,7 +526,6 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 * 履歴込みJSONのファイルサイズ: undo/redoの差分化(format_version 2)で解消済み。残るのはcheckpointの完全スナップショット分のみで、必要なら個数上限の導入で対応。
 * Windows環境でのrenameによるアトミック書き込みは同一ボリューム内でのみ保証される点に注意。
 * opacityのMVP実装は合成時乗算のみで、レイヤーモード(乗算・スクリーン等)は持たない。
-* diffの比較対象は合成結果のみ。レイヤー単位diffが必要になったら `--layer` オプションで拡張する。
 
 ---
 

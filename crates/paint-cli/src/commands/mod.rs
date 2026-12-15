@@ -8,7 +8,8 @@ use std::path::Path;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project, Result};
 use paint_ops::{
-    batch, draw as ops_draw, frame, history, layer, observe, palette, pixelmap, region, share,
+    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, pixelmap, region,
+    share,
 };
 use serde_json::{json, Value};
 
@@ -91,6 +92,9 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
                 max_side: args.max_side,
                 grid: args.grid,
                 background: args.background.as_deref(),
+                layer: args.layer.as_deref(),
+                exclude_layers: &args.exclude_layer,
+                guide: args.guide,
             };
             let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
             render::write_png(&args.output, &pixels, w, h)?;
@@ -143,6 +147,22 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             cmd_batch(file, args, batch_id)
         }
         Command::Quantize(args) => mutate(file, |p, _| palette::quantize(p, args)),
+        // 名前付きregionと同じく、絵の内容ではないメタデータなので undo 履歴に乗せない
+        Command::Guide { cmd } => match cmd {
+            GuideCmd::Set(args) => mutate_no_history(file, |p| guide::set(p, args)),
+            GuideCmd::Adjust(args) => mutate_no_history(file, |p| guide::adjust(p, args)),
+            GuideCmd::Clear => mutate_no_history(file, guide::clear),
+            GuideCmd::Info => read_only(file, |p| Ok(json!({ "guide": guide::describe(p) }))),
+            GuideCmd::Diff(args) => read_only(file, |p| {
+                let (view, mut data) = guide::diff(p, &args.compare)?;
+                if let Some(output) = &args.output {
+                    let (pixels, w, h) = guide::diff_image(&view, args.scale, &mut data)?;
+                    render::write_png(output, &pixels, w, h)?;
+                    data["output"] = json!(output.display().to_string());
+                }
+                Ok(data)
+            }),
+        },
         Command::Log { cmd } => match cmd {
             LogCmd::Analyze(args) => cmd_log_analyze(file, args),
             LogCmd::Seed => cmd_log_seed(file),
@@ -190,7 +210,8 @@ fn cmd_frame(p: &mut Project, cmd: FrameCmd) -> Result<Value> {
 }
 
 fn cmd_diff(p: &Project, args: DiffArgs) -> Result<Value> {
-    let (result, mut data) = observe::diff_stats(p, &args.from, args.region.as_deref())?;
+    let (result, mut data) =
+        observe::diff_stats(p, &args.from, args.to.as_deref(), args.region.as_deref())?;
     if let Some(output) = &args.output {
         // export / preview と同じ検証を通す(scale 0 の panic と巨大出力を防ぐ)
         let scale = match args.scale {

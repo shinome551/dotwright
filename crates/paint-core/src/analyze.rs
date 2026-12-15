@@ -389,6 +389,32 @@ fn clear_border_background(pixels: &mut [Color], width: u32, height: u32, bg: Co
     cleared
 }
 
+/// 背景色を決め、外周に接するその色の連結領域を透明にする。
+pub fn clear_background(
+    pixels: &mut [Color],
+    width: u32,
+    height: u32,
+    spec: BackgroundSpec,
+) -> Result<BackgroundInfo> {
+    let (color, source) = match spec {
+        BackgroundSpec::Color(c) => (c, "explicit"),
+        BackgroundSpec::Auto => (
+            detect_corner_background(pixels, width, height).ok_or_else(|| {
+                PaintError::invalid_argument(
+                    "cannot detect background: fewer than 3 corners share an opaque \
+                     color (specify --background <color>)",
+                )
+            })?,
+            "auto",
+        ),
+    };
+    Ok(BackgroundInfo {
+        color,
+        source,
+        excluded_pixels: clear_border_background(pixels, width, height, color),
+    })
+}
+
 /// `--layer` 指定時は単一レイヤー、省略時は可視レイヤーの合成結果を分析する。
 /// `region` 指定時は名前付きregionの矩形内だけを分析する(bboxは絶対座標で返す)。
 pub fn analyze(
@@ -410,65 +436,12 @@ pub fn analyze(
 
 pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeData> {
     let (layer, top_colors, region) = (opts.layer, opts.top_colors, opts.region);
-    let named = region
-        .map(|n| project.named_region(n))
-        .transpose()?
-        .cloned();
-    if layer.is_some() && !opts.exclude_layers.is_empty() {
-        return Err(PaintError::invalid_argument(
-            "exclude-layer cannot be combined with layer",
-        ));
-    }
-    for name in opts.exclude_layers {
-        project.layer_by_name(name)?;
-    }
-    let (target, mut pixels) = match layer {
-        Some(name) => (
-            name.to_string(),
-            project.layer_by_name(name)?.pixels.clone(),
-        ),
-        None if opts.exclude_layers.is_empty() => {
-            ("composite".to_string(), render::composite(project))
-        }
-        None => {
-            let kept: Vec<_> = project
-                .layers
-                .iter()
-                .filter(|l| !opts.exclude_layers.contains(&l.name))
-                .cloned()
-                .collect();
-            (
-                "composite".to_string(),
-                render::composite_layers(&kept, project.width, project.height),
-            )
-        }
-    };
-    let background = match opts.background {
-        None => None,
-        Some(spec) => {
-            let (color, source) = match spec {
-                BackgroundSpec::Color(c) => (c, "explicit"),
-                BackgroundSpec::Auto => (
-                    detect_corner_background(&pixels, project.width, project.height).ok_or_else(
-                        || {
-                            PaintError::invalid_argument(
-                                "cannot detect background: fewer than 3 corners share an opaque \
-                                 color (specify --background <color>)",
-                            )
-                        },
-                    )?,
-                    "auto",
-                ),
-            };
-            let excluded_pixels =
-                clear_border_background(&mut pixels, project.width, project.height, color);
-            Some(BackgroundInfo {
-                color,
-                source,
-                excluded_pixels,
-            })
-        }
-    };
+    let named = region.map(|n| project.named_region(n)).transpose()?;
+    let (target, mut pixels) = render::select_pixels(project, layer, opts.exclude_layers)?;
+    let background = opts
+        .background
+        .map(|spec| clear_background(&mut pixels, project.width, project.height, spec))
+        .transpose()?;
     // region 内に切り抜き。bbox 計算用の幅と絶対座標へのオフセットも region 基準にする。
     let (pixels, bbox_width, off_x, off_y) = match &named {
         Some(r) => (

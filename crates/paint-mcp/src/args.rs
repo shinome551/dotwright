@@ -2,6 +2,7 @@
 //! 変更系・観察系の共通引数はpaint-ops(paint_ops::args)でCLIと共有しており、
 //! ここに残るのは出力形態がCLIと異なる(base64画像返却・出力先省略可)ものだけ。
 
+use paint_ops::args::GuideDiffMode;
 use paint_ops::batch::BatchOpSpec;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -11,7 +12,10 @@ use serde::Deserialize;
 pub struct DiffArgs {
     /// 比較元checkpoint名
     pub from: String,
-    /// 名前付きregionの矩形内だけを比較する
+    /// 比較先checkpoint名(省略時は現在の状態)
+    #[serde(default)]
+    pub to: Option<String>,
+    /// 指定した矩形内だけを比較する(名前付きregion または座標 x,y,width,height)
     #[serde(default)]
     pub region: Option<String>,
     /// 差分可視化PNG(base64)を応答に含める(省略時はtrue)
@@ -35,7 +39,7 @@ pub struct ExportArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewArgs {
-    /// 名前付きregionの矩形に切り抜いて出力する(grid時のラベルは絶対座標)
+    /// 指定した矩形に切り抜いて出力する(名前付きregion または座標 x,y,width,height。grid時のラベルは絶対座標)
     #[serde(default)]
     pub region: Option<String>,
     /// 拡大倍率(省略時は長辺256px以上になる最小整数倍率。grid時は最低8)
@@ -50,6 +54,38 @@ pub struct PreviewArgs {
     /// 長辺をこのピクセル数以下に収める(大判は整数分の1へ平均縮小、小さければ整数倍拡大。scale / grid と併用不可)
     #[serde(default)]
     pub max_side: Option<u32>,
+    /// 単一レイヤーだけを表示する(非表示でも可。省略時は可視レイヤーの合成結果)
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 合成から外すレイヤー(layer とは併用不可)
+    #[serde(default)]
+    pub exclude_layer: Vec<String>,
+    /// 参照ガイド(guide_set で設定)を半透明で重ねる(省略時はfalse)
+    #[serde(default)]
+    pub guide: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideDiffArgs {
+    /// 差分画像の種類(省略時は silhouette)
+    #[serde(default)]
+    pub mode: GuideDiffMode,
+    /// 比較する範囲(名前付きregion または座標 x,y,width,height)
+    #[serde(default)]
+    pub region: Option<String>,
+    /// 単一レイヤーをガイドと比べる(省略時は可視レイヤーの合成結果)
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 合成から外すレイヤー(layer とは併用不可)
+    #[serde(default)]
+    pub exclude_layer: Vec<String>,
+    /// 差分画像PNG(base64)を応答に含める(省略時はtrue)
+    #[serde(default)]
+    pub image: Option<bool>,
+    /// 差分画像の拡大倍率(省略時は長辺256px以上になる最小整数倍率)
+    #[serde(default)]
+    pub scale: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
