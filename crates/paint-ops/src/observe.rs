@@ -3,7 +3,7 @@
 use paint_core::{analyze, diff, draw, grid, render, Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
-use crate::args::{AnalyzeArgs, GetPixelArgs};
+use crate::args::{AnalyzeArgs, Axis, GetPixelArgs};
 
 pub fn get_pixel(p: &Project, a: GetPixelArgs) -> Result<Value> {
     let (color, target) = match &a.layer {
@@ -114,6 +114,12 @@ pub struct PreviewSpec<'a> {
     pub exclude_layers: &'a [String],
     /// 参照ガイドを半透明で重ねる
     pub guide: bool,
+    pub flip: Option<Axis>,
+    pub grayscale: bool,
+    /// ガウスぼかしの標準偏差(キャンバスの画素単位)
+    pub blur: Option<f64>,
+    /// 整数分の1へ平均縮小してから表示する
+    pub downscale: Option<u32>,
 }
 
 /// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
@@ -124,6 +130,14 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
             "max-side cannot be combined with scale or grid",
         ));
     }
+    if spec.downscale.is_some() && (spec.max_side.is_some() || spec.grid) {
+        return Err(PaintError::invalid_argument(
+            "downscale cannot be combined with max-side or grid",
+        ));
+    }
+    if spec.downscale == Some(0) {
+        return Err(PaintError::invalid_argument("downscale must be >= 1"));
+    }
     let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
     if spec.guide {
         let guide = p.guide_ref()?;
@@ -131,7 +145,18 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
             *dst = g.over(*dst, guide.opacity);
         }
     }
-    let view = render::View::new(p, canvas, spec.region)?;
+    // 切り抜きの前にぼかし、矩形の端にも周囲の色が効くようにする
+    if let Some(sigma) = spec.blur {
+        canvas = render::blur(&canvas, p.width, p.height, sigma)?;
+    }
+    let mut view = render::View::new(p, canvas, spec.region)?;
+    if let Some(d) = spec.downscale {
+        (view.pixels, view.width, view.height) =
+            render::shrink_pixels(&view.pixels, view.width, view.height, d);
+    }
+    if let Some(axis) = spec.flip {
+        view.flip(axis.into());
+    }
     let (mut pixels, w, h, scale, downscale) = match spec.max_side {
         Some(max_side) => render::preview_fit(&view, max_side)?,
         None => {
@@ -140,11 +165,14 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
             } else {
                 render::preview_view(&view, spec.scale)?
             };
-            (px, w, h, s, 1)
+            (px, w, h, s, spec.downscale.unwrap_or(1))
         }
     };
     if let Some(bg) = background {
         render::flatten(&mut pixels, bg);
+    }
+    if spec.grayscale {
+        render::grayscale(&mut pixels);
     }
     let mut data = json!({ "width": w, "height": h, "scale": scale, "grid": spec.grid });
     if downscale > 1 {
@@ -161,6 +189,15 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
     }
     if spec.guide {
         data["guide"] = crate::guide::describe(p);
+    }
+    if let Some(axis) = spec.flip {
+        data["flip"] = json!(axis);
+    }
+    if spec.grayscale {
+        data["grayscale"] = json!(true);
+    }
+    if let Some(sigma) = spec.blur {
+        data["blur"] = json!(sigma);
     }
     if let Some(bg) = background {
         data["background"] = json!(bg.to_hex());

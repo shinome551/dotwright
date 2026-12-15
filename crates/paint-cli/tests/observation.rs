@@ -390,3 +390,118 @@ fn guide_diff_measures_shape_and_color() {
     let d = ok(&file, &["guide", "diff", "--exclude-layer", "bg"]);
     assert_eq!(d["silhouette"]["iou"], 0.6);
 }
+
+/// 評価用の変換(項目5)。失敗モード: 反転で座標ラベルが表示位置のままになり修正箇所を読み違える、
+/// ぼかしに透明画素の黒が混ざる・切り抜き端で周囲が無視される、ファイルが書き換わる。
+#[test]
+fn evaluation_transforms_change_only_the_view() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 8);
+    fill_rect(&file, [0, 0, 4, 8], "#ff0000");
+    fill_rect(&file, [0, 0, 1, 1], "#0000ff");
+    let saved = std::fs::read(&file).unwrap();
+
+    // 反転(値の省略は左右)。region は元の座標で切ってから反転する
+    let (data, g) = preview(&file, &["--region", "0,0,5,2", "--flip"]);
+    assert_eq!(data["flip"], "h");
+    assert_eq!(g.px[..5], [CLEAR, RED, RED, RED, BLUE], "左右が逆になる");
+    let (_, g) = preview(&file, &["--flip", "v"]);
+    assert_eq!((g.at(0, 7), g.at(0, 0)), (BLUE, RED));
+
+    // グレースケール: BT.601。背景色にも効き、alpha は保つ
+    let (_, g) = preview(&file, &["--grayscale"]);
+    assert_eq!(
+        (g.at(1, 1), g.at(0, 0)),
+        ([76, 76, 76, 255], [29, 29, 29, 255])
+    );
+    assert_eq!(g.at(7, 7), CLEAR);
+    let (_, g) = preview(&file, &["--grayscale", "--background", "#00ff00"]);
+    assert_eq!(g.at(7, 7), [149, 149, 149, 255]);
+
+    // ぼかし: 色は赤のまま alpha だけが境目で広がる。切り抜いても全体表示と同じ値
+    let (_, full) = preview(&file, &["--layer", "background", "--blur", "1"]);
+    let edge = full.at(4, 6);
+    assert_eq!(edge[..3], [255, 0, 0], "透明画素の色が混ざらない");
+    assert!((60..110).contains(&edge[3]), "{edge:?}");
+    let (_, part) = preview(&file, &["--blur", "1", "--region", "4,6,1,1"]);
+    assert_eq!(part.px, [edge]);
+
+    // 縮小: 4x4 の平均を表示する
+    let (data, g) = preview(&file, &["--downscale", "4", "--region", "2,4,4,4"]);
+    assert_eq!((&data["downscale"], g.w), (&json!(4), 1));
+    assert_eq!(g.px, [[255, 0, 0, 128]]);
+
+    assert_eq!(std::fs::read(&file).unwrap(), saved, "ファイルは変わらない");
+    for bad in [
+        ["--blur", "0"],
+        ["--blur", "NaN"],
+        ["--blur", "33"],
+        ["--downscale", "0"],
+    ] {
+        let args = [&["preview", "--output", "unused.png"], &bad[..]].concat();
+        assert_eq!(err_code(&file, &args), "INVALID_ARGUMENT", "{bad:?}");
+    }
+    let args = [
+        "preview",
+        "--output",
+        "unused.png",
+        "--grid",
+        "--downscale",
+        "2",
+    ];
+    assert_eq!(err_code(&file, &args), "INVALID_ARGUMENT");
+}
+
+/// 反転 + グリッド: 同じ座標のラベルとセルが、反転しない表示と同じ組で並ぶ。
+#[test]
+fn flipped_grid_labels_show_original_coordinates() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 120);
+    fill_rect(&file, [101, 103, 1, 1], "#ff0000");
+    let out = dir.path().join("g.png");
+    let render = |extra: &[&str]| {
+        let mut args = vec![
+            "preview",
+            "--grid",
+            "--scale",
+            "15",
+            "--region",
+            "100,100,4,4",
+            "--output",
+            s(&out),
+        ];
+        args.extend_from_slice(extra);
+        ok(&file, &args);
+        let (w, h, px) = read_png(&out);
+        Grid { w, h, px }
+    };
+    // scale 15 ではどの座標にもラベルが付く。余白: 左 = 3桁(11px)+4、上 = 7
+    let (left, top, pitch) = (15, 7, 16);
+    let label_x = |g: &Grid, i: u32| -> Vec<[u8; 4]> {
+        (0..top)
+            .flat_map(|y| (0..pitch).map(move |x| (left + 1 + i * pitch + x, y)))
+            .map(|(x, y)| if x < g.w { g.at(x, y) } else { [255; 4] })
+            .collect()
+    };
+    let label_y = |g: &Grid, j: u32| -> Vec<[u8; 4]> {
+        (0..pitch - 1)
+            .flat_map(|y| (0..left).map(move |x| (x, top + 1 + j * pitch + y)))
+            .map(|(x, y)| g.at(x, y))
+            .collect()
+    };
+    let cell = |g: &Grid, i: u32, j: u32| g.at(left + 5 + i * pitch, top + 5 + j * pitch);
+    let (normal, h, v) = (
+        render(&[]),
+        render(&["--flip", "h"]),
+        render(&["--flip", "v"]),
+    );
+    assert_eq!(cell(&normal, 1, 3), RED);
+    assert_eq!(cell(&h, 2, 3), RED);
+    assert_eq!(cell(&v, 1, 0), RED);
+    assert_ne!(label_x(&normal, 0), label_x(&normal, 3));
+    for i in 0..4 {
+        assert_eq!(label_x(&h, i), label_x(&normal, 3 - i), "列 {i}");
+        assert_eq!(label_y(&h, i), label_y(&normal, i));
+        assert_eq!(label_y(&v, i), label_y(&normal, 3 - i), "行 {i}");
+    }
+}

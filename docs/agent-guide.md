@@ -190,6 +190,11 @@ paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale
     # --layer body: そのレイヤーだけを表示(非表示でも可。不透明度は掛けない)
     # --exclude-layer background: 指定レイヤーを合成から外す(複数指定可。--layer とは併用不可)
     # --guide: 参照ガイドを半透明で重ねる(下の「参照ガイド」)
+    # 評価用の変換(表示だけでファイルは変わらない。併用可):
+    #   --flip [h|v]: 左右(既定)/ 上下に反転。--grid の座標ラベルは元の座標のままなので、そのまま修正箇所の指定に使える
+    #   --grayscale: 明暗だけにする(BT.601 輝度)
+    #   --blur 1.5: ガウスぼかし(標準偏差。キャンバスのピクセル単位。切り抜く前に掛ける)
+    #   --downscale 4: 4x4 ごとに平均して縮小し、その結果を拡大表示する(--max-side / --grid とは併用不可)
     # --background "#282c34": 透明部をその色で埋める(UI の背景色上での見え方の確認。--grid と併用可)
     # --max-side 640: 長辺を 640px 以下に収める。大判(背景など)は整数分の1へ平均縮小(応答の downscale)、
     #   小さい素材は収まる最大の整数倍で拡大。--scale / --grid とは併用不可。export には影響しない
@@ -500,6 +505,8 @@ paint layer merge --name effects --into body
   以後の編集・確認(`--region`)を名前参照にすると座標ミスが減る。移動したら再登録を忘れずに。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
 - 座標を正確に読みたいときは `preview --grid`(MCPでは `grid: true`)。ピクセルがグリッド線で区切られ、上端・左端に座標ラベルが付く。
+- 見慣れて粗に気づきにくくなったら、`preview --flip`(左右の歪み)、`--grayscale`(明暗の分離)、
+  `--blur` / `--downscale`(大きな形の読みやすさ)で見直す。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。
 
 ## MCPサーバ経由の利用

@@ -566,6 +566,18 @@ pub struct PreviewArgs {
     /// 参照ガイド(guide set で設定)を半透明で重ねる
     #[arg(long)]
     pub guide: bool,
+    /// 表示を反転する(h=左右 / v=上下。値の省略時は h。--grid の座標ラベルは元の座標のまま)
+    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "h")]
+    pub flip: Option<Axis>,
+    /// 明暗だけのグレースケールで表示する
+    #[arg(long)]
+    pub grayscale: bool,
+    /// ガウスぼかしを掛ける(標準偏差。キャンバスのピクセル単位、小数可、最大32)
+    #[arg(long)]
+    pub blur: Option<f64>,
+    /// 整数分の1へ平均縮小してから表示する(小さく見たときの読みやすさの確認。--max-side / --grid とは併用不可)
+    #[arg(long)]
+    pub downscale: Option<u32>,
 }
 
 #[derive(Args, serde::Serialize)]

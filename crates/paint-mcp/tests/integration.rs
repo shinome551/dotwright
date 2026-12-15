@@ -943,6 +943,24 @@ async fn visual_observation_over_mcp() {
         (&json!(4), &json!(1))
     );
 
+    let result = call(
+        &client,
+        "preview",
+        json!({ "flip": "h", "grayscale": true, "blur": 1.5, "downscale": 2 }),
+    )
+    .await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(
+        (
+            &data["flip"],
+            &data["grayscale"],
+            &data["blur"],
+            &data["downscale"]
+        ),
+        (&json!("h"), &json!(true), &json!(1.5), &json!(2))
+    );
+
     let result = call(&client, "guide_diff", json!({ "mode": "heatmap" })).await;
     decode_png_content(&result);
     let data = result.structured_content.unwrap();

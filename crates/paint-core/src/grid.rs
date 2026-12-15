@@ -37,7 +37,7 @@ const DIGITS: [[u8; 5]; 10] = [
 ];
 
 /// グリッド・ラベル込みの出力レイアウト。
-/// region切り抜き時も座標ラベルはキャンバス絶対座標を表示する(origin_x/y が左上の絶対座標)。
+/// region切り抜き時も座標ラベルはキャンバス絶対座標を表示する。
 struct Layout {
     scale: u32,
     /// セル1個+グリッド線1本ぶんの周期
@@ -46,8 +46,6 @@ struct Layout {
     margin_top: u32,
     /// 座標ラベル(=濃色グリッド線)の間隔。絶対座標の倍数位置に付く。
     label_step: u32,
-    origin_x: u32,
-    origin_y: u32,
     out_w: u32,
     out_h: u32,
 }
@@ -71,8 +69,6 @@ impl Layout {
             margin_left,
             margin_top,
             label_step,
-            origin_x,
-            origin_y,
             out_w: margin_left + width * pitch + 1,
             out_h: margin_top + height * pitch + 1,
         }
@@ -136,20 +132,20 @@ pub fn grid_view(view: &render::View, scale: Option<u32>) -> Result<(Vec<Color>,
         None => default_grid_scale_at(w, h, ox, oy),
     };
     let layout = Layout::new(w, h, scale, ox, oy);
-    let pixels = draw_grid(&view.pixels, w, h, &layout);
+    let pixels = draw_grid(view, &layout);
     Ok((pixels, layout.out_w, layout.out_h, scale))
 }
 
-fn draw_grid(src: &[Color], width: u32, height: u32, l: &Layout) -> Vec<Color> {
+fn draw_grid(view: &render::View, l: &Layout) -> Vec<Color> {
+    let (src, width, height) = (&view.pixels, view.width, view.height);
     let (ow, oh) = (l.out_w as usize, l.out_h as usize);
     let mut out = vec![MARGIN_BG; ow * oh];
 
     // グリッド線(縦横)。ラベル間隔の絶対座標と外周は濃色。
-    let major =
-        |i: u32, n: u32, origin: u32| i == 0 || i == n || (origin + i).is_multiple_of(l.label_step);
+    let labeled = |coord: u32| coord.is_multiple_of(l.label_step);
     for i in 0..=width {
         let x = (l.margin_left + i * l.pitch) as usize;
-        let color = if major(i, width, l.origin_x) {
+        let color = if i == 0 || i == width || labeled(view.column_coord(i)) {
             LINE_MAJOR
         } else {
             LINE_MINOR
@@ -160,7 +156,7 @@ fn draw_grid(src: &[Color], width: u32, height: u32, l: &Layout) -> Vec<Color> {
     }
     for j in 0..=height {
         let y = (l.margin_top + j * l.pitch) as usize;
-        let color = if major(j, height, l.origin_y) {
+        let color = if j == 0 || j == height || labeled(view.row_coord(j)) {
             LINE_MAJOR
         } else {
             LINE_MINOR
@@ -182,20 +178,22 @@ fn draw_grid(src: &[Color], width: u32, height: u32, l: &Layout) -> Vec<Color> {
         }
     }
 
-    // 座標ラベル: x は上余白、y は左余白。いずれもセル左上端に揃え、絶対座標を表示する。
-    for cx in (0..width).filter(|cx| (l.origin_x + cx).is_multiple_of(l.label_step)) {
-        let n = l.origin_x + cx;
+    // 座標ラベル: x は上余白、y は左余白。いずれもセル左上端に揃え、絶対座標を表示する
+    // (反転表示でも元の座標)。右端で桁が切れて別の数に見えないよう、はみ出す分は左へ寄せる。
+    for cx in (0..width).filter(|cx| labeled(view.column_coord(*cx))) {
+        let n = view.column_coord(cx);
+        let x = l.margin_left + 1 + cx * l.pitch;
         draw_number(
             &mut out,
             l.out_w,
             l.out_h,
-            l.margin_left + 1 + cx * l.pitch,
+            x.min(l.out_w.saturating_sub(text_width(n))),
             1,
             n,
         );
     }
-    for cy in (0..height).filter(|cy| (l.origin_y + cy).is_multiple_of(l.label_step)) {
-        let n = l.origin_y + cy;
+    for cy in (0..height).filter(|cy| labeled(view.row_coord(*cy))) {
+        let n = view.row_coord(cy);
         let ty = l.margin_top + 1 + cy * l.pitch;
         // 左余白内で右寄せ(グリッド線から2px空ける)
         let tx = l.margin_left - 2 - text_width(n);

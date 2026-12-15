@@ -95,6 +95,10 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
                 layer: args.layer.as_deref(),
                 exclude_layers: &args.exclude_layer,
                 guide: args.guide,
+                flip: args.flip,
+                grayscale: args.grayscale,
+                blur: args.blur,
+                downscale: args.downscale,
             };
             let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
             render::write_png(&args.output, &pixels, w, h)?;

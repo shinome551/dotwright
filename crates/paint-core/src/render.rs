@@ -7,7 +7,7 @@ use crate::canvas::Layer;
 use crate::color::Color;
 use crate::error::{PaintError, Result};
 use crate::project::Project;
-use crate::region::Rect;
+use crate::region::{MirrorAxis, Rect};
 
 /// preview の既定倍率の基準: 長辺がこのピクセル数以上になる最小の整数倍率。
 pub const PREVIEW_TARGET_LONG_EDGE: u32 = 256;
@@ -172,9 +172,37 @@ pub struct View {
     pub height: u32,
     pub x: u32,
     pub y: u32,
+    /// 左右 / 上下に反転済みか(座標ラベルを元の座標で出すため)
+    pub flip_x: bool,
+    pub flip_y: bool,
 }
 
 impl View {
+    /// 表示を反転する。元の座標は `column_coord` / `row_coord` で引ける。
+    pub fn flip(&mut self, axis: MirrorAxis) {
+        let w = self.width as usize;
+        match axis {
+            MirrorAxis::Horizontal => {
+                self.pixels.chunks_mut(w).for_each(|row| row.reverse());
+                self.flip_x = !self.flip_x;
+            }
+            MirrorAxis::Vertical => {
+                self.pixels = self.pixels.chunks(w).rev().flatten().copied().collect();
+                self.flip_y = !self.flip_y;
+            }
+        }
+    }
+
+    /// 表示の列 `i` に対応するキャンバスの x 座標。
+    pub fn column_coord(&self, i: u32) -> u32 {
+        self.x + if self.flip_x { self.width - 1 - i } else { i }
+    }
+
+    /// 表示の行 `j` に対応するキャンバスの y 座標。
+    pub fn row_coord(&self, j: u32) -> u32 {
+        self.y + if self.flip_y { self.height - 1 - j } else { j }
+    }
+
     /// キャンバス全体の画素列から作る。`region` 指定時はその矩形に切り抜く。
     pub fn new(project: &Project, pixels: Vec<Color>, region: Option<&str>) -> Result<View> {
         Ok(match project.resolve_region(region)? {
@@ -184,6 +212,8 @@ impl View {
                 height: r.height,
                 x: r.x as u32,
                 y: r.y as u32,
+                flip_x: false,
+                flip_y: false,
             },
             None => View {
                 pixels,
@@ -191,6 +221,8 @@ impl View {
                 height: project.height,
                 x: 0,
                 y: 0,
+                flip_x: false,
+                flip_y: false,
             },
         })
     }
@@ -264,6 +296,71 @@ pub fn shrink_pixels(pixels: &[Color], w: u32, h: u32, d: u32) -> (Vec<Color>, u
         }
     }
     (out, ow, oh)
+}
+
+/// ぼかしの強さの上限。
+pub const MAX_BLUR: f64 = 32.0;
+
+/// ガウスぼかし(`sigma` は画素単位の標準偏差)。透明画素の色は混ざらず、画像の外は計算に含めない。
+pub fn blur(pixels: &[Color], w: u32, h: u32, sigma: f64) -> Result<Vec<Color>> {
+    if !(sigma > 0.0 && sigma <= MAX_BLUR) {
+        return Err(PaintError::invalid_argument(format!(
+            "blur must be greater than 0 and at most {MAX_BLUR}, got {sigma}"
+        )));
+    }
+    let radius = (sigma * 3.0).ceil() as usize;
+    let kernel: Vec<f64> = (0..=radius)
+        .map(|d| (-((d * d) as f64) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let (w, h) = (w as usize, h as usize);
+    // 1軸ぶんの畳み込み。stride は軸方向の隣への距離、n は軸の長さ、pos は軸上の位置
+    let pass = |src: &[[f64; 4]], stride: usize, n: usize, pos: &dyn Fn(usize) -> usize| {
+        let mut out = Vec::with_capacity(src.len());
+        for i in 0..src.len() {
+            let p = pos(i);
+            let start = i - p * stride;
+            let (mut sum, mut total) = ([0.0f64; 4], 0.0);
+            for q in p.saturating_sub(radius)..(p + radius + 1).min(n) {
+                let k = kernel[p.abs_diff(q)];
+                let s = &src[start + q * stride];
+                for (acc, v) in sum.iter_mut().zip(s) {
+                    *acc += v * k;
+                }
+                total += k;
+            }
+            out.push(sum.map(|v| v / total));
+        }
+        out
+    };
+    // alpha を掛けた値で平均する
+    let src: Vec<[f64; 4]> = pixels
+        .iter()
+        .map(|c| {
+            let a = c.a as f64;
+            [c.r as f64 * a, c.g as f64 * a, c.b as f64 * a, a]
+        })
+        .collect();
+    let tmp = pass(&src, 1, w, &|i| i % w);
+    let out = pass(&tmp, w, h, &|i| i / w);
+    Ok(out
+        .into_iter()
+        .map(|[r, g, b, a]| {
+            let alpha = a.round() as u8;
+            if alpha == 0 {
+                return Color::TRANSPARENT;
+            }
+            let ch = |v: f64| (v / a).round() as u8;
+            Color::rgba(ch(r), ch(g), ch(b), alpha)
+        })
+        .collect())
+}
+
+/// 画素列を輝度だけのグレーにする(alpha は保つ)。
+pub fn grayscale(pixels: &mut [Color]) {
+    for p in pixels {
+        let l = p.luma();
+        *p = Color::rgba(l, l, l, p.a);
+    }
 }
 
 /// 画素列を不透明な背景色の上へ合成する(UI の背景色上での見え方を確認する用途)。

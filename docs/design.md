@@ -344,7 +344,7 @@ enum PixelDelta {
 | `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
-| `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
+| `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide] [--flip [h\|v]] [--grayscale] [--blur <sigma>] [--downscale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
 
 #### palette
 

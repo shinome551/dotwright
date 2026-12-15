@@ -9,7 +9,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **プロジェクトファイル方式**: 状態は単一の `.paint` ファイル(JSON、ピクセルはdeflate+base64)に保存
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
 - **アニメーション**: フレームごとに独立したレイヤースタック。スプライトシートPNG・APNG / GIF出力
-- **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・レイヤー別内訳・差分可視化PNG)/ `preview`(拡大PNG)/ `guide`(参照画像の重ね合わせと差分測定)
+- **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・レイヤー別内訳・差分可視化PNG)/ `preview`(拡大PNG。反転・グレースケール・ぼかし・縮小でも見られる)/ `guide`(参照画像の重ね合わせと差分測定)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 - **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録(session_id・リプレイ起点シード付き)。`log analyze` で高レベルAPI候補となる頻出操作列を集計。`--no-log` / `PAINT_NO_LOG=1` で無効化
 - **出力の要約**: `--summary`(batch は効かなかった操作と警告だけ、info はパレット省略)、`analyze --fields`、`info --no-palette`
