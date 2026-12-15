@@ -298,28 +298,25 @@ pub fn shrink_pixels(pixels: &[Color], w: u32, h: u32, d: u32) -> (Vec<Color>, u
     (out, ow, oh)
 }
 
-/// ぼかしの強さの上限。
-pub const MAX_BLUR: f64 = 32.0;
-
-/// ガウスぼかし(`sigma` は画素単位の標準偏差)。透明画素の色は混ざらず、画像の外は計算に含めない。
-pub fn blur(pixels: &[Color], w: u32, h: u32, sigma: f64) -> Result<Vec<Color>> {
-    if !(sigma > 0.0 && sigma <= MAX_BLUR) {
-        return Err(PaintError::invalid_argument(format!(
-            "blur must be greater than 0 and at most {MAX_BLUR}, got {sigma}"
-        )));
-    }
+/// 分離型ガウス畳み込み(半径 3σ で打ち切り)。画像の外は計算に含めず、重みの合計で割る。
+pub(crate) fn gaussian<const N: usize>(
+    src: &[[f64; N]],
+    w: u32,
+    h: u32,
+    sigma: f64,
+) -> Vec<[f64; N]> {
     let radius = (sigma * 3.0).ceil() as usize;
     let kernel: Vec<f64> = (0..=radius)
         .map(|d| (-((d * d) as f64) / (2.0 * sigma * sigma)).exp())
         .collect();
     let (w, h) = (w as usize, h as usize);
     // 1軸ぶんの畳み込み。stride は軸方向の隣への距離、n は軸の長さ、pos は軸上の位置
-    let pass = |src: &[[f64; 4]], stride: usize, n: usize, pos: &dyn Fn(usize) -> usize| {
+    let pass = |src: &[[f64; N]], stride: usize, n: usize, pos: &dyn Fn(usize) -> usize| {
         let mut out = Vec::with_capacity(src.len());
         for i in 0..src.len() {
             let p = pos(i);
             let start = i - p * stride;
-            let (mut sum, mut total) = ([0.0f64; 4], 0.0);
+            let (mut sum, mut total) = ([0.0f64; N], 0.0);
             for q in p.saturating_sub(radius)..(p + radius + 1).min(n) {
                 let k = kernel[p.abs_diff(q)];
                 let s = &src[start + q * stride];
@@ -332,6 +329,20 @@ pub fn blur(pixels: &[Color], w: u32, h: u32, sigma: f64) -> Result<Vec<Color>> 
         }
         out
     };
+    let tmp = pass(src, 1, w, &|i| i % w);
+    pass(&tmp, w, h, &|i| i / w)
+}
+
+/// ぼかしの強さの上限。
+pub const MAX_BLUR: f64 = 32.0;
+
+/// ガウスぼかし(`sigma` は画素単位の標準偏差)。透明画素の色は混ざらず、画像の外は計算に含めない。
+pub fn blur(pixels: &[Color], w: u32, h: u32, sigma: f64) -> Result<Vec<Color>> {
+    if !(sigma > 0.0 && sigma <= MAX_BLUR) {
+        return Err(PaintError::invalid_argument(format!(
+            "blur must be greater than 0 and at most {MAX_BLUR}, got {sigma}"
+        )));
+    }
     // alpha を掛けた値で平均する
     let src: Vec<[f64; 4]> = pixels
         .iter()
@@ -340,9 +351,7 @@ pub fn blur(pixels: &[Color], w: u32, h: u32, sigma: f64) -> Result<Vec<Color>> 
             [c.r as f64 * a, c.g as f64 * a, c.b as f64 * a, a]
         })
         .collect();
-    let tmp = pass(&src, 1, w, &|i| i % w);
-    let out = pass(&tmp, w, h, &|i| i / w);
-    Ok(out
+    Ok(gaussian(&src, w, h, sigma)
         .into_iter()
         .map(|[r, g, b, a]| {
             let alpha = a.round() as u8;

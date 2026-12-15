@@ -961,6 +961,11 @@ async fn visual_observation_over_mcp() {
         (&json!("h"), &json!(true), &json!(1.5), &json!(2))
     );
 
+    let data = call_ok(&client, "analyze", json!({ "guide": true, "bands": true })).await;
+    assert_eq!(data["target"], "guide");
+    assert_eq!(data["clusters"]["size_distribution"][2]["clusters"], 1);
+    assert!(data["frequency_bands"]["low"]["rms"].is_number());
+
     let result = call(&client, "guide_diff", json!({ "mode": "heatmap" })).await;
     decode_png_content(&result);
     let data = result.structured_content.unwrap();

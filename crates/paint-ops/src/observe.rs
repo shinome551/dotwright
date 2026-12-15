@@ -44,6 +44,9 @@ pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
             region: a.region.as_deref(),
             exclude_layers: &a.exclude_layer,
             background,
+            guide: a.guide,
+            // フィールドとして名指しされたときも計算する
+            bands: a.bands || a.fields.iter().any(|f| f.trim() == "frequency_bands"),
         },
     )?;
     select_fields(serde_json::to_value(data).expect("serializable"), &a.fields)
