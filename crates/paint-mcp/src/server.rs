@@ -523,7 +523,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
@@ -536,6 +536,10 @@ impl PaintServer {
                 layer: a.layer.as_deref(),
                 exclude_layers: &a.exclude_layer,
                 guide: a.guide.unwrap_or(false),
+                flip: a.flip,
+                grayscale: a.grayscale.unwrap_or(false),
+                blur: a.blur,
+                downscale: a.downscale,
             };
             let (pixels, w, h, data) = observe::preview_image(p, spec)?;
             let png = render::encode_png(&pixels, w, h)?;

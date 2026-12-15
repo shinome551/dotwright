@@ -98,9 +98,8 @@ pub fn diff_image(before: &[Color], after: &[Color]) -> Vec<Color> {
                 if a.is_transparent() {
                     Color::TRANSPARENT
                 } else {
-                    // ITU-R BT.601 輝度を 40% に減光
-                    let luma = (a.r as u32 * 299 + a.g as u32 * 587 + a.b as u32 * 114) / 1000;
-                    let dim = (luma * 2 / 5) as u8;
+                    // 輝度を 40% に減光
+                    let dim = (a.luma() as u32 * 2 / 5) as u8;
                     Color::rgb(dim, dim, dim)
                 }
             }

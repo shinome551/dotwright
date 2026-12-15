@@ -32,6 +32,11 @@ impl Color {
         self.a == 0
     }
 
+    /// ITU-R BT.601 の輝度。
+    pub fn luma(&self) -> u8 {
+        ((self.r as u32 * 299 + self.g as u32 * 587 + self.b as u32 * 114) / 1000) as u8
+    }
+
     /// `#RRGGBB` / `#RRGGBBAA`(`#`省略可)/ `transparent` をパースする。
     /// パレット色名の解決は palette 側で行い、ここでは扱わない。
     pub fn parse(s: &str) -> Result<Color> {

@@ -2,7 +2,7 @@
 //! 変更系・観察系の共通引数はpaint-ops(paint_ops::args)でCLIと共有しており、
 //! ここに残るのは出力形態がCLIと異なる(base64画像返却・出力先省略可)ものだけ。
 
-use paint_ops::args::GuideDiffMode;
+use paint_ops::args::{Axis, GuideDiffMode};
 use paint_ops::batch::BatchOpSpec;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -63,6 +63,18 @@ pub struct PreviewArgs {
     /// 参照ガイド(guide_set で設定)を半透明で重ねる(省略時はfalse)
     #[serde(default)]
     pub guide: Option<bool>,
+    /// 表示を反転する(h=左右 / v=上下。grid の座標ラベルは元の座標のまま)
+    #[serde(default)]
+    pub flip: Option<Axis>,
+    /// 明暗だけのグレースケールで表示する
+    #[serde(default)]
+    pub grayscale: Option<bool>,
+    /// ガウスぼかしを掛ける(標準偏差。キャンバスのピクセル単位、小数可、最大32)
+    #[serde(default)]
+    pub blur: Option<f64>,
+    /// 整数分の1へ平均縮小してから表示する(小さく見たときの読みやすさの確認。max_side / grid とは併用不可)
+    #[serde(default)]
+    pub downscale: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
