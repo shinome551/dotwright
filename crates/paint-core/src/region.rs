@@ -96,18 +96,41 @@ impl Project {
         Ok(())
     }
 
-    pub fn named_region(&self, name: &str) -> Result<&NamedRegion> {
-        self.regions
-            .iter()
-            .find(|r| r.name == name)
-            .ok_or_else(|| PaintError::UnknownRegion { name: name.into() })
+    /// `--region` の値を解決する。登録名が優先で、無ければ座標 `x,y,width,height` とみなす
+    /// (登録せずにその場の矩形を指定する用途)。
+    pub fn named_region(&self, spec: &str) -> Result<NamedRegion> {
+        if let Some(r) = self.regions.iter().find(|r| r.name == spec) {
+            return Ok(r.clone());
+        }
+        let rect =
+            parse_rect(spec).ok_or_else(|| PaintError::UnknownRegion { name: spec.into() })?;
+        check_rect(self.width, self.height, rect, &format!("region '{spec}'"))?;
+        Ok(NamedRegion {
+            name: spec.to_string(),
+            x: rect.x as u32,
+            y: rect.y as u32,
+            width: rect.width,
+            height: rect.height,
+        })
     }
 
-    /// `--region <name>` 型の省略可能引数を Rect へ解決する共通ヘルパー。
+    /// `--region <名前 | x,y,w,h>` 型の省略可能引数を Rect へ解決する共通ヘルパー。
     pub fn resolve_region(&self, name: Option<&str>) -> Result<Option<Rect>> {
-        name.map(|n| self.named_region(n).map(NamedRegion::rect))
+        name.map(|n| self.named_region(n).map(|r| r.rect()))
             .transpose()
     }
+}
+
+/// `x,y,width,height` 形式を矩形として読む。形式が違えば None。
+fn parse_rect(spec: &str) -> Option<Rect> {
+    let mut parts = spec.split(',').map(str::trim);
+    let rect = Rect::new(
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    parts.next().is_none().then_some(rect)
 }
 
 /// region 系共通の境界チェック: 矩形全体がキャンバス内に収まらなければ OUT_OF_BOUNDS。

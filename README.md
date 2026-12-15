@@ -9,7 +9,7 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **プロジェクトファイル方式**: 状態は単一の `.paint` ファイル(JSON、ピクセルはdeflate+base64)に保存
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
 - **アニメーション**: フレームごとに独立したレイヤースタック。スプライトシートPNG・APNG / GIF出力
-- **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・差分可視化PNG)/ `preview`(拡大PNG)
+- **観察API**: `analyze`(bbox・透明率・色分布)/ `diff`(checkpoint比較・レイヤー別内訳・差分可視化PNG)/ `preview`(拡大PNG)/ `guide`(参照画像の重ね合わせと差分測定)
 - **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 - **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録(session_id・リプレイ起点シード付き)。`log analyze` で高レベルAPI候補となる頻出操作列を集計。`--no-log` / `PAINT_NO_LOG=1` で無効化
 - **出力の要約**: `--summary`(batch は効かなかった操作と警告だけ、info はパレット省略)、`analyze --fields`、`info --no-palette`
@@ -84,6 +84,7 @@ paint export --output final.png --scale 8
 | draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
+| guide | `guide set / adjust / info / clear / diff`(参照画像の埋め込み、形と色の差分測定。重ね合わせは `preview --guide`) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
 | 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |
 | frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG / GIF) |
@@ -110,7 +111,7 @@ claude mcp add paint -- /path/to/paint-mcp --file /path/to/canvas.paint
 ```
 
 - ツール名はCLIコマンドに対応(`draw_pixel`, `region_move`, `checkpoint_save`, `batch` など)
-- `preview` / `diff` は PNG を base64 画像コンテンツで返す(ファイル出力不要)
+- `preview` / `diff` / `guide_diff` は PNG を base64 画像コンテンツで返す(ファイル出力不要)
 - ファイルが無い場合は最初に `new` ツールでキャンバスを作成する
 
 ## Web UI(操作ログビューア)

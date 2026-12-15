@@ -1,0 +1,392 @@
+//! 視覚評価のための観測機能(issue #12 の 1〜3)の E2E。
+//! 実装前に洗い出した失敗モード:
+//! 座標 region: 登録名より座標解釈が勝つ、キャンバス外を黙って切り詰める、bbox が切り抜き相対になる。
+//! レイヤー指定 preview: 非表示レイヤーが空で出る、除外が効かない、--layer との併用を受け付ける。
+//! checkpoint 比較: --to が無視されて現在と比べる、隠れたレイヤーの変更・追加・削除が内訳に出ない。
+//! ガイド: export / analyze / checkpoint restore / undo に影響する、元画像を消すと使えない、
+//!   位置・倍率がずれる、大きい画像でファイルが肥大する、不透明な背景で形の比較が黙って無意味になる。
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::*;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn canvas(dir: &TempDir, name: &str, size: u32) -> PathBuf {
+    let file = dir.path().join(name);
+    let size = size.to_string();
+    ok(&file, &["new", "--width", &size, "--height", &size]);
+    file
+}
+
+fn fill_rect(file: &Path, [x, y, w, h]: [u32; 4], color: &str) {
+    let [x, y, w, h] = [x, y, w, h].map(|v| v.to_string());
+    ok(
+        file,
+        &[
+            "draw", "rect", "--x", &x, "--y", &y, "--width", &w, "--height", &h, "--color", color,
+            "--fill",
+        ],
+    );
+}
+
+/// 等倍の preview を読み戻す。
+fn preview(file: &Path, args: &[&str]) -> (Value, Grid) {
+    let out = file.with_extension("preview.png");
+    let mut all = vec!["preview", "--output", s(&out), "--scale", "1"];
+    all.extend_from_slice(args);
+    let data = ok(file, &all);
+    let (w, h, px) = read_png(&out);
+    (data, Grid { w, h, px })
+}
+
+fn write_png(path: &Path, w: u32, h: u32, at: impl Fn(u32, u32) -> [u8; 4]) {
+    let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let data: Vec<u8> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .flat_map(|(x, y)| at(x, y))
+        .collect();
+    enc.write_header().unwrap().write_image_data(&data).unwrap();
+}
+
+#[test]
+fn preview_accepts_coordinates_and_layer_selection() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 8);
+    fill_rect(&file, [0, 0, 8, 8], "#0000ff");
+    ok(&file, &["layer", "add", "--name", "body"]);
+    fill_rect(&file, [2, 3, 2, 2], "#ff0000");
+
+    // 座標で切り抜く(登録不要)
+    let (data, g) = preview(&file, &["--region", "2,3,3,2"]);
+    assert_eq!(data["region"], "2,3,3,2");
+    assert_eq!((g.w, g.h), (3, 2));
+    assert_eq!(g.px, [RED, RED, BLUE, RED, RED, BLUE]);
+    // analyze でも同じ指定が使え、bbox は絶対座標
+    let a = ok(
+        &file,
+        &["analyze", "--layer", "body", "--region", "1,1,4,4"],
+    );
+    assert_eq!(
+        a["non_transparent_bbox"],
+        json!({"x": 2, "y": 3, "width": 2, "height": 2})
+    );
+    // 同じ綴りの登録名があればそちらが優先
+    ok(
+        &file,
+        &[
+            "region", "define", "--name", "2,3,3,2", "--x", "0", "--y", "0", "--width", "1",
+            "--height", "1",
+        ],
+    );
+    assert_eq!(preview(&file, &["--region", "2,3,3,2"]).1.px, [BLUE]);
+
+    // レイヤー単体は非表示でも見える。除外は合成から外れる
+    ok(&file, &["layer", "hide", "--name", "body"]);
+    let (data, g) = preview(&file, &["--layer", "body"]);
+    assert_eq!(data["layer"], "body");
+    assert_eq!(g.count_opaque(), 4);
+    ok(&file, &["layer", "show", "--name", "body"]);
+    let (_, g) = preview(&file, &["--exclude-layer", "background"]);
+    assert_eq!((g.at(2, 3), g.at(0, 0)), (RED, CLEAR));
+
+    let bad = |args: &[&str]| {
+        let mut all = vec!["preview", "--output", "unused.png"];
+        all.extend_from_slice(args);
+        err_code(&file, &all)
+    };
+    assert_eq!(bad(&["--region", "6,6,4,4"]), "OUT_OF_BOUNDS");
+    assert_eq!(bad(&["--region", "1,2,3"]), "UNKNOWN_REGION");
+    assert_eq!(bad(&["--exclude-layer", "nope"]), "UNKNOWN_LAYER");
+    assert_eq!(
+        bad(&["--layer", "body", "--exclude-layer", "background"]),
+        "INVALID_ARGUMENT"
+    );
+}
+
+#[test]
+fn diff_compares_two_checkpoints_with_layer_breakdown() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 8);
+    ok(&file, &["layer", "add", "--name", "old"]);
+    fill_rect(&file, [0, 0, 2, 1], "#ff0000");
+    ok(&file, &["checkpoint", "save", "--name", "a"]);
+
+    ok(&file, &["layer", "remove", "--name", "old"]);
+    fill_rect(&file, [4, 4, 3, 2], "#0000ff");
+    ok(
+        &file,
+        &[
+            "layer",
+            "opacity",
+            "--name",
+            "background",
+            "--opacity",
+            "200",
+        ],
+    );
+    // 見えない変更: 非表示レイヤーへの描き込み
+    ok(&file, &["layer", "add", "--name", "sketch"]);
+    fill_rect(&file, [1, 1, 1, 1], "#ff0000");
+    ok(&file, &["layer", "hide", "--name", "sketch"]);
+    ok(&file, &["checkpoint", "save", "--name", "b"]);
+
+    // 別案へ分岐: a に戻って描き直しても、b との比較は現在の状態に影響されない
+    ok(&file, &["checkpoint", "restore", "--name", "a"]);
+    fill_rect(&file, [0, 7, 8, 1], "#00ff00");
+
+    let png = dir.path().join("diff.png");
+    let d = ok(
+        &file,
+        &[
+            "diff",
+            "--from",
+            "a",
+            "--to",
+            "b",
+            "--output",
+            s(&png),
+            "--scale",
+            "1",
+        ],
+    );
+    assert_eq!(d["to"], "b");
+    assert_eq!(
+        (
+            &d["changed_pixels"],
+            &d["added_pixels"],
+            &d["removed_pixels"]
+        ),
+        (&json!(8), &json!(6), &json!(2))
+    );
+    assert_eq!(d["bbox"], json!({"x": 0, "y": 0, "width": 7, "height": 6}));
+    let layers = d["layers"].as_array().unwrap();
+    let names: Vec<_> = layers
+        .iter()
+        .map(|l| (l["name"].as_str().unwrap(), l["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("background", "modified"),
+            ("sketch", "added"),
+            ("old", "removed")
+        ]
+    );
+    assert_eq!(layers[0]["opacity"], json!([255, 200]));
+    assert_eq!(
+        layers[0]["bbox"],
+        json!({"x": 4, "y": 4, "width": 3, "height": 2})
+    );
+    assert_eq!(layers[1]["added_pixels"], 1);
+    assert_eq!(layers[2]["removed_pixels"], 2);
+    let (w, _, px) = read_png(&png);
+    assert_eq!(px[0], RED);
+    assert_eq!(px[(4 * w + 4) as usize], [0, 255, 0, 255]);
+    assert_eq!(px[(7 * w) as usize], CLEAR, "現在の状態は含まない");
+
+    // region で絞ると内訳も絞られる。--to 省略は現在との比較
+    let d = ok(
+        &file,
+        &["diff", "--from", "a", "--to", "b", "--region", "4,4,1,1"],
+    );
+    assert_eq!(d["layers"][0]["changed_pixels"], 1);
+    let d = ok(&file, &["diff", "--from", "b"]);
+    assert!(d.get("to").is_none());
+    assert_eq!(d["added_pixels"], 10);
+    // b の案へ戻れる
+    ok(&file, &["checkpoint", "restore", "--name", "b"]);
+    assert_eq!(ok(&file, &["diff", "--from", "b"])["layers"], json!([]));
+    assert_eq!(
+        err_code(&file, &["diff", "--from", "a", "--to", "nope"]),
+        "UNKNOWN_CHECKPOINT"
+    );
+}
+
+#[test]
+fn guide_overlay_is_embedded_and_never_leaks_into_the_artwork() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 8);
+    fill_rect(&file, [0, 0, 1, 1], "#0000ff");
+    let before = grid(&file).px;
+
+    // 16x8 の赤い画像 → 既定は収まる倍率(0.5)で中央(8x4 を y=2 に)
+    let png = dir.path().join("ref.png");
+    write_png(&png, 16, 8, |_, _| RED);
+    assert_eq!(
+        err_code(&file, &["preview", "--output", "unused.png", "--guide"]),
+        "INVALID_ARGUMENT"
+    );
+    let g = &ok(&file, &["guide", "set", "--input", s(&png)])["guide"];
+    assert_eq!(
+        (&g["x"], &g["y"], &g["scale"], &g["opacity"]),
+        (&json!(0), &json!(2), &json!(0.5), &json!(128))
+    );
+    // 埋め込みなので元画像は要らない
+    std::fs::remove_file(&png).unwrap();
+    let (_, g) = preview(&file, &["--guide"]);
+    assert_eq!((g.at(0, 0), g.at(0, 1)), (BLUE, CLEAR));
+    assert_eq!(
+        (g.at(0, 2), g.at(7, 5)),
+        ([255, 0, 0, 128], [255, 0, 0, 128])
+    );
+    assert_eq!(g.at(0, 6), CLEAR);
+
+    // 指定した項目だけ変わり、キャンバス外へもはみ出せる
+    ok(&file, &["guide", "adjust", "--x", "-6", "--opacity", "255"]);
+    let (_, g) = preview(&file, &["--guide", "--region", "0,2,4,1"]);
+    assert_eq!(g.px, [RED, RED, CLEAR, CLEAR]);
+    assert_eq!(ok(&file, &["guide", "info"])["guide"]["y"], 2);
+
+    // 絵・統計・履歴には影響しない
+    assert_eq!(grid(&file).px, before);
+    assert_eq!(preview(&file, &[]).1.px, before);
+    assert_eq!(ok(&file, &["analyze"])["color_count"], 1);
+    assert_eq!(ok(&file, &["info"])["history"]["undo_depth"], 1);
+    ok(&file, &["undo"]);
+    assert_eq!(ok(&file, &["info"])["guide"]["x"], -6, "undo では外れない");
+
+    for bad in [
+        vec!["guide", "adjust"],
+        vec!["guide", "adjust", "--scale", "0"],
+        vec!["guide", "adjust", "--scale", "NaN"],
+    ] {
+        assert_eq!(err_code(&file, &bad), "INVALID_ARGUMENT", "{bad:?}");
+    }
+    assert_eq!(
+        err_code(&file, &["guide", "set", "--input", s(&png)]),
+        "FILE_NOT_FOUND"
+    );
+    ok(&file, &["guide", "clear"]);
+    assert_eq!(ok(&file, &["info"])["guide"], Value::Null);
+    assert_eq!(err_code(&file, &["guide", "clear"]), "INVALID_ARGUMENT");
+}
+
+#[test]
+fn large_guide_is_reduced_but_keeps_its_placement() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 16);
+    // 2500x1250(1024 の倍数にならない)。左半分が赤・右半分が青
+    let png = dir.path().join("big.png");
+    write_png(&png, 2500, 1250, |x, _| if x < 1250 { RED } else { BLUE });
+    let g = &ok(
+        &file,
+        &["guide", "set", "--input", s(&png), "--opacity", "255"],
+    )["guide"];
+    assert_eq!(
+        (&g["reduction"], &g["source_width"]),
+        (&json!(3), &json!(2500))
+    );
+    let (_, g) = preview(&file, &["--guide"]);
+    // 16x8 を y=4 に配置。境目も端もずれない
+    assert_eq!(g.row(3), ".".repeat(16));
+    assert_eq!(g.row(4), "#".repeat(16));
+    assert_eq!(g.row(11), "#".repeat(16));
+    assert_eq!(g.row(12), ".".repeat(16));
+    assert_eq!((g.at(0, 4), g.at(6, 8)), (RED, RED));
+    assert_eq!((g.at(9, 8), g.at(15, 11)), (BLUE, BLUE));
+}
+
+#[test]
+fn guide_diff_measures_shape_and_color() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 8);
+    // 白背景に 4x4 の赤い四角 (2,2)。絵は 1px 右にずれた四角で、下半分の色が違う
+    let png = dir.path().join("ref.png");
+    write_png(&png, 8, 8, |x, y| {
+        if (2..6).contains(&x) && (2..6).contains(&y) {
+            RED
+        } else {
+            [255, 255, 255, 255]
+        }
+    });
+    fill_rect(&file, [3, 2, 4, 2], "#ff0000");
+    fill_rect(&file, [3, 4, 4, 2], "#000000");
+
+    // 背景が不透明なままだと形の比較にならないことを知らせる
+    ok(&file, &["guide", "set", "--input", s(&png)]);
+    let d = ok(&file, &["guide", "diff"]);
+    assert!(d["warnings"][0].as_str().unwrap().contains("guide"), "{d}");
+
+    let d = ok(
+        &file,
+        &["guide", "set", "--input", s(&png), "--background", "auto"],
+    );
+    assert_eq!(d["background"]["excluded_pixels"], 48);
+    let out = dir.path().join("shape.png");
+    let d = ok(
+        &file,
+        &["guide", "diff", "--output", s(&out), "--scale", "1"],
+    );
+    assert!(d.get("warnings").is_none(), "{d}");
+    let sil = &d["silhouette"];
+    assert_eq!(
+        (
+            &sil["overlap_pixels"],
+            &sil["canvas_only_pixels"],
+            &sil["guide_only_pixels"]
+        ),
+        (&json!(12), &json!(4), &json!(4))
+    );
+    assert_eq!(sil["iou"], 0.6);
+    assert_eq!(
+        sil["guide_bbox"],
+        json!({"x": 2, "y": 2, "width": 4, "height": 4})
+    );
+    // 赤 vs 黒 の距離は 1/√3。重なりの半分がそれ
+    let err = 1.0 / 3f64.sqrt();
+    assert!((d["color"]["max_error"].as_f64().unwrap() - err).abs() < 1e-9);
+    assert!((d["color"]["mean_error"].as_f64().unwrap() - err / 2.0).abs() < 1e-9);
+    let (_, _, px) = read_png(&out);
+    let at = |x: usize, y: usize| px[y * 8 + x];
+    assert_eq!(at(2, 2), [0, 96, 255, 255], "描き足りない");
+    assert_eq!(at(3, 2), [112, 112, 112, 255], "重なり");
+    assert_eq!(at(6, 2), RED, "はみ出し");
+    assert_eq!(at(0, 0), CLEAR);
+
+    // ヒートマップ: 同色は黒、色違いは赤系、片方だけはマゼンタ。region の bbox は絶対座標
+    let d = ok(
+        &file,
+        &[
+            "guide",
+            "diff",
+            "--mode",
+            "heatmap",
+            "--region",
+            "2,3,5,2",
+            "--output",
+            s(&out),
+            "--scale",
+            "1",
+        ],
+    );
+    assert_eq!(
+        d["silhouette"]["canvas_bbox"],
+        json!({"x": 3, "y": 3, "width": 4, "height": 2})
+    );
+    let (w, h, px) = read_png(&out);
+    assert_eq!((w, h), (5, 2));
+    assert_eq!(px[0], [255, 0, 255, 255]);
+    assert_eq!(px[1], [0, 0, 0, 255]);
+    assert_eq!((px[6][0], px[6][2]), (255, 0));
+
+    // 不透明な背景レイヤーのある絵は除外して比べられる
+    ok(&file, &["layer", "add", "--name", "bg", "--index", "0"]);
+    fill_rect(&file, [0, 0, 8, 8], "#00ff00");
+    let d = ok(&file, &["guide", "diff"]);
+    assert!(d["warnings"][0].as_str().unwrap().contains("canvas"), "{d}");
+    let d = ok(&file, &["guide", "diff", "--exclude-layer", "bg"]);
+    assert_eq!(d["silhouette"]["iou"], 0.6);
+}

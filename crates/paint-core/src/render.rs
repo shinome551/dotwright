@@ -128,61 +128,125 @@ pub fn preview_png(
     Ok((w, h, scale))
 }
 
+/// 観察系コマンドが対象にする画素列を選ぶ。返り値は (対象名, キャンバス全体の画素列)。
+/// `layer` は単一レイヤーの生の画素(表示状態・不透明度に依らない)、
+/// `exclude_layers` は指定レイヤーを外した合成結果。どちらも無ければ通常の合成結果。
+pub fn select_pixels(
+    project: &Project,
+    layer: Option<&str>,
+    exclude_layers: &[String],
+) -> Result<(String, Vec<Color>)> {
+    if layer.is_some() && !exclude_layers.is_empty() {
+        return Err(PaintError::invalid_argument(
+            "exclude-layer cannot be combined with layer",
+        ));
+    }
+    for name in exclude_layers {
+        project.layer_by_name(name)?;
+    }
+    if let Some(name) = layer {
+        return Ok((
+            name.to_string(),
+            project.layer_by_name(name)?.pixels.clone(),
+        ));
+    }
+    let pixels = if exclude_layers.is_empty() {
+        composite(project)
+    } else {
+        let kept: Vec<_> = project
+            .layers
+            .iter()
+            .filter(|l| !exclude_layers.contains(&l.name))
+            .cloned()
+            .collect();
+        composite_layers(&kept, project.width, project.height)
+    };
+    Ok(("composite".to_string(), pixels))
+}
+
+/// 表示対象の画素列。region で切り抜いた場合も左上の絶対座標を持つ。
+#[derive(Debug, Clone)]
+pub struct View {
+    pub pixels: Vec<Color>,
+    pub width: u32,
+    pub height: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+impl View {
+    /// キャンバス全体の画素列から作る。`region` 指定時はその矩形に切り抜く。
+    pub fn new(project: &Project, pixels: Vec<Color>, region: Option<&str>) -> Result<View> {
+        Ok(match project.resolve_region(region)? {
+            Some(r) => View {
+                pixels: crop_pixels(&pixels, project.width, r),
+                width: r.width,
+                height: r.height,
+                x: r.x as u32,
+                y: r.y as u32,
+            },
+            None => View {
+                pixels,
+                width: project.width,
+                height: project.height,
+                x: 0,
+                y: 0,
+            },
+        })
+    }
+}
+
 /// preview の画素列。返り値は (pixels, out_w, out_h, scale)。
 pub fn preview_pixels(
     project: &Project,
     scale: Option<u32>,
     region: Option<&str>,
 ) -> Result<(Vec<Color>, u32, u32, u32)> {
-    let rect = project.resolve_region(region)?;
-    let (w, h) = rect.map_or((project.width, project.height), |r| (r.width, r.height));
+    preview_view(&View::new(project, composite(project), region)?, scale)
+}
+
+/// 拡大表示。返り値は (pixels, out_w, out_h, scale)。
+pub fn preview_view(view: &View, scale: Option<u32>) -> Result<(Vec<Color>, u32, u32, u32)> {
+    let (w, h) = (view.width, view.height);
     let scale = match scale {
         Some(s) => validate_scale(w, h, s)?,
         None => default_preview_scale(w, h),
     };
-    let composed = composite(project);
-    let view = match rect {
-        Some(r) => crop_pixels(&composed, project.width, r),
-        None => composed,
-    };
-    let scaled = scale_pixels(&view, w, h, scale);
+    let scaled = scale_pixels(&view.pixels, w, h, scale);
     Ok((scaled, w * scale, h * scale, scale))
 }
 
 /// preview --max-side: 長辺が max_side 以下に収まる表示を作る。小さければ収まる最大の整数倍で拡大し、
-/// 大きければ整数分の1へ縮小する(d×d ブロックの alpha 加重平均。確認用で export には使わない)。
+/// 大きければ整数分の1へ縮小する(確認用で export には使わない)。
 /// 返り値は (pixels, out_w, out_h, scale, downscale)。
-pub fn preview_fit(
-    project: &Project,
-    max_side: u32,
-    region: Option<&str>,
-) -> Result<(Vec<Color>, u32, u32, u32, u32)> {
+pub fn preview_fit(view: &View, max_side: u32) -> Result<(Vec<Color>, u32, u32, u32, u32)> {
     if max_side == 0 {
         return Err(PaintError::invalid_argument("max-side must be >= 1"));
     }
-    let rect = project.resolve_region(region)?;
-    let (w, h) = rect.map_or((project.width, project.height), |r| (r.width, r.height));
-    let long = w.max(h);
+    let long = view.width.max(view.height);
     if long <= max_side {
-        let scale = (max_side / long).max(1);
-        let scale = validate_scale(w, h, scale)?;
-        let (pixels, ow, oh, scale) = preview_pixels(project, Some(scale), region)?;
+        let (pixels, ow, oh, scale) = preview_view(view, Some(max_side / long))?;
         return Ok((pixels, ow, oh, scale, 1));
     }
     let d = long.div_ceil(max_side);
-    let composed = composite(project);
-    let view = match rect {
-        Some(r) => crop_pixels(&composed, project.width, r),
-        None => composed,
-    };
+    let (out, ow, oh) = shrink_pixels(&view.pixels, view.width, view.height, d);
+    Ok((out, ow, oh, 1, d))
+}
+
+/// 整数分の1への縮小(d×d ブロックの alpha 加重平均。端数のブロックは含む画素だけで平均する)。
+/// 返り値は (pixels, out_w, out_h)。
+pub fn shrink_pixels(pixels: &[Color], w: u32, h: u32, d: u32) -> (Vec<Color>, u32, u32) {
     let (ow, oh) = (w.div_ceil(d), h.div_ceil(d));
+    if d == 1 {
+        return (pixels.to_vec(), ow, oh);
+    }
     let mut out = Vec::with_capacity((ow * oh) as usize);
     for oy in 0..oh {
         for ox in 0..ow {
             let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
             for y in oy * d..((oy + 1) * d).min(h) {
                 for x in ox * d..((ox + 1) * d).min(w) {
-                    let c = view[(y * w + x) as usize];
+                    let c = pixels[(y * w + x) as usize];
                     let ca = c.a as u64;
                     r += c.r as u64 * ca;
                     g += c.g as u64 * ca;
@@ -199,7 +263,7 @@ pub fn preview_fit(
             });
         }
     }
-    Ok((out, ow, oh, 1, d))
+    (out, ow, oh)
 }
 
 /// 画素列を不透明な背景色の上へ合成する(UI の背景色上での見え方を確認する用途)。

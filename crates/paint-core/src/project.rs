@@ -36,6 +36,9 @@ pub struct Project {
     /// 名前付きregion(semantic region)。undo履歴・checkpointの対象外。
     #[serde(default)]
     pub regions: Vec<crate::region::NamedRegion>,
+    /// 参照ガイド画像。undo履歴・checkpoint・export の対象外。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<crate::guide::Guide>,
     pub history: History,
     pub metadata: Metadata,
 }
@@ -58,6 +61,7 @@ impl Project {
             palette: Vec::new(),
             palette_mode: crate::palette::PaletteMode::Free,
             regions: Vec::new(),
+            guide: None,
             history: History::default(),
             metadata: Metadata {
                 created_at: now.clone(),
@@ -278,6 +282,9 @@ impl Project {
                     e.name
                 )));
             }
+        }
+        if let Some(guide) = &self.guide {
+            guide.validate()?;
         }
         for (i, r) in self.regions.iter().enumerate() {
             if self.regions[..i].iter().any(|o| o.name == r.name) {

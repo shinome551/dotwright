@@ -16,7 +16,8 @@ use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{
-    batch, draw as ops_draw, frame, history, layer, observe, palette, pixelmap, region, share,
+    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, pixelmap, region,
+    share,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -24,7 +25,7 @@ use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use serde_json::{json, Value};
 
 use crate::args::{
-    AnimateExportArgs, BatchArgs, DiffArgs, ExportArgs, PreviewArgs, SheetExportArgs,
+    AnimateExportArgs, BatchArgs, DiffArgs, ExportArgs, GuideDiffArgs, PreviewArgs, SheetExportArgs,
 };
 
 pub struct PaintServer {
@@ -487,11 +488,12 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "checkpointと現在の合成結果を比較し、統計と差分可視化PNG(base64)を返す。region指定でその矩形内のみ比較"
+        description = "checkpointと現在(toを指定すれば別のcheckpoint)の合成結果を比較し、統計・変更のあったレイヤー別の内訳・差分可視化PNG(base64)を返す。region(名前 または x,y,width,height)でその矩形内のみ比較"
     )]
     fn diff(&self, Parameters(a): Parameters<DiffArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
-            let (result, mut data) = observe::diff_stats(p, &a.from, a.region.as_deref())?;
+            let (result, mut data) =
+                observe::diff_stats(p, &a.from, a.to.as_deref(), a.region.as_deref())?;
             if !a.image.unwrap_or(true) {
                 return Ok(ok(data));
             }
@@ -521,7 +523,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region指定でその矩形に切り抜き(gridラベルは絶対座標)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
@@ -531,8 +533,63 @@ impl PaintServer {
                 max_side: a.max_side,
                 grid: a.grid.unwrap_or(false),
                 background: a.background.as_deref(),
+                layer: a.layer.as_deref(),
+                exclude_layers: &a.exclude_layer,
+                guide: a.guide.unwrap_or(false),
             };
             let (pixels, w, h, data) = observe::preview_image(p, spec)?;
+            let png = render::encode_png(&pixels, w, h)?;
+            Ok(ok_with_png(data, png))
+        })
+    }
+
+    #[tool(
+        description = "参照画像(PNG)をガイドとして .paint に埋め込む(置き換え)。既定はキャンバスに収まる最大倍率で中央。export / analyze には現れず undo 対象外。background=autoで単色背景を透明にする。preview の guide=true と guide_diff で使う"
+    )]
+    fn guide_set(
+        &self,
+        Parameters(a): Parameters<GuideSetArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| guide::set(p, a))
+    }
+
+    #[tool(description = "参照ガイドの位置・倍率・不透明度を変える(指定した項目だけ。undo対象外)")]
+    fn guide_adjust(
+        &self,
+        Parameters(a): Parameters<GuideAdjustArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| guide::adjust(p, a))
+    }
+
+    #[tool(description = "参照ガイドの設定を返す(未設定なら null)")]
+    fn guide_info(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(json!({ "guide": guide::describe(p) }))))
+    }
+
+    #[tool(description = "参照ガイドを外す(undo対象外)")]
+    fn guide_clear(&self) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(guide::clear)
+    }
+
+    #[tool(
+        description = "参照ガイドと絵を比べ、形の重なり(はみ出し・不足・IoU)と色の差の統計、差分画像(base64)を返す。mode=silhouette は 灰=重なり/赤=はみ出し/青=不足、heatmap は色の差(黒→赤→黄→白。片方だけの所はマゼンタ)"
+    )]
+    fn guide_diff(
+        &self,
+        Parameters(a): Parameters<GuideDiffArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| {
+            let compare = GuideCompareArgs {
+                mode: a.mode,
+                region: a.region,
+                layer: a.layer,
+                exclude_layer: a.exclude_layer,
+            };
+            let (view, mut data) = guide::diff(p, &compare)?;
+            if !a.image.unwrap_or(true) {
+                return Ok(ok(data));
+            }
+            let (pixels, w, h) = guide::diff_image(&view, a.scale, &mut data)?;
             let png = render::encode_png(&pixels, w, h)?;
             Ok(ok_with_png(data, png))
         })

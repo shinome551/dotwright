@@ -112,11 +112,15 @@ pub fn grid_preview(
     scale: Option<u32>,
     region: Option<&str>,
 ) -> Result<(Vec<Color>, u32, u32, u32)> {
-    let rect = project.resolve_region(region)?;
-    let (w, h, ox, oy) = match rect {
-        Some(r) => (r.width, r.height, r.x as u32, r.y as u32),
-        None => (project.width, project.height, 0, 0),
-    };
+    grid_view(
+        &render::View::new(project, render::composite(project), region)?,
+        scale,
+    )
+}
+
+/// 表示対象にグリッド・座標ラベルを焼き込む。返り値は (pixels, out_w, out_h, scale)。
+pub fn grid_view(view: &render::View, scale: Option<u32>) -> Result<(Vec<Color>, u32, u32, u32)> {
+    let (w, h, ox, oy) = (view.width, view.height, view.x, view.y);
     let scale = match scale {
         Some(0) => return Err(PaintError::invalid_argument("scale must be >= 1")),
         Some(s) => {
@@ -132,12 +136,7 @@ pub fn grid_preview(
         None => default_grid_scale_at(w, h, ox, oy),
     };
     let layout = Layout::new(w, h, scale, ox, oy);
-    let composed = render::composite(project);
-    let view = match rect {
-        Some(r) => render::crop_pixels(&composed, project.width, r),
-        None => composed,
-    };
-    let pixels = draw_grid(&view, w, h, &layout);
+    let pixels = draw_grid(&view.pixels, w, h, &layout);
     Ok((pixels, layout.out_w, layout.out_h, scale))
 }
 

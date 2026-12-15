@@ -8,6 +8,7 @@ pub mod args;
 pub mod batch;
 pub mod draw;
 pub mod frame;
+pub mod guide;
 pub mod history;
 pub mod layer;
 pub mod mirror;

@@ -550,7 +550,7 @@ pub struct AnalyzeArgs {
     #[arg(long)]
     #[serde(default)]
     pub layer: Option<String>,
-    /// 名前付きregionの矩形内だけを分析する
+    /// 指定した矩形内だけを分析する(名前付きregion または座標 x,y,width,height)
     #[arg(long)]
     #[serde(default)]
     pub region: Option<String>,
@@ -928,4 +928,84 @@ pub struct GetGridArgs {
     #[arg(long)]
     #[serde(default)]
     pub hex: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideSetArgs {
+    /// 参照画像(PNG)。.paint に埋め込むので、以後元ファイルは不要
+    #[arg(long)]
+    pub input: String,
+    /// 画像の左上を置くキャンバス座標(省略時は中央。キャンバス外も可)
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub y: Option<i64>,
+    /// 元画像に対する倍率(小数可。省略時はキャンバスに収まる最大)
+    #[arg(long)]
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// 重ね合わせ表示の不透明度(0-255。省略時は128)
+    #[arg(long)]
+    #[serde(default)]
+    pub opacity: Option<u8>,
+    /// 参照画像の背景色(色 / パレット名 / auto=四隅の色)。外周に接するこの色の連結領域を透明にして取り込む
+    #[arg(long)]
+    #[serde(default)]
+    pub background: Option<String>,
+}
+
+/// 指定した項目だけを変える。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideAdjustArgs {
+    /// 画像の左上を置くキャンバス座標
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub x: Option<i64>,
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub y: Option<i64>,
+    /// 元画像に対する倍率(左上の位置は動かない)
+    #[arg(long)]
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// 重ね合わせ表示の不透明度(0-255)
+    #[arg(long)]
+    #[serde(default)]
+    pub opacity: Option<u8>,
+}
+
+/// ガイドとの差分画像の種類。
+#[derive(Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GuideDiffMode {
+    /// 形の重なり(灰)/ 絵のはみ出し(赤)/ 描き足りない部分(青)
+    #[default]
+    Silhouette,
+    /// 色の差(黒=同色 → 赤 → 黄 → 白=最大。片方だけが塗られた所はマゼンタ)
+    Heatmap,
+}
+
+/// guide diff の比較条件(出力先以外。CLI / MCP 共通)。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+pub struct GuideCompareArgs {
+    /// 差分画像の種類
+    #[arg(long, value_enum, default_value_t = GuideDiffMode::Silhouette)]
+    #[serde(default)]
+    pub mode: GuideDiffMode,
+    /// 比較する範囲(名前付きregion または座標 x,y,width,height)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
+    /// 単一レイヤーをガイドと比べる(省略時は可視レイヤーの合成結果)
+    #[arg(long)]
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 合成から外すレイヤー(複数指定可。layer とは併用不可)
+    #[arg(long = "exclude-layer")]
+    #[serde(default)]
+    pub exclude_layer: Vec<String>,
 }

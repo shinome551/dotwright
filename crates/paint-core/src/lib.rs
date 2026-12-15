@@ -8,6 +8,7 @@ pub mod font;
 pub mod frame;
 pub mod gradient;
 pub mod grid;
+pub mod guide;
 pub mod history;
 pub mod interchange;
 pub mod oplog;
