@@ -542,3 +542,29 @@ pub fn outline_mask(layer: &Layer, width: u32, height: u32, corners: bool) -> Ma
     }
     mask
 }
+
+/// 不透明部の縁(透明に4近傍で接する画素)のうち `color` のものの割合。縁がなければ 0。
+/// 縁取りが済んだ形かどうかの目安に使う。
+pub fn rim_color_ratio(layer: &Layer, width: u32, height: u32, color: Color) -> f64 {
+    let (w, h) = (width as usize, height as usize);
+    let clear = |x: usize, y: usize| layer.pixels[y * w + x].is_transparent();
+    let (mut rim, mut same) = (0u64, 0u64);
+    for y in 0..h {
+        for x in 0..w {
+            let on_rim = !clear(x, y)
+                && ((x > 0 && clear(x - 1, y))
+                    || (x + 1 < w && clear(x + 1, y))
+                    || (y > 0 && clear(x, y - 1))
+                    || (y + 1 < h && clear(x, y + 1)));
+            if on_rim {
+                rim += 1;
+                same += (layer.pixels[y * w + x] == color) as u64;
+            }
+        }
+    }
+    if rim == 0 {
+        0.0
+    } else {
+        same as f64 / rim as f64
+    }
+}
