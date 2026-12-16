@@ -86,6 +86,8 @@ paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を�
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
 paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
+paint draw scatter --stamp '##\n.#' --stamp '#' --legend '{"#": "leaf|leaf_dark", ".": null}' --density 0.3 \
+    [--region tree] [--mask-layer foliage] [--spacing 3] [--flip-x] [--flip-y] [--rotate] [--seed 1] [--blend]   # 葉・草・星などを散らす
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
@@ -118,6 +120,18 @@ paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "ou
   batch / MCP では `legend` に JSON オブジェクトをそのまま渡す。口・目・装飾など `draw pixel` の列挙になる細部向け。
   `--mirror-x` / `--mirror-y` で片側だけ書いたグリッドを対称にできる(写るのは描いた・消したピクセルだけで、空白と `null` の位置の下地は
   反対側でもそのまま残る)。
+- `draw scatter` は `--stamp`(`draw grid` の map と同じ形式。最大 64x64)を散らす。1操作・undo 1回で、応答は `placed`(置いた数)と
+  `requested` など件数だけ。`draw pixel` / `draw polygon` を何百回も並べる代わりに使う。
+  - 量は `--count`(個数。最大10万)か `--density`(スタンプの面積の合計 ÷ 対象の面積)のどちらか。重なるので density 1 でも塗り切らない。
+    `--spacing` は中心どうしの最小距離。空きがなくなると、置けた数で止めて警告を返す。
+  - `--stamp` を複数渡すと乱数で選ぶ。大きさのばらつきは大小の型を渡して作る(拡大・任意角度の回転はドットが崩れるので無い)。
+    `--flip-x` / `--flip-y` / `--rotate`(90度単位)は向きをランダムに混ぜる。草のように上下がある型では `--flip-x` だけにする。
+  - 凡例の色を `"leaf|leaf_dark"` と `|` で区切るとスタンプごとに1色を選ぶ。複数の文字に同じ数の色を並べると組で選ばれる
+    (`"#": "red|blue"`, `"o": "dark_red|dark_blue"` なら赤には暗い赤)。数が違うと `INVALID_ARGUMENT`。
+  - `--region` と `--mask-layer`(そのレイヤーの不透明部分)の外には1画素も描かない。境界にかかるスタンプは途中で切れる。
+    輪郭から葉をはみ出させたいときは、マスクを付けずに `--region` だけで散らす。
+  - 同じ `--seed`(既定 0)なら同じ結果。`--seed` だけ変えれば別の散らばり方、スタンプや色だけ変えれば `--count` 指定なら配置はそのまま。
+    葉は別レイヤーに描き、`undo` とシード変更で見比べると調整しやすい。
 - `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
   外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。
 

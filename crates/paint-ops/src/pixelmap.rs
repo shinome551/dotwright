@@ -125,7 +125,7 @@ impl JsonSchema for Legend {
 
 /// `--map` を行に分ける。改行のほか、2文字の `\n` も行区切りとして扱う(CLI で書きやすくするため)。
 /// 末尾の改行1つは無視する。
-fn split_rows(map: &str) -> Vec<Vec<char>> {
+pub(crate) fn split_rows(map: &str) -> Vec<Vec<char>> {
     let normalized = map.replace("\\n", "\n");
     let mut rows: Vec<Vec<char>> = normalized
         .split('\n')

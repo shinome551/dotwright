@@ -17,6 +17,7 @@ pub mod palette;
 pub mod pixelmap;
 pub mod project;
 pub mod region;
+pub mod scatter;
 pub mod share;
 pub mod summary;
 
