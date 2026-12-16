@@ -481,7 +481,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "構造化状態分析(bbox・透明率・色分布・輪郭/色境界ピクセル数・対称性スコア・同色連結成分上位・色面クラスタの大きさの分布と孤立ピクセル・登録済みregion一覧)を返す。色にはpalette_name/palette_indexを付与。region指定でその矩形内のみ分析。bands=trueで周波数帯域比(低/中/高/超高。ディテールやノイズの量)も返し、guide=trueで参照ガイドを同じ定義で測る"
+        description = "構造化状態分析(bbox・透明率・色分布・輪郭/色境界ピクセル数・対称性スコア・同色連結成分上位・色面クラスタの大きさの分布と孤立ピクセル・登録済みregion一覧)を返す。色にはpalette_name/palette_indexを付与。region指定でその矩形内のみ分析。bands=trueで周波数帯域比(低/中/高/超高。ディテールやノイズの量)も返し、guide=trueで参照ガイドを同じ定義で測る。lines=true(またはline_color指定)で1px線の余分な角と段の長さの乱れを検出"
     )]
     fn analyze(&self, Parameters(a): Parameters<AnalyzeArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| Ok(ok(observe::analyze(p, a)?)))

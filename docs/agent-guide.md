@@ -182,6 +182,7 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
     # --exclude-layer background: 指定レイヤーを合成から外して集計する(複数指定可。--layer とは併用不可)
     # --bands: 周波数帯域比 frequency_bands も計算する(--fields frequency_bands でも可)
+    # --lines: 線の質 lines も調べる。--line-color <color> でその色の線だけに絞る(--lines は省略可)
     # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
 paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
@@ -247,6 +248,19 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   "frequency_bands": {
     "low": { "ratio": 0.61, "rms": 38.2 }, "mid": { "ratio": 0.17, "rms": 20.1 },
     "high": { "ratio": 0.12, "rms": 16.9 }, "ultra_high": { "ratio": 0.10, "rms": 15.4 }
+  },
+  "lines": {
+    "color": "#000000ff",
+    "doubles": {
+      "candidates": 15, "chains": 4, "longest_chain": 12,
+      "length_distribution": [ { "min_length": 1, "max_length": 1, "chains": 3, "pixels": 3 }, "..." ],
+      "top_chains": [ { "color": "#000000ff", "length": 12, "bbox": { "x": 8, "y": 4, "width": 7, "height": 7 } }, "..." ]
+    },
+    "jaggies": {
+      "staircases": 6, "uneven_staircases": 1, "uneven_steps": 2,
+      "top_staircases": [ { "color": "#000000ff", "axis": "horizontal", "uneven_steps": 2, "step_count": 4, "steps": [3, 2, 4, 3],
+                            "bbox": { "x": 2, "y": 20, "width": 18, "height": 6 } } ]
+    }
   }
 }
 ```
@@ -271,6 +285,13 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 - 見本と比べるときは `analyze --guide --bands` と `analyze --bands` を並べる。見本は絵と同じ解像度へ写してから測るので、
   定義も解像度も揃う。見本を縮小したときの中間色は塊を細かくするので、`clusters` と `color_count` は直接比べない。
   絵に不透明な背景があるなら `--exclude-layer` / `--background` で両方の条件を揃える。
+- `lines`(`--lines` / `--line-color` 指定時)は同じ色が1画素幅でつながる線だけを調べる。2画素以上の太さの線や、
+  塗りの縁そのものは対象外。模様の多い絵では `--line-color` で輪郭の色に絞る。
+  - `doubles`: L字の角の画素(候補)。個数より連なりの長さを見る。長い連なりは斜めの線が太った階段になっている疑い、
+    長さ1の候補は矩形の角や先端など意図した形のことが多い。緩い傾きの線では、太っていても段差ごとに長さ2で分かれる。
+    `outline` は既定で角の埋まらない輪郭、`--corners` 付きで角の埋まった輪郭を描く。
+  - `jaggies`: 段の長さが 3,2,3 や 2,5,2 のように前後の両方より長い(短い)箇所を `uneven_steps` に数える。
+    `steps` は両端を除く段の長さ(32段を超える線では最初の乱れの直前から32段)。一定の直線と、長さが単調に変わる曲線は 0。S字の曲がり目は 1 と数えることがある。
 - `--region` 指定時は統計がregion内に限定され、`region` フィールドに対象のbboxが入る
   (`non_transparent_bbox` や `dominant_regions` のbboxはキャンバス絶対座標のまま)。
 
