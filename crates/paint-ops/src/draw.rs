@@ -230,7 +230,12 @@ pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<
     Ok(data)
 }
 
+/// 縁のこの割合以上が縁取りの色なら、縁取り済みの形への重ねがけとみなして警告する。
+/// 縁取り後に一部を描き直した絵でも気づけるよう、全部一致は求めない。
+const REOUTLINE_RATIO: f64 = 0.5;
+
 /// 対象レイヤー(省略時はアクティブ)の不透明部の外周を1px縁取る。
+/// 同じ色で縁取り済みなら、描いたうえで警告する(意図して太らせる使い方は妨げない)。
 pub fn outline(p: &mut Project, a: OutlineArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let color = resolve_draw_color(p, &a.color, warnings)?;
     let (w, h) = (p.width, p.height);
@@ -240,8 +245,16 @@ pub fn outline(p: &mut Project, a: OutlineArgs, warnings: &mut Vec<String>) -> R
     };
     let i = p.layer_index_by_name(&name)?;
     let layer = &mut p.layers[i];
+    let outlined = shape::rim_color_ratio(layer, w, h, color) >= REOUTLINE_RATIO;
     let mask = shape::outline_mask(layer, w, h, a.corners);
     let changed = mask.paint(layer, color, paint_mode(a.blend));
+    if outlined && changed > 0 {
+        warnings.push(format!(
+            "the edge of layer '{name}' was already {}; this outline made it thicker \
+             (undo it if the layer had been outlined before)",
+            color.to_hex()
+        ));
+    }
     Ok(json!({ "changed_pixels": changed, "layer": name }))
 }
 

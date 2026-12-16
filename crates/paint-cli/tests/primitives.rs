@@ -7,6 +7,7 @@
 mod common;
 
 use common::*;
+use serde_json::json;
 use std::collections::HashSet;
 use tempfile::TempDir;
 
@@ -574,6 +575,48 @@ fn outline_at_canvas_edge_and_not_idempotent() {
     // 仕様: 同じレイヤーへ繰り返すと外側へ太り続ける
     let d = ok(&f, &["outline", "--color", K]);
     assert_eq!(d["changed_pixels"], 3);
+}
+
+/// 重ねがけの警告(issue #18)。失敗モード: 初回や別の色の縁取りで警告が出る、
+/// 縁取り後に一部を描き直すと気づけない、他レイヤーの縁で判定する、batch の要約で消える。
+#[test]
+fn outline_warns_when_repeated_with_same_color() {
+    let dir = TempDir::new().unwrap();
+    let f = canvas(&dir, 16, 16);
+    ok(&f, &["layer", "add", "--name", "glyph"]);
+    let rect = |size: &str, color: &str| {
+        let args = [
+            "draw", "rect", "--x", "5", "--y", "5", "--width", size, "--height", size, "--color",
+            color, "--fill",
+        ];
+        ok(&f, &args);
+    };
+    let warnings = |args: &[&str]| {
+        let d = ok(&f, args);
+        assert!(d["changed_pixels"].as_u64().unwrap() > 0, "警告しても描く");
+        d["warnings"].as_array().map_or(0, Vec::len)
+    };
+    rect("5", W);
+    assert_eq!(warnings(&["outline", "--color", K]), 0);
+    // 縁取り後に角を塗り直していても気づく
+    rect("2", W);
+    ok(&f, &["draw", "pixel", "--x", "4", "--y", "5", "--color", W]);
+    assert_eq!(warnings(&["outline", "--color", K]), 1);
+    ok(&f, &["undo"]);
+    // 別の色で外側に縁を足すのは意図した使い方
+    assert_eq!(warnings(&["outline", "--color", W]), 0);
+    ok(&f, &["undo"]);
+
+    // 対象レイヤーの縁だけを見る
+    ok(&f, &["layer", "add", "--name", "top"]);
+    ok(&f, &["draw", "pixel", "--x", "1", "--y", "1", "--color", W]);
+    assert_eq!(warnings(&["outline", "--color", K]), 0);
+
+    let script = dir.path().join("ops.json");
+    let op = json!({"command": "outline", "args": {"color": K, "layer": "glyph"}});
+    std::fs::write(&script, json!([op]).to_string()).unwrap();
+    let d = ok(&f, &["--summary", "batch", script.to_str().unwrap()]);
+    assert!(d["warnings"].to_string().contains("thicker"), "{d}");
 }
 
 #[test]
