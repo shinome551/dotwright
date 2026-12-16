@@ -319,7 +319,7 @@ enum PixelDelta {
 |---|---|
 | `paint draw pixel` | `--x --y --color` |
 | `paint draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham) |
-| `paint draw scatter` | `--stamp --legend --count/--density [--region --mask-layer --spacing --flip-x --flip-y --rotate --seed]`(シード固定の散布。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
+| `paint draw scatter` | `--stamp --legend --count/--density/--grid [--region --mask-layer --spacing --origin --row-shift --flip-x --flip-y --rotate --seed]`(シード固定の散布。`--grid` は格子配置で、型の選択は升目の番号とシードだけで決まる。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
 | `paint draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
 | `paint fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
 

@@ -88,6 +88,8 @@ paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirro
 paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
 paint draw scatter --stamp '##\n.#' --stamp '#' --legend '{"#": "leaf|leaf_dark", ".": null}' --density 0.3 \
     [--region tree] [--mask-layer foliage] [--spacing 3] [--flip-x] [--flip-y] [--rotate] [--seed 1] [--blend]   # 葉・草・星などを散らす
+paint draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"#": "brick|brick_dark", ".": "mortar"}' \
+    --grid 8,4 [--origin 0,0] [--row-shift 4] [--mask-layer wall]   # 格子状に敷き詰める(レンガ・瓦・タイル・チェック柄)
 ```
 
 - `pixel` は範囲外でエラー。それ以外の図形はキャンバス外部分をクリップ(はみ出してもエラーにならない)。
@@ -132,6 +134,11 @@ paint draw scatter --stamp '##\n.#' --stamp '#' --legend '{"#": "leaf|leaf_dark"
     輪郭から葉をはみ出させたいときは、マスクを付けずに `--region` だけで散らす。
   - 同じ `--seed`(既定 0)なら同じ結果。`--seed` だけ変えれば別の散らばり方、スタンプや色だけ変えれば `--count` 指定なら配置はそのまま。
     葉は別レイヤーに描き、`undo` とシード変更で見比べると調整しやすい。
+  - `--grid 横,縦` を付けると乱数で散らさず、その間隔で格子状に敷き詰める(`--count` / `--density` / `--spacing` とは併用不可)。
+    間隔を型と同じ大きさにすると隙間なく並び、大きくすると隙間が空き、小さくすると重なる(下の段・右の升目が上)。
+    `--row-shift N` は段ごとに右へ N ずつずらす(横の間隔の半分でレンガ・瓦、1 などの小さい値で斜めの柄)。
+  - 格子はキャンバスの座標 `--origin`(既定 0,0)に揃う。範囲を分けて塗っても模様がつながる。型や色を複数渡すと升目ごとに選び、
+    同じ `--seed` なら同じ升目には同じものが出る。何も描かない型(`.` を `null` にして `--stamp .` など)を混ぜると、ところどころ空く。`placed` は範囲に1画素以上入った数で、`requested` は付かない。
 - `outline` は対象レイヤー(既定はアクティブ)の alpha>0 の部分に4近傍(`--corners` で8近傍)で接する透明ピクセルを塗る。
   外側へ広がるので、同じレイヤーへ繰り返すと太り続ける(冪等ではない)。縁の半分以上が既に同じ色なら、描いたうえで
   `warnings` に重ねがけの疑いを返す。意図していなければ `undo` する。
