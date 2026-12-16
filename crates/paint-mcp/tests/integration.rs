@@ -1011,3 +1011,33 @@ async fn visual_observation_over_mcp() {
     );
     client.cancel().await.unwrap();
 }
+
+/// 登録がサーバ越しに保存され、計算した頂点をそのまま描画に渡せる。
+#[tokio::test]
+async fn perspective_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 128, "height": 96 })).await;
+    let args = json!({ "horizon": 40, "vp": 64, "origin": "20,90", "distance": 50 });
+    call_ok(&client, "perspective_set", args).await;
+    assert_eq!(
+        paint_core::Project::load(&file)
+            .unwrap()
+            .perspective
+            .unwrap()
+            .distance,
+        50.0
+    );
+    let points = json!({ "points": "0,0,0 0,60,0 0,60,50 0,0,50" });
+    let data = call_ok(&client, "perspective_project", points).await;
+    assert_eq!(data["points"][3]["pixel"], json!([42, 65]));
+    let args = json!({ "points": data["polygon"], "color": "#ff0000", "fill": true });
+    let drawn = call_ok(&client, "draw_polygon", args).await;
+    assert!(drawn["changed_pixels"].as_u64().unwrap() > 500);
+    let data = call_ok(&client, "perspective_locate", json!({ "points": "42,65" })).await;
+    assert_eq!(data["points"][0]["at"], json!([0.0, 0.0, 50.0]));
+    call_ok(&client, "perspective_clear", json!({})).await;
+    let data = call_ok(&client, "perspective_info", json!({})).await;
+    assert!(data["perspective"].is_null());
+}

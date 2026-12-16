@@ -1089,3 +1089,54 @@ pub struct GuideCompareArgs {
     #[serde(default)]
     pub exclude_layer: Vec<String>,
 }
+
+/// パースの登録(1つだけ持ち、再登録で置き換える)。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerspectiveSetArgs {
+    /// 地平線(目の高さ)のY座標。消失点はこの線の上にある
+    #[arg(long, allow_negative_numbers = true)]
+    pub horizon: f64,
+    /// 奥行き方向(z)の消失点のX座標。キャンバス外も可
+    #[arg(long, allow_negative_numbers = true)]
+    pub vp: f64,
+    /// 横方向(x)の消失点のX座標。指定すると二点透視になる(キャンバス中央をはさんで vp の反対側)
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub vp2: Option<f64>,
+    /// 基準点の画面座標 "x,y"。地面の上の点で、空間の座標 0,0,0 になる。ここでの1画素が長さの単位
+    #[arg(long, allow_hyphen_values = true)]
+    pub origin: String,
+    /// 一点透視で、基準点から奥へ進んで見かけの大きさが半分になる距離(省略時はキャンバスの幅。小さいほど遠近が強い)。二点透視では消失点から決まるので指定できない
+    #[arg(long)]
+    #[serde(default)]
+    pub distance: Option<f64>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerspectiveProjectArgs {
+    /// 空間の点 "横,高さ,奥行き" を空白区切りで並べる(例: "0,0,0 0,40,0 0,40,30 0,0,30")
+    #[arg(long, allow_hyphen_values = true)]
+    pub points: String,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerspectiveLocateArgs {
+    /// 画面の点 "x,y" を空白区切りで並べる
+    #[arg(long, allow_hyphen_values = true)]
+    pub points: String,
+    /// 横の位置がこの値の面(奥へ伸びる壁)の上の点とみなす
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// 高さがこの値の水平面の上の点とみなす(x / y / z をどれも指定しなければ 0=地面)
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// 奥行きがこの値の面の上の点とみなす
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub z: Option<f64>,
+}

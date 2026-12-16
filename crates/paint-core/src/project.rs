@@ -39,6 +39,9 @@ pub struct Project {
     /// 参照ガイド画像。undo履歴・checkpoint・export の対象外。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide: Option<crate::guide::Guide>,
+    /// パース(消失点と地平線)。undo履歴・checkpoint・export の対象外。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<crate::perspective::Perspective>,
     pub history: History,
     pub metadata: Metadata,
 }
@@ -62,6 +65,7 @@ impl Project {
             palette_mode: crate::palette::PaletteMode::Free,
             regions: Vec::new(),
             guide: None,
+            perspective: None,
             history: History::default(),
             metadata: Metadata {
                 created_at: now.clone(),
@@ -285,6 +289,9 @@ impl Project {
         }
         if let Some(guide) = &self.guide {
             guide.validate()?;
+        }
+        if let Some(perspective) = &self.perspective {
+            perspective.validate()?;
         }
         for (i, r) in self.regions.iter().enumerate() {
             if self.regions[..i].iter().any(|o| o.name == r.name) {

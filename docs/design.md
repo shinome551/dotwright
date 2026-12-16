@@ -342,6 +342,8 @@ enum PixelDelta {
 | `paint get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
 | `paint analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
 | `paint diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
+| `paint perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ |
+| `paint perspective project / locate` | `--points [--x \| --y \| --z]` | 空間の座標⇔画面の座標。式は `paint-core/src/perspective.rs` の冒頭に記載。batch では使えない(結果を後続の操作へ渡せないため) |
 | `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
