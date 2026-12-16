@@ -151,6 +151,7 @@ impl Command {
                     DrawCmd::Text(_) => "text",
                     DrawCmd::Gradient(_) => "gradient",
                     DrawCmd::Grid(_) => "grid",
+                    DrawCmd::Scatter(_) => "scatter",
                 }
             ),
             Command::Fill(_) => "fill".into(),
@@ -273,6 +274,7 @@ impl Command {
                 DrawCmd::Text(a) => v(a),
                 DrawCmd::Gradient(a) => v(a),
                 DrawCmd::Grid(a) => v(a),
+                DrawCmd::Scatter(a) => v(a),
             },
             Command::Fill(a) => v(a),
             Command::Outline(a) => v(a),
@@ -383,6 +385,8 @@ pub enum DrawCmd {
     Gradient(DrawGradientArgs),
     /// 文字グリッド(1文字=1ピクセル)と凡例で一括描画する
     Grid(DrawGridArgs),
+    /// スタンプ(小さな文字グリッド)を領域内へ乱数で散らす(葉・草・花・星など。シード固定で再現可能)
+    Scatter(DrawScatterArgs),
 }
 
 #[derive(Subcommand)]

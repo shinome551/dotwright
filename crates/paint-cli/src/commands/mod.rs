@@ -56,6 +56,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             DrawCmd::Text(args) => ops_draw::text(p, args, warnings),
             DrawCmd::Gradient(args) => ops_draw::gradient(p, args, warnings),
             DrawCmd::Grid(args) => pixelmap::draw_grid(p, args, warnings),
+            DrawCmd::Scatter(args) => paint_ops::scatter::scatter(p, args, warnings),
         }),
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
         Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),

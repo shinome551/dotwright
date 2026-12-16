@@ -81,7 +81,7 @@ paint export --output final.png --scale 8
 |---|---|
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / opacity / describe / remove / merge` |
-| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
+| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
 | guide | `guide set / adjust / info / clear / diff`(参照画像の埋め込み、形と色の差分測定。重ね合わせは `preview --guide`) |

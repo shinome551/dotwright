@@ -17,6 +17,7 @@ pub mod palette;
 pub mod project;
 pub mod region;
 pub mod render;
+pub mod scatter;
 pub mod shape;
 pub mod texture;
 

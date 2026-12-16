@@ -43,6 +43,7 @@ pub fn exec_op(
         "draw.text" => crate::draw::text(p, de(args)?, warnings),
         "draw.gradient" => crate::draw::gradient(p, de(args)?, warnings),
         "draw.grid" => crate::pixelmap::draw_grid(p, de(args)?, warnings),
+        "draw.scatter" => crate::scatter::scatter(p, de(args)?, warnings),
         "outline" => crate::draw::outline(p, de(args)?, warnings),
         "fill" => crate::draw::fill(p, de(args)?, warnings),
         "region.copy" => crate::region::copy_or_move(p, de(args)?, false),

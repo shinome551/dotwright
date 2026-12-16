@@ -794,7 +794,7 @@ async fn palette_and_stamp_over_mcp() {
 }
 
 #[tokio::test]
-async fn text_gradient_and_preview_background_over_mcp() {
+async fn text_gradient_scatter_and_preview_background_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("canvas.paint");
     let client = spawn_server(&file).await;
@@ -821,6 +821,19 @@ async fn text_gradient_and_preview_background_over_mcp() {
     )
     .await;
     assert_eq!(data["operations_applied"], 1);
+    // 同じ引数なら batch 経由でも同じ場所に描く(2回目は何も変わらない)
+    let args =
+        json!({ "stamp": ["#"], "legend": { "#": "#00ff00" }, "count": 5, "region": "0,6,12,2" });
+    let data = call_ok(&client, "draw_scatter", args.clone()).await;
+    assert_eq!(data["placed"], 5);
+    assert!(data["changed_pixels"].as_u64().unwrap() > 0);
+    let data = call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [{ "command": "draw.scatter", "args": args }] }),
+    )
+    .await;
+    assert_eq!(data["results"][0]["data"]["changed_pixels"], 0, "{data}");
     let data = call_ok(
         &client,
         "preview",

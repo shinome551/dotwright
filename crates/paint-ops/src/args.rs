@@ -911,6 +911,58 @@ pub struct DrawGridArgs {
     pub mirror_y: Option<MirrorAxis>,
 }
 
+/// スタンプ(小さな文字グリッド)を領域内へ乱数で散らす。
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawScatterArgs {
+    /// スタンプの文字グリッド(draw grid の map と同じ形式。最大64x64)。複数指定すると1つずつ乱数で選ぶ(同じものを重ねて渡すと出やすくなる)
+    #[arg(long, required = true, allow_hyphen_values = true)]
+    pub stamp: Vec<String>,
+    /// 文字→色の凡例(JSON)。"leaf|leaf_dark" のように | で区切るとスタンプごとに1色を選ぶ(複数の文字で同じ順番の色が選ばれる)
+    #[arg(long)]
+    pub legend: Legend,
+    /// 散らす数(density とどちらか一方)
+    #[arg(long)]
+    #[serde(default)]
+    pub count: Option<u32>,
+    /// 散らす密度: スタンプの面積の合計 ÷ 対象の面積(重なりは考えない。例: 0.3)
+    #[arg(long)]
+    #[serde(default)]
+    pub density: Option<f64>,
+    /// 散らす範囲(名前付きregion または座標 x,y,width,height。省略時はキャンバス全体)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
+    /// スタンプの中心どうしの最小距離(ピクセル。省略時は0=制限なし)
+    #[arg(long, default_value_t = 0)]
+    #[serde(default)]
+    pub spacing: u32,
+    /// 左右反転をランダムに混ぜる
+    #[arg(long)]
+    #[serde(default)]
+    pub flip_x: bool,
+    /// 上下反転をランダムに混ぜる
+    #[arg(long)]
+    #[serde(default)]
+    pub flip_y: bool,
+    /// 90度単位の回転をランダムに混ぜる
+    #[arg(long)]
+    #[serde(default)]
+    pub rotate: bool,
+    /// 乱数シード(同じ指定なら同じ結果。変えると別の散らばり方になる)
+    #[arg(long, default_value_t = 0)]
+    #[serde(default)]
+    pub seed: u64,
+    /// 置換ではなくalpha over合成で描画する
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}
+
 /// 領域を文字グリッド+凡例で返す。
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

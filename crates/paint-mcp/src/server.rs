@@ -338,6 +338,16 @@ impl PaintServer {
         self.mutate(|p, w| pixelmap::draw_grid(p, a, w))
     }
 
+    #[tool(
+        description = "スタンプ(draw_grid と同じ文字グリッド、複数可)を領域内へ乱数で散らす。葉・草・花・星など不規則なもの向き。count か density で量を指定し、region / mask_layer の外には描かない。凡例の色を | で区切るとスタンプごとに色が変わる。同じ seed なら同じ結果"
+    )]
+    fn draw_scatter(
+        &self,
+        Parameters(a): Parameters<DrawScatterArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| paint_ops::scatter::scatter(p, a, w))
+    }
+
     #[tool(description = "レイヤーの不透明部の外周を1px縁取る(外側へ広げる。繰り返すと太り続ける)")]
     fn outline(&self, Parameters(a): Parameters<OutlineArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| ops_draw::outline(p, a, w))
