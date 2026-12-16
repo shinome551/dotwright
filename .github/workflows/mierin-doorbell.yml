@@ -28,7 +28,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           python3 - <<'PY'
-          import hashlib, hmac, json, os, time, urllib.request
+          import hashlib, hmac, json, os, sys, time, urllib.error, urllib.request
 
           event = {
               "v": 1,
@@ -45,8 +45,13 @@ jobs:
               "https://mierin-doorbell.reinshinome.workers.dev/v1/ring/github-test-request",
               data=body, method="POST",
               headers={"Content-Type": "application/json",
+                       "User-Agent": "mierin-doorbell-ring/1",
                        "X-Doorbell-Timestamp": ts,
                        "X-Doorbell-Signature": f"sha256={sig}"})
-          with urllib.request.urlopen(req, timeout=15) as res:
-              print(res.status, res.read().decode())
+          try:
+              with urllib.request.urlopen(req, timeout=15) as res:
+                  print(res.status, res.read().decode())
+          except urllib.error.HTTPError as e:
+              print("ring failed:", e.code, e.read().decode(errors="replace"))
+              sys.exit(1)
           PY
