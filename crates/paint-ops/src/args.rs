@@ -921,7 +921,7 @@ pub struct DrawScatterArgs {
     /// 文字→色の凡例(JSON)。"leaf|leaf_dark" のように | で区切るとスタンプごとに1色を選ぶ(複数の文字で同じ順番の色が選ばれる)
     #[arg(long)]
     pub legend: Legend,
-    /// 散らす数(density とどちらか一方)
+    /// 散らす数(count / density / grid のどれか1つ)
     #[arg(long)]
     #[serde(default)]
     pub count: Option<u32>,
@@ -941,6 +941,18 @@ pub struct DrawScatterArgs {
     #[arg(long, default_value_t = 0)]
     #[serde(default)]
     pub spacing: u32,
+    /// 乱数で散らさず、横,縦 の間隔(ピクセル。例: 16,8)で格子状に敷き詰める。count / density / spacing とは併用不可
+    #[arg(long)]
+    #[serde(default)]
+    pub grid: Option<String>,
+    /// 格子の基準点 x,y(キャンバス座標。ここに型の左上が来る。省略時は 0,0)
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// 格子の段ごとに右へずらす幅(ピクセル。レンガ・瓦は横の間隔の半分)
+    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub row_shift: i64,
     /// 左右反転をランダムに混ぜる
     #[arg(long)]
     #[serde(default)]

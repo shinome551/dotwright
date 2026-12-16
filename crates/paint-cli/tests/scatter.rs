@@ -252,3 +252,138 @@ fn impossible_and_invalid_requests() {
     }
     assert!(pixels(&file).iter().all(|p| *p == CLEAR));
 }
+
+/// 格子配置(模様塗り)。失敗モード: 位相が範囲の左上に引きずられて模様がつながらない、
+/// 範囲の端で型が欠ける・抜ける、負の原点やずらしで列が1つ足りない、回転した型が端で抜ける、
+/// 升目の選択が塗る範囲で変わる、細かすぎる格子で終わらない。
+#[test]
+fn grid_tiles_are_aligned_and_seamless() {
+    let dir = TempDir::new().unwrap();
+    let brick = [
+        "--stamp",
+        "####.\\n####.\\n.....",
+        "--legend",
+        r##"{"#": "#ff0000", ".": "#0000ff"}"##,
+        "--grid",
+        "5,3",
+    ];
+    for (n, (origin, shift)) in [
+        ((0, 0), 0),
+        ((2, 1), 0),
+        ((0, 0), 2),
+        ((-7, -4), -3),
+        ((90, 70), 7),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = canvas(&dir, &format!("g{n}.paint"));
+        let (o, s) = (format!("{},{}", origin.0, origin.1), shift.to_string());
+        let mut args = brick.to_vec();
+        args.extend(["--origin", &o, "--row-shift", &s]);
+        let data = scatter(&file, &args);
+        assert_eq!(data["changed_pixels"], 48 * 48);
+        assert!(data.get("requested").is_none());
+        for (i, px) in pixels(&file).iter().enumerate() {
+            let (x, y) = (i as i64 % 48 - origin.0, i as i64 / 48 - origin.1);
+            let col = (x - y.div_euclid(3) * shift).rem_euclid(5);
+            let want = if col < 4 && y.rem_euclid(3) < 2 {
+                RED
+            } else {
+                BLUE
+            };
+            assert_eq!(*px, want, "origin {origin:?} shift {shift} pixel {i}");
+        }
+    }
+
+    // 型・色・向きを混ぜても、一度に塗った結果と範囲を分けて塗った結果が一致する
+    let mixed = [
+        "--stamp",
+        "##o\\n#..",
+        "--stamp",
+        "ooo",
+        "--legend",
+        r##"{"#": "#ff0000|#0000ff", "o": "#800000|#000080", ".": null}"##,
+        "--grid",
+        "4,4",
+        "--row-shift",
+        "1",
+        "--rotate",
+        "--flip-x",
+        "--seed",
+        "9",
+    ];
+    let (whole, parts) = (canvas(&dir, "whole.paint"), canvas(&dir, "parts.paint"));
+    scatter(&whole, &mixed);
+    for region in ["0,0,17,48", "17,0,31,21", "17,21,31,27"] {
+        let mut args = mixed.to_vec();
+        args.extend(["--region", region]);
+        scatter(&parts, &args);
+    }
+    let px = pixels(&whole);
+    assert_eq!(px, pixels(&parts));
+    for c in [CLEAR, RED, BLUE, DARK_RED, DARK_BLUE] {
+        assert!(px.contains(&c), "{c:?}");
+    }
+
+    // 空の型を混ぜると、その升目は下地のまま空く
+    let gaps = canvas(&dir, "gaps.paint");
+    let legend = r##"{"#": "#ff0000", ".": null}"##;
+    let data = scatter(
+        &gaps,
+        &[
+            "--stamp", "#", "--stamp", ".", "--legend", legend, "--grid", "2,2",
+        ],
+    );
+    let placed = data["placed"].as_u64().unwrap();
+    assert_eq!(data["changed_pixels"], placed);
+    assert!((200..376).contains(&placed), "576升の約半分: {placed}");
+
+    // マスクの外には描かず、併用できない指定と細かすぎる格子は断る
+    let file = canvas(&dir, "m.paint");
+    ok(
+        &file,
+        &[
+            "draw", "ellipse", "--x", "5", "--y", "5", "--width", "20", "--height", "20",
+            "--color", "#00ff00", "--fill",
+        ],
+    );
+    let base = pixels(&file);
+    let mut args = brick.to_vec();
+    args.extend(["--mask-layer", "background"]);
+    scatter(&file, &args);
+    for (a, b) in base.iter().zip(pixels(&file)) {
+        assert_eq!(*a == CLEAR, b == CLEAR);
+        assert_ne!(b, [0, 255, 0, 255]);
+    }
+    let base = [
+        "draw",
+        "scatter",
+        "--stamp",
+        "#",
+        "--legend",
+        r##"{"#": "#ff0000"}"##,
+    ];
+    let cases: [&[&str]; 8] = [
+        &["--grid", "4,4", "--count", "3"],
+        &["--grid", "4,4", "--density", "1"],
+        &["--grid", "4,4", "--spacing", "2"],
+        &["--count", "3", "--origin", "1,1"],
+        &["--count", "3", "--row-shift", "2"],
+        &["--grid", "0,4"],
+        &["--grid", "4"],
+        &["--grid", "4,4", "--origin", "a,b"],
+    ];
+    for extra in cases {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        assert_eq!(err_code(&file, &args), "INVALID_ARGUMENT", "{extra:?}");
+    }
+    let big = dir.path().join("big.paint");
+    ok(&big, &["new", "--width", "1024", "--height", "1024"]);
+    let full = vec!["#".repeat(64); 64].join("\\n");
+    let mut args = base.to_vec();
+    args[3] = &full;
+    args.extend(["--grid", "1,1"]);
+    assert_eq!(err_code(&big, &args), "INVALID_ARGUMENT");
+}

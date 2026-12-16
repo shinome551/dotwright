@@ -836,6 +836,13 @@ async fn text_gradient_scatter_and_preview_background_over_mcp() {
     assert_eq!(data["results"][0]["data"]["changed_pixels"], 0, "{data}");
     let data = call_ok(
         &client,
+        "draw_scatter",
+        json!({ "stamp": ["#"], "legend": { "#": "#0000ff" }, "grid": "4,2", "row_shift": 2 }),
+    )
+    .await;
+    assert_eq!(data["placed"], 12);
+    let data = call_ok(
+        &client,
         "preview",
         json!({ "scale": 1, "background": "#282c34" }),
     )

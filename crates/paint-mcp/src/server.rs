@@ -339,7 +339,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "スタンプ(draw_grid と同じ文字グリッド、複数可)を領域内へ乱数で散らす。葉・草・花・星など不規則なもの向き。count か density で量を指定し、region / mask_layer の外には描かない。凡例の色を | で区切るとスタンプごとに色が変わる。同じ seed なら同じ結果"
+        description = "スタンプ(draw_grid と同じ文字グリッド、複数可)を領域内へ乱数で散らす。葉・草・花・星など不規則なもの向き。count か density で量を指定し、region / mask_layer の外には描かない。凡例の色を | で区切るとスタンプごとに色が変わる。同じ seed なら同じ結果。count / density の代わりに grid=\"16,8\" を渡すと格子状に敷き詰める(タイル・チェック柄。row_shift で段ごとにずらすとレンガ・瓦)"
     )]
     fn draw_scatter(
         &self,
