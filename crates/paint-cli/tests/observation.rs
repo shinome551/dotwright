@@ -593,3 +593,86 @@ fn analyze_reports_clusters_and_frequency_bands() {
     assert_eq!(empty["frequency_bands"], Value::Null);
     assert_eq!(empty["clusters"]["median_size"], Value::Null);
 }
+
+/// 線の質(issue #18)。失敗モード: 塗りの縁や角を線の欠陥と数える、意図した角と太った斜め線を区別できない、
+/// 色・レイヤー・region の絞り込みが効かない、bbox が切り抜き相対になる、既定の応答が重くなる。
+#[test]
+fn analyze_reports_line_quality() {
+    let dir = TempDir::new().unwrap();
+    let file = canvas(&dir, "c.paint", 32);
+    // 塗った矩形(調べない)と、角が4つある枠線
+    fill_rect(&file, [1, 1, 6, 6], "#00ff00");
+    ok(&file, &["layer", "add", "--name", "ink"]);
+    ok(
+        &file,
+        &[
+            "draw", "rect", "--x", "10", "--y", "1", "--width", "8", "--height", "6", "--color",
+            "#000000",
+        ],
+    );
+    let lines = |args: &[&str]| {
+        let mut all = vec!["analyze", "--fields", "lines"];
+        all.extend_from_slice(args);
+        ok(&file, &all)["lines"].clone()
+    };
+    let a = lines(&[]);
+    assert_eq!(a["color"], Value::Null);
+    assert_eq!(a["doubles"]["candidates"], 4);
+    assert_eq!(a["doubles"]["longest_chain"], 1);
+    assert!(ok(&file, &["analyze"]).get("lines").is_none());
+
+    // 太った45度線は1本の長い連なり。段 2,3,2,3,2 の線は乱れとして出る
+    for i in 0..6 {
+        fill_rect(&file, [2 + i, 12 + i, 2, 1], "#ff0000");
+    }
+    let mut x = 10;
+    for (row, n) in [2, 2, 3, 2, 3, 2].into_iter().enumerate() {
+        fill_rect(&file, [x, 20 + row as u32, n, 1], "#0000ff");
+        x += n;
+    }
+    let a = lines(&[]);
+    assert_eq!(a["doubles"]["candidates"], 14);
+    assert_eq!(a["doubles"]["length_distribution"][3]["chains"], 1);
+    assert_eq!(
+        a["doubles"]["top_chains"][0],
+        json!({"color": "#ff0000ff", "length": 10,
+               "bbox": {"x": 3, "y": 12, "width": 5, "height": 6}})
+    );
+    assert_eq!(a["jaggies"]["staircases"], 2);
+    assert_eq!(
+        a["jaggies"]["top_staircases"],
+        json!([{"color": "#0000ffff", "axis": "horizontal", "uneven_steps": 2, "step_count": 4,
+                "steps": [2, 3, 2, 3], "bbox": {"x": 10, "y": 20, "width": 14, "height": 6}}])
+    );
+
+    // 長い線では、乱れの手前から32段だけを載せる
+    let long = canvas(&dir, "long.paint", 128);
+    for i in 0..60 {
+        let x = 2 * i + (i >= 40) as u32;
+        fill_rect(&long, [x, i, 2 + (i == 39) as u32, 1], "#000000");
+    }
+    let s = ok(&long, &["analyze", "--lines"])["lines"]["jaggies"]["top_staircases"][0].clone();
+    assert_eq!(
+        (&s["step_count"], &s["uneven_steps"]),
+        (&json!(58), &json!(1))
+    );
+    let steps = s["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 21);
+    assert_eq!(steps[..3], [json!(2), json!(3), json!(2)]);
+
+    // 色・レイヤー・region で絞る。位置はキャンバス座標のまま
+    let a = lines(&["--line-color", "#ff0000"]);
+    assert_eq!(a["doubles"]["candidates"], 10);
+    assert_eq!(a["jaggies"]["uneven_steps"], 0);
+    assert_eq!(
+        lines(&["--layer", "background"])["doubles"]["candidates"],
+        0
+    );
+    let a = lines(&["--region", "8,18,20,10"]);
+    assert_eq!(a["doubles"]["candidates"], 0);
+    assert_eq!(a["jaggies"]["top_staircases"][0]["bbox"]["y"], 20);
+    assert_eq!(
+        err_code(&file, &["analyze", "--line-color", "nope"]),
+        "UNKNOWN_COLOR"
+    );
+}

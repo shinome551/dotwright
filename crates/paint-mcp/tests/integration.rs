@@ -966,6 +966,10 @@ async fn visual_observation_over_mcp() {
     assert_eq!(data["clusters"]["size_distribution"][2]["clusters"], 1);
     assert!(data["frequency_bands"]["low"]["rms"].is_number());
 
+    let data = call_ok(&client, "analyze", json!({ "line_color": "#ff0000" })).await;
+    assert_eq!(data["lines"]["color"], "#ff0000ff");
+    assert!(data["lines"]["doubles"]["candidates"].is_number());
+
     let result = call(&client, "guide_diff", json!({ "mode": "heatmap" })).await;
     decode_png_content(&result);
     let data = result.structured_content.unwrap();

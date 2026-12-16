@@ -11,6 +11,7 @@ pub mod grid;
 pub mod guide;
 pub mod history;
 pub mod interchange;
+pub mod lines;
 pub mod oplog;
 pub mod palette;
 pub mod project;

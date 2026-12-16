@@ -36,6 +36,12 @@ pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
         Some("auto") => Some(analyze::BackgroundSpec::Auto),
         Some(spec) => Some(analyze::BackgroundSpec::Color(p.resolve_color(spec)?)),
     };
+    let line_color = a
+        .line_color
+        .as_deref()
+        .map(|c| p.resolve_color(c))
+        .transpose()?;
+    let named = |field: &str| a.fields.iter().any(|f| f.trim() == field);
     let data = analyze::analyze_with(
         p,
         &analyze::AnalyzeOptions {
@@ -46,7 +52,9 @@ pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
             background,
             guide: a.guide,
             // フィールドとして名指しされたときも計算する
-            bands: a.bands || a.fields.iter().any(|f| f.trim() == "frequency_bands"),
+            bands: a.bands || named("frequency_bands"),
+            lines: a.lines || line_color.is_some() || named("lines"),
+            line_color,
         },
     )?;
     select_fields(serde_json::to_value(data).expect("serializable"), &a.fields)

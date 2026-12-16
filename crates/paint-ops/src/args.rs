@@ -574,6 +574,14 @@ pub struct AnalyzeArgs {
     #[arg(long)]
     #[serde(default)]
     pub bands: bool,
+    /// 線の質 lines(1px幅の線の余分な角 doubles と、段の長さの乱れ jaggies)も調べる
+    #[arg(long)]
+    #[serde(default)]
+    pub lines: bool,
+    /// 線の質を調べる色(色 / パレット名。省略時は全色)。指定すると lines も有効になる
+    #[arg(long)]
+    #[serde(default)]
+    pub line_color: Option<String>,
     /// 応答に含めるフィールド(カンマ区切り。例: non_transparent_bbox,symmetry)。省略時は全部
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]

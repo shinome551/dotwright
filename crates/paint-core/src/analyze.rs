@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::color::Color;
 use crate::error::{PaintError, Result};
+use crate::lines::{self, LineStats};
 use crate::palette;
 use crate::project::Project;
 use crate::region::NamedRegion;
@@ -116,6 +117,9 @@ pub struct AnalyzeData {
     /// 周波数帯域比(bands 指定時のみ。全透明なら null)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frequency_bands: Option<Option<FrequencyBands>>,
+    /// 線の質(lines 指定時のみ)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<LineStats>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -342,6 +346,10 @@ pub struct AnalyzeOptions<'a> {
     pub guide: bool,
     /// 周波数帯域比も計算する(ぼかしを伴うので大判では重い)
     pub bands: bool,
+    /// 線の質(余分な角・段の乱れ)も調べる
+    pub lines: bool,
+    /// 線の質を調べる色(省略時は全色)
+    pub line_color: Option<Color>,
 }
 
 /// 背景除外の結果。
@@ -481,6 +489,16 @@ pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeD
     };
 
     let clusters_of = |sizes: &[u64]| texture::cluster_stats(&pixels, bbox_width, sizes);
+    let lines = opts.lines.then(|| {
+        let mut stats = lines::line_stats(&pixels, bbox_width, opts.line_color);
+        let chains = stats.doubles.top_chains.iter_mut().map(|c| &mut c.bbox);
+        let stairs = stats.jaggies.top_staircases.iter_mut().map(|s| &mut s.bbox);
+        for b in chains.chain(stairs) {
+            b.x += off_x;
+            b.y += off_y;
+        }
+        stats
+    });
     let frequency_bands = opts.bands.then(|| {
         let height = pixels.len() as u32 / bbox_width;
         texture::frequency_bands(&pixels, bbox_width, height)
@@ -554,6 +572,7 @@ pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeD
         dominant_regions,
         clusters: clusters_of(&cluster_sizes),
         frequency_bands,
+        lines,
     })
 }
 
