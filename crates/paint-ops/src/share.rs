@@ -57,7 +57,7 @@ fn check_colors(p: &Project, pixels: &[Color], warnings: &mut Vec<String>) -> Re
 /// src(sw x sh)を dst の (x, y) へ貼る。完全透明は貼らない。キャンバス外はクリップ。
 /// (変化したピクセル数, はみ出しがあったか) を返す。
 #[allow(clippy::too_many_arguments)]
-fn paste(
+pub(crate) fn paste(
     dst: &mut Layer,
     cw: u32,
     ch: u32,

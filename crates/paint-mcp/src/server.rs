@@ -16,8 +16,8 @@ use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{
-    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, perspective, pixelmap,
-    region, share,
+    batch, definition, draw as ops_draw, frame, guide, history, layer, observe, palette,
+    perspective, pixelmap, region, share,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -360,6 +360,35 @@ impl PaintServer {
     )]
     fn stamp(&self, Parameters(a): Parameters<StampArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| share::stamp(p, a, w))
+    }
+
+    #[tool(
+        description = "操作列に名前とパラメータを付けて登録する(同名は置き換え。undo対象外)。width / height は描く範囲、座標はその左上が 0,0。引数の文字列の中の {式} は配置時に計算される(四則・比較・floor など)。操作に when(例: \"n > 0\")を付けて自分自身を place すると再帰になる。描くのは place"
+    )]
+    fn define(&self, Parameters(a): Parameters<DefineArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| definition::define(p, a))
+    }
+
+    #[tool(description = "定義を外す(undo対象外。配置済みの絵は変わらない)")]
+    fn undefine(&self, Parameters(a): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| definition::undefine(p, a))
+    }
+
+    #[tool(
+        description = "登録済みの定義の一覧(大きさ・パラメータの既定値・操作数)を返す。name を指定すると、その定義の全内容を define に渡せる形で返す"
+    )]
+    fn definitions(
+        &self,
+        Parameters(a): Parameters<DefinitionsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| definition::list(p, &a).map(ok))
+    }
+
+    #[tool(
+        description = "define で登録した操作列を、左上を x,y に合わせてアクティブレイヤーに描く。params で既定値を上書きし、flip_x / flip_y で反転できる。描いたあとは通常のピクセルになる(定義を直しても変わらないので、反映するには undo などで戻して配置し直す)"
+    )]
+    fn place(&self, Parameters(a): Parameters<PlaceArgs>) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| definition::place(p, a, w))
     }
 
     #[tool(

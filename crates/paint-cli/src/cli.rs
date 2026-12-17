@@ -49,6 +49,14 @@ pub enum Command {
     Outline(OutlineArgs),
     /// 他の .paint の合成結果(または指定レイヤー)をアクティブレイヤーへコピーして貼る
     Stamp(StampArgs),
+    /// 操作列に名前とパラメータを付けて登録する(同名は置き換え。undo対象外)
+    Define(DefineFileArgs),
+    /// 定義を外す(配置済みの絵は変わらない)
+    Undefine(NameArgs),
+    /// 登録済みの定義の一覧、または1つの全内容を表示する
+    Definitions(DefinitionsArgs),
+    /// 定義に値を渡し、アクティブレイヤーに描く(描いたあとは通常のピクセル)
+    Place(PlaceArgs),
     /// 外部画像の取り込み
     Import {
         #[command(subcommand)]
@@ -162,6 +170,10 @@ impl Command {
             Command::Fill(_) => "fill".into(),
             Command::Outline(_) => "outline".into(),
             Command::Stamp(_) => "stamp".into(),
+            Command::Define(_) => "define".into(),
+            Command::Undefine(_) => "undefine".into(),
+            Command::Definitions(_) => "definitions".into(),
+            Command::Place(_) => "place".into(),
             Command::Import { cmd } => match cmd {
                 ImportCmd::Png(_) => "import.png".into(),
             },
@@ -294,6 +306,13 @@ impl Command {
             Command::Fill(a) => v(a),
             Command::Outline(a) => v(a),
             Command::Stamp(a) => v(a),
+            // 後からファイルが変わってもリプレイできるよう、読んだ内容を記録する
+            Command::Define(a) => {
+                paint_ops::definition::read(&a.input).map_or_else(|_| v(a), |def| v(&def))
+            }
+            Command::Undefine(a) => v(a),
+            Command::Definitions(a) => v(a),
+            Command::Place(a) => v(a),
             Command::Import {
                 cmd: ImportCmd::Png(a),
             } => v(a),
@@ -498,6 +517,13 @@ pub enum SheetCmd {
 pub enum AnimateCmd {
     /// 全フレームをAPNG(アニメーションPNG)へ出力する
     Export(AnimateExportArgs),
+}
+
+#[derive(Args, serde::Serialize)]
+pub struct DefineFileArgs {
+    /// 定義を書いたJSONファイル(形式: {"name", "width", "height", "params", "operations"})
+    #[arg(long)]
+    pub input: PathBuf,
 }
 
 #[derive(Subcommand)]

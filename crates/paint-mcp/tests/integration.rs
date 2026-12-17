@@ -1041,3 +1041,32 @@ async fn perspective_over_mcp() {
     let data = call_ok(&client, "perspective_info", json!({})).await;
     assert!(data["perspective"].is_null());
 }
+
+/// 定義と配置がサーバ越しに使え、深さの上限まで再帰してもサーバが落ちない。
+#[tokio::test]
+async fn definitions_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 64, "height": 8 })).await;
+    let def = json!({
+        "name": "row", "width": 64, "height": 1, "params": { "n": 64, "color": "#ff0000" },
+        "operations": [
+            { "command": "draw.pixel", "args": { "x": 0, "y": 0, "color": "{color}" } },
+            { "when": "n > 1", "command": "place",
+              "args": { "name": "row", "x": 1, "y": 0, "params": { "n": "{n-1}", "color": "{color}" } } },
+        ]
+    });
+    call_ok(&client, "define", def.clone()).await;
+    let data = call_ok(&client, "definitions", json!({ "name": "row" })).await;
+    assert_eq!(data["definition"], def);
+    let data = call_ok(&client, "place", json!({ "name": "row", "x": 0, "y": 2 })).await;
+    assert_eq!(data["changed_pixels"], 64);
+    let place = json!({ "name": "row", "x": 0, "y": 4, "params": { "n": 5, "color": "#00ff00" } });
+    let ops = json!({ "operations": [{ "command": "place", "args": place }], "summary": true });
+    let data = call_ok(&client, "batch", ops).await;
+    assert_eq!(data["no_effect"], json!([]));
+    call_ok(&client, "undefine", json!({ "name": "row" })).await;
+    let data = call_ok(&client, "definitions", json!({})).await;
+    assert_eq!(data["definitions"], json!([]));
+}

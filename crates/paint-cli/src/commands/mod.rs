@@ -8,8 +8,8 @@ use std::path::Path;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project, Result};
 use paint_ops::{
-    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, perspective, pixelmap,
-    region, share,
+    batch, definition, draw as ops_draw, frame, guide, history, layer, observe, palette,
+    perspective, pixelmap, region, share,
 };
 use serde_json::{json, Value};
 
@@ -61,6 +61,13 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         Command::Fill(args) => mutate(file, |p, warnings| ops_draw::fill(p, args, warnings)),
         Command::Outline(args) => mutate(file, |p, warnings| ops_draw::outline(p, args, warnings)),
         Command::Stamp(args) => mutate(file, |p, warnings| share::stamp(p, args, warnings)),
+        Command::Define(args) => {
+            let definition = definition::read(&args.input)?;
+            mutate_no_history(file, |p| definition::define(p, definition))
+        }
+        Command::Undefine(args) => mutate_no_history(file, |p| definition::undefine(p, args)),
+        Command::Definitions(args) => read_only(file, |p| definition::list(p, &args)),
+        Command::Place(args) => mutate(file, |p, warnings| definition::place(p, args, warnings)),
         Command::Import {
             cmd: ImportCmd::Png(args),
         } => mutate(file, |p, warnings| share::import_png(p, args, warnings)),

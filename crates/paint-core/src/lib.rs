@@ -1,6 +1,7 @@
 pub mod analyze;
 pub mod canvas;
 pub mod color;
+pub mod definition;
 pub mod diff;
 pub mod draw;
 pub mod error;

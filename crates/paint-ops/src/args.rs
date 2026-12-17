@@ -1154,3 +1154,86 @@ pub struct PerspectiveLocateArgs {
     #[serde(default)]
     pub z: Option<f64>,
 }
+
+/// 定義に渡す値の組(JSON のオブジェクト。値は数値・文字列・真偽値)。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct Params(pub serde_json::Map<String, serde_json::Value>);
+
+impl std::str::FromStr for Params {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        serde_json::from_str(s)
+            .map_err(|e| format!("expected a JSON object like {{\"n\": 3}}: {e}"))
+    }
+}
+
+/// 定義の中の操作1つ。
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DefinedOpSpec {
+    /// この条件が成り立つときだけ実行する(例: "n > 0"。波括弧は付けない)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// batch と同じコマンド名(draw.* / fill / outline / region.* / quantize / stamp / place)
+    pub command: String,
+    /// 引数。文字列の中の {式} は配置のときに計算される(例: "x": "{s/2}"、"points": "0,{s} {s/2},0 {s},{s}")
+    #[serde(default)]
+    pub args: serde_json::Map<String, serde_json::Value>,
+}
+
+/// 操作列の定義。同じ名前の定義は置き換える。
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DefineArgs {
+    pub name: String,
+    /// 描く範囲の幅。整数か "{式}"。座標はこの範囲の左上を 0,0 とし、はみ出した部分は描かれない
+    pub width: serde_json::Value,
+    /// 描く範囲の高さ。整数か "{式}"
+    pub height: serde_json::Value,
+    /// パラメータ名と既定値(数値・文字列・真偽値)
+    #[serde(default)]
+    pub params: Params,
+    /// 操作列。自分自身を place すると再帰になる(when で止める)
+    pub operations: Vec<DefinedOpSpec>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DefinitionsArgs {
+    /// この定義の全内容を、define に渡せる形で返す(省略時は全定義の一覧)
+    #[arg(long)]
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceArgs {
+    /// 配置する定義の名前
+    #[arg(long)]
+    pub name: String,
+    /// 定義の左上を置くX座標(キャンバス外も可)
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: i64,
+    /// 定義の左上を置くY座標
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: i64,
+    /// 既定値から変えるパラメータ(JSON。例: {"n": 4, "color": "red"})
+    #[arg(long, default_value = "{}")]
+    #[serde(default)]
+    pub params: Params,
+    /// 左右を反転する(定義の範囲の中で)
+    #[arg(long)]
+    #[serde(default)]
+    pub flip_x: bool,
+    /// 上下を反転する(定義の範囲の中で)
+    #[arg(long)]
+    #[serde(default)]
+    pub flip_y: bool,
+    /// 半透明ピクセルをalpha over合成する(省略時は不透明部を置換。完全透明は常に貼らない)
+    #[arg(long)]
+    #[serde(default)]
+    pub blend: bool,
+}

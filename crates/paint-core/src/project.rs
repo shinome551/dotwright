@@ -42,6 +42,9 @@ pub struct Project {
     /// パース(消失点と地平線)。undo履歴・checkpoint・export の対象外。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perspective: Option<crate::perspective::Perspective>,
+    /// 操作列の定義(名前 → 定義)。undo履歴・checkpoint・export の対象外。
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub definitions: std::collections::BTreeMap<String, crate::definition::Definition>,
     pub history: History,
     pub metadata: Metadata,
 }
@@ -66,6 +69,7 @@ impl Project {
             regions: Vec::new(),
             guide: None,
             perspective: None,
+            definitions: Default::default(),
             history: History::default(),
             metadata: Metadata {
                 created_at: now.clone(),
@@ -292,6 +296,9 @@ impl Project {
         }
         if let Some(perspective) = &self.perspective {
             perspective.validate()?;
+        }
+        for (name, definition) in &self.definitions {
+            definition.validate(name)?;
         }
         for (i, r) in self.regions.iter().enumerate() {
             if self.regions[..i].iter().any(|o| o.name == r.name) {
