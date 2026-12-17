@@ -67,6 +67,7 @@ pub fn info(p: &Project, file: &Path, a: &InfoArgs) -> Value {
         "regions": p.regions,
         "guide": crate::guide::describe(p),
         "perspective": crate::perspective::describe(p),
+        "definitions": crate::definition::describe(p),
         "history": {
             "undo_depth": p.history.undo.len(),
             "redo_depth": p.history.redo.len(),

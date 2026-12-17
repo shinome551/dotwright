@@ -344,6 +344,8 @@ enum PixelDelta {
 | `paint diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
 | `paint perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ。`draw line / polygon --space` の結果を決めるので、式を変えるとログのリプレイ結果が変わる。操作ログの seed に含め、リプレイでも適用する |
 | `paint perspective project / locate` | `--points [--x \| --y \| --z]` | 空間の座標⇔画面の座標。式は `paint-core/src/perspective.rs` の冒頭に記載。batch では使えない(結果を後続の操作へ渡せないため) |
+| `paint define / undefine / definitions` | `--input <json>` / `--name` / `[--name]` | 操作列の定義(名前・大きさ・パラメータ・操作列)。`Project.definitions` に持つ履歴外メタデータ。操作ログには読み込んだ内容を記録し、リプレイでも適用する |
+| `paint place` | `--name --x --y [--params <json>] [--flip-x] [--flip-y] [--blend]` | 定義を透明な別キャンバスに描いてからアクティブレイヤーへ貼る。参照は残さない。式の文法は `paint-core/src/definition.rs` の冒頭に記載し、変えるとリプレイ結果が変わる |
 | `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |

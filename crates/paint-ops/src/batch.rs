@@ -54,9 +54,12 @@ pub fn exec_op(
         "region.scale" => crate::region::scale(p, de(args)?),
         "region.define" => crate::region::define(p, de(args)?),
         "region.undefine" => crate::region::undefine(p, de(args)?),
-        // region と同じく undo 履歴の対象外だが、batch 内では途中失敗時に他の操作と一緒に戻る
+        // perspective と define は region と同じく undo 履歴の対象外だが、batch 内では途中失敗時に他の操作と一緒に戻る
         "perspective.set" => crate::perspective::set(p, de(args)?),
         "perspective.clear" => crate::perspective::clear(p),
+        "define" => crate::definition::define(p, de(args)?),
+        "undefine" => crate::definition::undefine(p, de(args)?),
+        "place" => crate::definition::place(p, de(args)?, warnings),
         "quantize" => crate::palette::quantize(p, de(args)?),
         "layer.add" => crate::layer::add(p, de(args)?),
         "layer.select" => crate::layer::select(p, de(args)?),
@@ -80,7 +83,7 @@ pub fn exec_op(
         "frame.duration" => crate::frame::duration(p, de(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
-             (only draw / fill / outline / stamp / import.png / region / layer / palette.add / palette.remove / palette.import / palette.mode / perspective.set / perspective.clear / frame / quantize)"
+             (only draw / fill / outline / stamp / define / undefine / place / import.png / region / layer / palette.add / palette.remove / palette.import / palette.mode / perspective.set / perspective.clear / frame / quantize)"
         ))),
     }
 }

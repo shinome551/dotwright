@@ -207,7 +207,18 @@ fn replay_matches_saved_project() {
         });
         sim.mutate("draw.polygon", wall.clone());
     }
-    let last = last + 4;
+    // 配置は、その時点で登録されていた定義で再現する
+    for color in ["#abcdef", "#fedcba"] {
+        let def = json!({"name": "dot", "width": 2, "height": 2, "params": {"c": "#000000"},
+            "operations": [{"command": "draw.pixel", "args": {"x": 1, "y": 0, "color": "{c}"}},
+                           {"command": "draw.pixel", "args": {"x": 0, "y": 0, "color": color}}]});
+        let args = serde_json::from_value(def.clone()).unwrap();
+        sim.no_history("define", def, |p| {
+            paint_ops::definition::define(p, args).unwrap();
+        });
+        sim.mutate("place", json!({"name": "dot", "x": 6, "y": 0, "params": {"c": "#111111"}}));
+    }
+    let last = last + 8;
     let mut cache = ReplayCache::empty();
     cache.refresh(&oplog::log_path(&sim.file)).unwrap();
     let replayed = cache.state_at(last).unwrap();

@@ -339,6 +339,50 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 - `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
 - `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
 
+### 定義と配置(define / place)
+
+操作列に名前とパラメータを付けて登録し、値を変えながら何度でも描く。目・窓・リボンなどの部品、模様、フラクタルに使う。
+
+```sh
+paint define --input tri.json                  # 登録(同じ名前は置き換え)
+paint place --name tri --x 0 --y 0 [--params '{"n": 6}'] [--flip-x] [--flip-y] [--blend]
+paint definitions [--name tri]                 # 一覧。--name で全内容を define に渡せる形で返す
+paint undefine --name tri
+```
+
+`tri.json`(シェルピンスキーの三角形。深さは `n` だけで変わる):
+
+```json
+{ "name": "tri", "width": "{s}", "height": "{s}", "params": { "s": 256, "n": 6 },
+  "operations": [
+    { "when": "n == 0", "command": "draw.polygon",
+      "args": { "points": "0,{s-1} {s/2},0 {s-1},{s-1}", "color": "#3366cc", "fill": true } },
+    { "when": "n > 0", "command": "place",
+      "args": { "name": "tri", "x": "{s/4}", "y": 0, "params": { "s": "{s/2}", "n": "{n-1}" } } },
+    { "when": "n > 0", "command": "place",
+      "args": { "name": "tri", "x": 0, "y": "{s/2}", "params": { "s": "{s/2}", "n": "{n-1}" } } },
+    { "when": "n > 0", "command": "place",
+      "args": { "name": "tri", "x": "{s/2}", "y": "{s/2}", "params": { "s": "{s/2}", "n": "{n-1}" } } }
+  ] }
+```
+
+- 定義は `width` × `height` の透明なキャンバスに描かれ、その左上を `--x` / `--y` に合わせてアクティブレイヤーへ貼られる。
+  定義の中の座標はその左上が `0,0`。範囲の外には描かれず、透明なままの画素は元の絵を変えない。反転もこの範囲の中で行う。
+- **配置した時点で通常のピクセルになる**。定義を直しても配置済みの絵は変わらないので、反映するには undo などで戻して配置し直す。
+  定義は `.paint` に保存され、`perspective` と同じく undo・checkpoint・export の対象外。
+- `params` は名前と既定値(数値・文字列・真偽値)。配置のときに既定値と同じ型の値で上書きできる。
+- 引数の文字列の中の `{式}` は配置のときに計算される。使えるのは数値・パラメータ・`+ - * / %`・比較・`&& || !`・括弧・
+  `floor` `ceil` `round` `abs` `min` `max`。文字列全体が1つの `{式}` なら数値として渡る。波括弧そのものは `{{` `}}` と書く。
+- 整数が要る引数(`x` や `width` など)で端数が出るとエラーになる。`floor` などで丸める。
+- `when` を付けた操作は、その条件が成り立つときだけ実行される(波括弧は付けない)。自分自身を `place` すると再帰になる。
+- 大きさはパラメータで渡して描き直す。描いた絵を拡大するわけではないので、ドットの大きさは揃ったままになる。
+- 定義の中で使えるのは `draw.*` / `fill` / `outline` / `region.copy|move|mirror|recolor|rotate|scale` / `quantize` / `stamp` / `place`。
+  元の絵・レイヤー・名前付き region は参照できない。パレットの色名は使える。
+- `space`(パース)は、配置する場所によらず元のキャンバスの同じ位置に写る。窓の列などは、キャンバスと同じ大きさの定義に奥行きを
+  パラメータで渡し、`--x 0 --y 0` に配置する。反転とは併用できない。
+- 上限: 入れ子は 64 段、1回の配置で 100,000 操作。超えると何も描かずに `INVALID_ARGUMENT`。
+- 応答は、展開した操作を並べずに `changed_pixels` / `placements`(入れ子を含む配置の数)/ `operations`(実行した操作の数)を返す。
+
 ### パース補助(perspective)
 
 消失点を登録しておき、奥行きのある座標で壁・窓・道路を描く。画面の座標だけを計算することもできる。
@@ -457,10 +501,11 @@ paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
   `layer.*`(`layer.list` を除く)/ `frame.*`(`frame.list` を除く)/ `palette.add` / `palette.remove` /
-  `palette.import` / `palette.mode` / `perspective.set` / `perspective.clear` / `quantize` / `stamp` / `import.png`。
+  `palette.import` / `palette.mode` / `perspective.set` / `perspective.clear` / `define` / `undefine` / `place` /
+  `quantize` / `stamp` / `import.png`。
 - `layer.select` / `frame.select` は batch 内では後続操作の対象を切り替える。batch 全体の1エントリに含まれ、
   undo で batch 前の選択に戻る。
-- `palette.mode` と `perspective.*` は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
+- `palette.mode` / `perspective.*` / `define` / `undefine` は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
 - `--create` は新規作成と実行を1回で行う。全操作が成功したときだけファイルを作る(既存ファイルは `--force` が必要で、
   失敗時は既存ファイルも操作ログも変えない)。成功時は `new` と同様に既存ログを `.1` へ退避し、作成直後の状態を
   リプレイ起点(`log.seed`)として記録する。undo 1回で作成直後の空キャンバスに戻る。

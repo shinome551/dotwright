@@ -91,6 +91,19 @@ impl Perspective {
         Ok(p)
     }
 
+    /// 画面上で (dx, dy) だけずらしたもの。
+    pub fn moved(&self, dx: i64, dy: i64) -> Perspective {
+        let (dx, dy) = (dx as f64, dy as f64);
+        Perspective {
+            horizon: self.horizon + dy,
+            vp: self.vp + dx,
+            vp2: self.vp2.map(|v| v + dx),
+            origin: (self.origin.0 + dx, self.origin.1 + dy),
+            distance: self.distance,
+            center: self.center + dx,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         let limit = MAX_COORD as f64;
         let coords = [
