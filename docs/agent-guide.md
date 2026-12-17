@@ -338,6 +338,30 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 - `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
 - `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
 
+### パース補助(perspective)
+
+消失点を登録しておき、奥行きのある座標から画面の座標を計算する。
+
+```sh
+paint perspective set --horizon 40 --vp 64 --origin 20,90 [--distance 60]   # 一点透視(正面から見た街路)
+paint perspective set --horizon 40 --vp -30 --vp2 220 --origin 60,100       # 二点透視(建物を角から見た構図)
+paint perspective info
+paint perspective clear
+paint perspective project --points "0,0,0 0,40,0 0,40,30 0,0,30"   # 空間 → 画面
+paint perspective locate --points "35,70" [--x 0 | --y 0 | --z 10] # 画面 → 空間(省略時は地面の上)
+```
+
+- 空間の座標は `横,高さ,奥行き`。`--origin` の点(地面の上)が `0,0,0` で、そこでの1画素が長さの単位。高さは上が正、奥行きは奥が正。
+- 奥行きは実際の距離。同じ間隔で並べた窓や街灯は、奥ほど詰まって写る。
+- 一点透視: 横は右が正。`--distance` だけ奥へ進むと大きさが半分になる(省略時はキャンバスの幅。小さいほど遠近が強い)。
+- 二点透視: `--origin` は建物の手前の角にするとよい。奥行きは `--vp` へ、横は `--vp2` へ向かう(どちらも正が奥)。2方向が直角で
+  縮尺も揃うように計算するので、2つの消失点はキャンバスの中央をはさんで反対側に置く。`--distance` は自動で決まる。縦の線は常に垂直。
+- `project` の data: `points`(`x` / `y`、丸めた `pixel`、大きさの倍率 `scale`、キャンバス内か `inside`)と `polygon`。
+  `polygon` は `draw polygon --points` にそのまま渡せる。線の太さや人物の背丈は `scale` を掛けて決める。
+- 手前の壁や道路を画面の外まで伸ばすには奥行きを負にする。視点より後ろになる点は `INVALID_ARGUMENT`。
+- `locate` は画面の点がどの奥行き・位置かを調べる。1点だけでは決まらないので、地面(既定)か `--x` の壁、`--y` の高さ、`--z` の奥行きの面を決めて求める。
+- 登録は `.paint` に1つだけ保存される。`export` / `checkpoint` に影響せず、undo でも変わらない。`info` にも載る。batch では使えない。
+
 ### 参照ガイド(guide)
 
 見本の画像を下絵として `.paint` に埋め込み、重ねて見る・差を測る。

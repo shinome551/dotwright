@@ -14,6 +14,7 @@ pub mod interchange;
 pub mod lines;
 pub mod oplog;
 pub mod palette;
+pub mod perspective;
 pub mod project;
 pub mod region;
 pub mod render;

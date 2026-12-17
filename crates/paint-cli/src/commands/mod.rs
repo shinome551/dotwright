@@ -8,8 +8,8 @@ use std::path::Path;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project, Result};
 use paint_ops::{
-    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, pixelmap, region,
-    share,
+    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, perspective, pixelmap,
+    region, share,
 };
 use serde_json::{json, Value};
 
@@ -153,6 +153,15 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         }
         Command::Quantize(args) => mutate(file, |p, _| palette::quantize(p, args)),
         // 名前付きregionと同じく、絵の内容ではないメタデータなので undo 履歴に乗せない
+        Command::Perspective { cmd } => match cmd {
+            PerspectiveCmd::Set(args) => mutate_no_history(file, |p| perspective::set(p, args)),
+            PerspectiveCmd::Clear => mutate_no_history(file, perspective::clear),
+            PerspectiveCmd::Info => read_only(file, |p| {
+                Ok(json!({ "perspective": perspective::describe(p) }))
+            }),
+            PerspectiveCmd::Project(args) => read_only(file, |p| perspective::project(p, &args)),
+            PerspectiveCmd::Locate(args) => read_only(file, |p| perspective::locate(p, &args)),
+        },
         Command::Guide { cmd } => match cmd {
             GuideCmd::Set(args) => mutate_no_history(file, |p| guide::set(p, args)),
             GuideCmd::Adjust(args) => mutate_no_history(file, |p| guide::adjust(p, args)),

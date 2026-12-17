@@ -16,8 +16,8 @@ use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{
-    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, pixelmap, region,
-    share,
+    batch, draw as ops_draw, frame, guide, history, layer, observe, palette, perspective, pixelmap,
+    region, share,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -555,6 +555,46 @@ impl PaintServer {
             let png = render::encode_png(&pixels, w, h)?;
             Ok(ok_with_png(data, png))
         })
+    }
+
+    #[tool(
+        description = "パース(一点・二点透視)を登録する。horizon=地平線のY、vp=奥行き方向の消失点のX、vp2 を足すと二点透視、origin=地面上の基準点の画面座標 \"x,y\"(空間の 0,0,0。ここでの1画素が長さの単位)。distance は一点透視で見かけの大きさが半分になる奥行き。undo 対象外"
+    )]
+    fn perspective_set(
+        &self,
+        Parameters(a): Parameters<PerspectiveSetArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| perspective::set(p, a))
+    }
+
+    #[tool(description = "登録したパースを返す(未設定なら null)")]
+    fn perspective_info(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(json!({ "perspective": perspective::describe(p) }))))
+    }
+
+    #[tool(description = "パースの登録を外す(undo対象外)")]
+    fn perspective_clear(&self) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(perspective::clear)
+    }
+
+    #[tool(
+        description = "空間の点(横,高さ,奥行き。空白区切り)を画面の座標に変換する。建物の壁・窓・街灯・道路など、奥へ収束する形の頂点計算に使う。応答の polygon はそのまま draw_polygon の points に渡せる。scale はその位置での大きさの倍率"
+    )]
+    fn perspective_project(
+        &self,
+        Parameters(a): Parameters<PerspectiveProjectArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| perspective::project(p, &a).map(ok))
+    }
+
+    #[tool(
+        description = "画面の点(x,y。空白区切り)を空間の座標(横,高さ,奥行き)に戻す。既定は地面の上の点とみなし、x / y / z のどれか1つを指定するとその面の上で求める"
+    )]
+    fn perspective_locate(
+        &self,
+        Parameters(a): Parameters<PerspectiveLocateArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| perspective::locate(p, &a).map(ok))
     }
 
     #[tool(

@@ -112,6 +112,11 @@ pub enum Command {
         #[command(subcommand)]
         cmd: GuideCmd,
     },
+    /// パース(消失点と地平線)の登録と、空間の座標⇔画面の座標の変換
+    Perspective {
+        #[command(subcommand)]
+        cmd: PerspectiveCmd,
+    },
     /// 操作ログ(JSONL)の分析
     Log {
         #[command(subcommand)]
@@ -223,6 +228,16 @@ impl Command {
             },
             Command::Batch(_) => "batch".into(),
             Command::Quantize(_) => "quantize".into(),
+            Command::Perspective { cmd } => format!(
+                "perspective.{}",
+                match cmd {
+                    PerspectiveCmd::Set(_) => "set",
+                    PerspectiveCmd::Info => "info",
+                    PerspectiveCmd::Clear => "clear",
+                    PerspectiveCmd::Project(_) => "project",
+                    PerspectiveCmd::Locate(_) => "locate",
+                }
+            ),
             Command::Guide { cmd } => format!(
                 "guide.{}",
                 match cmd {
@@ -329,6 +344,12 @@ impl Command {
             } => v(a),
             Command::Batch(a) => v(a),
             Command::Quantize(a) => v(a),
+            Command::Perspective { cmd } => match cmd {
+                PerspectiveCmd::Set(a) => v(a),
+                PerspectiveCmd::Project(a) => v(a),
+                PerspectiveCmd::Locate(a) => v(a),
+                PerspectiveCmd::Info | PerspectiveCmd::Clear => empty(),
+            },
             Command::Guide { cmd } => match cmd {
                 GuideCmd::Set(a) => v(a),
                 GuideCmd::Adjust(a) => v(a),
@@ -477,6 +498,20 @@ pub enum SheetCmd {
 pub enum AnimateCmd {
     /// 全フレームをAPNG(アニメーションPNG)へ出力する
     Export(AnimateExportArgs),
+}
+
+#[derive(Subcommand)]
+pub enum PerspectiveCmd {
+    /// 地平線・消失点・基準点を登録する(置き換え。undo対象外、exportには出ない)
+    Set(PerspectiveSetArgs),
+    /// 現在の登録内容を表示する
+    Info,
+    /// 登録を外す
+    Clear,
+    /// 空間の点(横,高さ,奥行き)を画面の座標に変換する
+    Project(PerspectiveProjectArgs),
+    /// 画面の点を、地面や壁の上の空間の座標に戻す
+    Locate(PerspectiveLocateArgs),
 }
 
 #[derive(Subcommand)]
