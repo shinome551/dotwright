@@ -79,6 +79,7 @@ paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,
 paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
 paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
 paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
+    # 線と多角形は、--space "横,高さ,奥行き ..." でパース付きでも描ける(下の「パース補助」)
 paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
 paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
 paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
@@ -340,27 +341,33 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 
 ### パース補助(perspective)
 
-消失点を登録しておき、奥行きのある座標から画面の座標を計算する。
+消失点を登録しておき、奥行きのある座標で壁・窓・道路を描く。画面の座標だけを計算することもできる。
 
 ```sh
 paint perspective set --horizon 40 --vp 64 --origin 20,90 [--distance 60]   # 一点透視(正面から見た街路)
 paint perspective set --horizon 40 --vp -30 --vp2 220 --origin 60,100       # 二点透視(建物を角から見た構図)
 paint perspective info
 paint perspective clear
-paint perspective project --points "0,0,0 0,40,0 0,40,30 0,0,30"   # 空間 → 画面
+paint draw polygon --space "0,0,0 0,40,0 0,40,30 0,0,30" --color brick --fill   # 奥へ伸びる壁を直接描く
+paint draw line --space "0,40,0 0,40,30" --color black [--width 2]               # 3点以上は折れ線
+paint perspective project --points "0,0,0 0,40,0 0,40,30 0,0,30"   # 空間 → 画面(描かずに計算だけ)
 paint perspective locate --points "35,70" [--x 0 | --y 0 | --z 10] # 画面 → 空間(省略時は地面の上)
 ```
 
 - 空間の座標は `横,高さ,奥行き`。`--origin` の点(地面の上)が `0,0,0` で、そこでの1画素が長さの単位。高さは上が正、奥行きは奥が正。
+- `--space` は `--points`(線では `--x1` など)の代わりに指定し、塗り・縁取り・破線などの指定はそのまま使える。線の太さは画面上の
+  画素数で、奥でも細くならない。奥ほど細くしたい柱などは多角形で描く。奥のものから手前へ順に描くと、重なりが正しくなる。
 - 奥行きは実際の距離。同じ間隔で並べた窓や街灯は、奥ほど詰まって写る。
 - 一点透視: 横は右が正。`--distance` だけ奥へ進むと大きさが半分になる(省略時はキャンバスの幅。小さいほど遠近が強い)。
 - 二点透視: `--origin` は建物の手前の角にするとよい。奥行きは `--vp` へ、横は `--vp2` へ向かう(どちらも正が奥)。2方向が直角で
   縮尺も揃うように計算するので、2つの消失点はキャンバスの中央をはさんで反対側に置く。`--distance` は自動で決まる。縦の線は常に垂直。
 - `project` の data: `points`(`x` / `y`、丸めた `pixel`、大きさの倍率 `scale`、キャンバス内か `inside`)と `polygon`。
-  `polygon` は `draw polygon --points` にそのまま渡せる。線の太さや人物の背丈は `scale` を掛けて決める。
+  `polygon` は `draw polygon --points` にそのまま渡せ、`--space` で描いた場合と同じ画素になる。線の太さや人物の背丈は `scale` を掛けて決める。
 - 手前の壁や道路を画面の外まで伸ばすには奥行きを負にする。視点より後ろになる点は `INVALID_ARGUMENT`。
 - `locate` は画面の点がどの奥行き・位置かを調べる。1点だけでは決まらないので、地面(既定)か `--x` の壁、`--y` の高さ、`--z` の奥行きの面を決めて求める。
-- 登録は `.paint` に1つだけ保存される。`export` / `checkpoint` に影響せず、undo でも変わらない。`info` にも載る。batch では使えない。
+- 登録は `.paint` に1つだけ保存される。`export` / `checkpoint` に影響せず、undo でも変わらない。`info` にも載る。
+- batch では `perspective.set` / `perspective.clear` と、`draw.polygon` / `draw.line` の `space` が使える。登録と描画を1回にまとめられる。
+  `project` / `locate` は結果を後続の操作へ渡せないので使えない。
 
 ### 参照ガイド(guide)
 
@@ -450,10 +457,10 @@ paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
   `layer.*`(`layer.list` を除く)/ `frame.*`(`frame.list` を除く)/ `palette.add` / `palette.remove` /
-  `palette.import` / `palette.mode` / `quantize` / `stamp` / `import.png`。
+  `palette.import` / `palette.mode` / `perspective.set` / `perspective.clear` / `quantize` / `stamp` / `import.png`。
 - `layer.select` / `frame.select` は batch 内では後続操作の対象を切り替える。batch 全体の1エントリに含まれ、
   undo で batch 前の選択に戻る。
-- `palette.mode` は単発では undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
+- `palette.mode` と `perspective.*` は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
 - `--create` は新規作成と実行を1回で行う。全操作が成功したときだけファイルを作る(既存ファイルは `--force` が必要で、
   失敗時は既存ファイルも操作ログも変えない)。成功時は `new` と同様に既存ログを `.1` へ退避し、作成直後の状態を
   リプレイ起点(`log.seed`)として記録する。undo 1回で作成直後の空キャンバスに戻る。

@@ -84,7 +84,7 @@ paint export --output final.png --scale 8
 | draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
-| perspective | `perspective set / info / clear / project / locate`(消失点の登録と、奥行きのある座標から画面座標への計算) |
+| perspective | `perspective set / info / clear / project / locate`(消失点の登録と、奥行きのある座標⇔画面座標の計算。描画は `draw polygon / line --space`) |
 | guide | `guide set / adjust / info / clear / diff`(参照画像の埋め込み、形と色の差分測定。重ね合わせは `preview --guide`) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
 | 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |

@@ -318,7 +318,7 @@ enum PixelDelta {
 | コマンド | 引数 |
 |---|---|
 | `paint draw pixel` | `--x --y --color` |
-| `paint draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham) |
+| `paint draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham)。`--space` で登録したパースの空間の点も可 |
 | `paint draw scatter` | `--stamp --legend --count/--density/--grid [--region --mask-layer --spacing --origin --row-shift --flip-x --flip-y --rotate --seed]`(シード固定の散布。`--grid` は格子配置で、型の選択は升目の番号とシードだけで決まる。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
 | `paint draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
 | `paint fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
@@ -342,7 +342,7 @@ enum PixelDelta {
 | `paint get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
 | `paint analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
 | `paint diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
-| `paint perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ |
+| `paint perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ。`draw line / polygon --space` の結果を決めるので、式を変えるとログのリプレイ結果が変わる。操作ログの seed に含め、リプレイでも適用する |
 | `paint perspective project / locate` | `--points [--x \| --y \| --z]` | 空間の座標⇔画面の座標。式は `paint-core/src/perspective.rs` の冒頭に記載。batch では使えない(結果を後続の操作へ渡せないため) |
 | `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |

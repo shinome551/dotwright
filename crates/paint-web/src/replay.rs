@@ -106,9 +106,8 @@ fn classify(entry: &LogEntry) -> StepKind {
         oplog::SEED_COMMAND => StepKind::Seed,
         "new" => StepKind::New,
         "batch" => StepKind::BatchParent,
-        "region.define" | "region.undefine" | "palette.mode" | "layer.select" | "frame.select" => {
-            StepKind::Meta
-        }
+        "region.define" | "region.undefine" | "perspective.set" | "perspective.clear"
+        | "palette.mode" | "layer.select" | "frame.select" => StepKind::Meta,
         "undo" | "redo" | "checkpoint.save" | "checkpoint.restore" => StepKind::HistoryOp,
         c if EXEC_OP_COMMANDS.contains(&c) => StepKind::Mutate,
         _ => StepKind::Observe,

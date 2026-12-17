@@ -48,6 +48,15 @@ pub fn describe(p: &Project) -> Value {
     })
 }
 
+/// `draw --space` の点列を画面の座標にする。`project` の応答の座標で描くのと同じ画素になるよう、同じ桁に丸める。
+pub(crate) fn space_points(p: &Project, spec: &str) -> Result<Vec<(f64, f64)>> {
+    let perspective = p.perspective_ref()?;
+    parse_space_points(spec)?
+        .into_iter()
+        .map(|at| perspective.project(at).map(|s| (round(s.x), round(s.y))))
+        .collect()
+}
+
 /// 空間の点 → 画面の点。`polygon` はそのまま `draw polygon --points` に渡せる。
 pub fn project(p: &Project, a: &PerspectiveProjectArgs) -> Result<Value> {
     let perspective = p.perspective_ref()?;

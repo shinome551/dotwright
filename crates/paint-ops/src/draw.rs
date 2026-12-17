@@ -15,6 +15,7 @@ use crate::args::{
     OutlineArgs,
 };
 use crate::mirror::{draw_mirrored, Mirror};
+use crate::perspective::space_points;
 use crate::util::{changed_data, resolve_draw_color};
 
 fn paint_mode(blend: bool) -> PaintMode {
@@ -55,21 +56,41 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
     draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let (w, h) = (p.width, p.height);
+        let (x1, y1, x2, y2) = match (&a.space, a.x1, a.y1, a.x2, a.y2) {
+            (None, Some(x1), Some(y1), Some(x2), Some(y2)) => (x1, y1, x2, y2),
+            (Some(space), None, None, None, None) => {
+                let pts = space_points(p, space)?;
+                if pts.len() < 2 {
+                    return Err(PaintError::invalid_argument(
+                        "space line needs at least 2 points",
+                    ));
+                }
+                let stroke = stroke(a.width, a.dash.as_deref())?;
+                let mask = shape::stroke_polyline(w, h, &pts, stroke, false)?;
+                let changed = mask.paint(p.active_layer_mut(), color, paint_mode(a.blend));
+                return Ok(changed_data(p, changed));
+            }
+            _ => {
+                return Err(PaintError::invalid_argument(
+                    "specify either x1 / y1 / x2 / y2 (all four) or space",
+                ))
+            }
+        };
         let changed = if a.width == 1 && a.dash.is_none() {
             draw::draw_line(
                 p.active_layer_mut(),
                 w,
                 h,
-                a.x1,
-                a.y1,
-                a.x2,
-                a.y2,
+                x1,
+                y1,
+                x2,
+                y2,
                 color,
                 paint_mode(a.blend),
             )?
         } else {
-            draw::check_coord_range(&[a.x1, a.y1, a.x2, a.y2])?;
-            let pts = [(a.x1 as f64, a.y1 as f64), (a.x2 as f64, a.y2 as f64)];
+            draw::check_coord_range(&[x1, y1, x2, y2])?;
+            let pts = [(x1 as f64, y1 as f64), (x2 as f64, y2 as f64)];
             let mask =
                 shape::stroke_polyline(w, h, &pts, stroke(a.width, a.dash.as_deref())?, false)?;
             mask.paint(p.active_layer_mut(), color, paint_mode(a.blend))
@@ -159,7 +180,15 @@ pub fn polygon(p: &mut Project, a: DrawPolygonArgs, warnings: &mut Vec<String>) 
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
     draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
-        let pts = shape::parse_points(&a.points)?;
+        let pts = match (&a.points, &a.space) {
+            (Some(points), None) => shape::parse_points(points)?,
+            (None, Some(space)) => space_points(p, space)?,
+            _ => {
+                return Err(PaintError::invalid_argument(
+                    "specify either points or space",
+                ))
+            }
+        };
         let rule = match a.rule {
             FillRuleArg::Evenodd => FillRule::EvenOdd,
             FillRuleArg::Nonzero => FillRule::NonZero,

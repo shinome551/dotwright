@@ -196,7 +196,18 @@ async fn api_end_to_end() {
 #[test]
 fn replay_matches_saved_project() {
     let dir = tempfile::tempdir().unwrap();
-    let (sim, last) = build_fixture(dir.path());
+    let (mut sim, last) = build_fixture(dir.path());
+    // 空間の座標での描画は、その時点で登録されていたパースで再現する
+    let wall = json!({"space": "0,0,0 0,6,0 0,6,8 0,0,8", "color": "#654321", "fill": true});
+    for vp in [6, 2] {
+        let set = json!({"horizon": 2, "vp": vp, "origin": "1,7"});
+        let args = serde_json::from_value(set.clone()).unwrap();
+        sim.no_history("perspective.set", set, |p| {
+            paint_ops::perspective::set(p, args).unwrap();
+        });
+        sim.mutate("draw.polygon", wall.clone());
+    }
+    let last = last + 4;
     let mut cache = ReplayCache::empty();
     cache.refresh(&oplog::log_path(&sim.file)).unwrap();
     let replayed = cache.state_at(last).unwrap();
