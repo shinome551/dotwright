@@ -124,14 +124,23 @@ pub struct DrawPixelArgs {
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DrawLineArgs {
+    /// 始点と終点の画面座標(space を使わないときは x1 / y1 / x2 / y2 をすべて指定する)
     #[arg(long, allow_negative_numbers = true)]
-    pub x1: i64,
+    #[serde(default)]
+    pub x1: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
-    pub y1: i64,
+    #[serde(default)]
+    pub y1: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
-    pub x2: i64,
+    #[serde(default)]
+    pub x2: Option<i64>,
     #[arg(long, allow_negative_numbers = true)]
-    pub y2: i64,
+    #[serde(default)]
+    pub y2: Option<i64>,
+    /// 画面座標の代わりに、登録したパースの空間の点 "横,高さ,奥行き" を2点以上並べる(3点以上は折れ線)。線の太さは画面上の画素数
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub space: Option<String>,
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,
@@ -210,9 +219,14 @@ pub enum FillRuleArg {
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DrawPolygonArgs {
-    /// 頂点列 "x,y x,y ..."(3点以上。小数可、整数はピクセル中心)
+    /// 頂点列 "x,y x,y ..."(3点以上。小数可、整数はピクセル中心)。points と space はどちらか一方を指定する
     #[arg(long, allow_hyphen_values = true)]
-    pub points: String,
+    #[serde(default)]
+    pub points: Option<String>,
+    /// 登録したパースの空間の頂点列 "横,高さ,奥行き ..."(例: "0,0,0 0,40,0 0,40,30 0,0,30")
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub space: Option<String>,
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,

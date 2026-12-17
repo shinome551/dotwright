@@ -189,3 +189,129 @@ fn two_point_box_recedes_to_both_vanishing_points() {
     let with_distance = [&two[..], &["--distance", "80"]].concat();
     assert_eq!(err_code(&file, &with_distance), "INVALID_ARGUMENT");
 }
+
+/// 空間の座標での描画(提案2)。失敗モード: project で求めた座標で描いた場合と画素がずれる、
+/// 登録がないまま描ける、両方の座標系を渡して片方が黙って無視される、batch で登録と描画をまとめられない、
+/// batch が失敗したのに登録だけ残る。
+#[test]
+fn draw_in_space_matches_projected_points() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    ok(&file, &["new", "--width", "128", "--height", "96"]);
+    let wall = "0,0,10 0,70,10 0,70,120 0,0,120";
+    let frame = "0,20,15 0,35,15 0,35,25";
+    let polygon = ["draw", "polygon", "--color", "#ff0000", "--fill"];
+    let line = ["draw", "line", "--color", "#00ff00"];
+    let with = |base: &[&'static str], rest: &[&str]| -> Vec<String> {
+        base.iter().chain(rest).map(|s| s.to_string()).collect()
+    };
+    let run = |args: Vec<String>| ok(&file, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    let fails = |args: Vec<String>| {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert_eq!(err_code(&file, &args), "INVALID_ARGUMENT", "{args:?}");
+    };
+    let png = dir.path().join("c.png");
+    let pixels = || {
+        ok(&file, &["export", "--output", png.to_str().unwrap()]);
+        read_png(&png)
+    };
+    let blank = pixels();
+    fails(with(&polygon, &["--space", wall])); // 未登録
+    ok(
+        &file,
+        &[
+            "perspective",
+            "set",
+            "--horizon",
+            "40",
+            "--vp",
+            "64",
+            "--origin",
+            "20,90",
+            "--distance",
+            "50",
+        ],
+    );
+
+    run(with(&polygon, &["--space", wall]));
+    let in_space = pixels();
+    ok(&file, &["undo"]);
+    assert_eq!(pixels(), blank);
+    let d = ok(&file, &["perspective", "project", "--points", wall]);
+    run(with(
+        &polygon,
+        &["--points", d["polygon"].as_str().unwrap()],
+    ));
+    assert_eq!(pixels(), in_space);
+
+    // 折れ線は、区間ごとに引いたものと同じ範囲を通る
+    run(with(&line, &["--space", frame]));
+    let polyline = pixels();
+    ok(&file, &["undo"]);
+    assert_ne!(polyline, in_space);
+    let d = ok(&file, &["perspective", "project", "--points", frame]);
+    let px: Vec<_> = (0..3).map(|i| d["points"][i]["pixel"].clone()).collect();
+    for s in px.windows(2) {
+        let c: Vec<String> = [&s[0][0], &s[0][1], &s[1][0], &s[1][1]]
+            .map(|v| v.to_string())
+            .into();
+        run(with(
+            &line,
+            &["--x1", &c[0], "--y1", &c[1], "--x2", &c[2], "--y2", &c[3]],
+        ));
+    }
+    assert_eq!(pixels(), polyline);
+
+    fails(with(&polygon, &[]));
+    fails(with(
+        &polygon,
+        &["--space", wall, "--points", "1,1 5,5 9,1"],
+    ));
+    fails(with(&polygon, &["--space", "0,0,0 0,9,0 0,9,-60"])); // 視点の後ろ
+    fails(with(&line, &["--space", "0,0,0"]));
+    fails(with(&line, &["--space", frame, "--x1", "1"]));
+    fails(with(&line, &["--x1", "1", "--y1", "1", "--x2", "1"]));
+    assert_eq!(pixels(), polyline, "失敗した操作は何も描かない");
+}
+
+#[test]
+fn batch_registers_and_draws_in_one_undo_step() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("c.paint");
+    let script = dir.path().join("ops.json");
+    ok(&file, &["new", "--width", "128", "--height", "96"]);
+    let window = |z: i32| {
+        let (a, b) = (z + 2, z + 8);
+        json!({ "command": "draw.polygon", "args": {
+            "space": format!("0,20,{a} 0,40,{a} 0,40,{b} 0,20,{b}"), "color": "#ff0000", "fill": true } })
+    };
+    let set = json!({ "command": "perspective.set",
+        "args": { "horizon": 40, "vp": 64, "origin": "20,90", "distance": 50 } });
+    let batch = ["batch", script.to_str().unwrap()];
+
+    let bad = json!({ "command": "draw.polygon", "args": { "space": "0,0", "color": "#ff0000" } });
+    std::fs::write(&script, json!([set, window(0), bad]).to_string()).unwrap();
+    err_code(&file, &batch);
+    assert_eq!(
+        ok(&file, &["perspective", "info"])["perspective"],
+        Value::Null,
+        "登録も戻る"
+    );
+
+    std::fs::write(
+        &script,
+        json!([set, window(0), window(20), window(40)]).to_string(),
+    )
+    .unwrap();
+    let d = ok(&file, &batch);
+    let changed: Vec<_> = (1..4)
+        .map(|i| d["results"][i]["data"]["changed_pixels"].as_u64().unwrap())
+        .collect();
+    assert!(
+        changed[0] > changed[1] && changed[1] > changed[2] && changed[2] > 0,
+        "{changed:?}"
+    );
+    ok(&file, &["undo"]);
+    let b = ok(&file, &["analyze", "--fields", "non_transparent_bbox"]);
+    assert_eq!(b["non_transparent_bbox"], Value::Null);
+}

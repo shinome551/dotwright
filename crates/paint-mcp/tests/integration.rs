@@ -1032,7 +1032,7 @@ async fn perspective_over_mcp() {
     let points = json!({ "points": "0,0,0 0,60,0 0,60,50 0,0,50" });
     let data = call_ok(&client, "perspective_project", points).await;
     assert_eq!(data["points"][3]["pixel"], json!([42, 65]));
-    let args = json!({ "points": data["polygon"], "color": "#ff0000", "fill": true });
+    let args = json!({ "space": "0,0,0 0,60,0 0,60,50 0,0,50", "color": "#ff0000", "fill": true });
     let drawn = call_ok(&client, "draw_polygon", args).await;
     assert!(drawn["changed_pixels"].as_u64().unwrap() > 500);
     let data = call_ok(&client, "perspective_locate", json!({ "points": "42,65" })).await;

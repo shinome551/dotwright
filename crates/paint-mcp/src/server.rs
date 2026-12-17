@@ -259,7 +259,9 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::pixel(p, a, w))
     }
 
-    #[tool(description = "アクティブレイヤーにBresenham線分を描画する")]
+    #[tool(
+        description = "アクティブレイヤーにBresenham線分を描画する。x1 / y1 / x2 / y2 の代わりに space で、perspective_set で登録したパースの空間の点(横,高さ,奥行き。3点以上は折れ線)も指定できる"
+    )]
     fn draw_line(
         &self,
         Parameters(a): Parameters<DrawLineArgs>,
@@ -291,7 +293,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "アクティブレイヤーに多角形を描画する(既定は閉じた輪郭。fillで辺を含めて塗る)"
+        description = "アクティブレイヤーに多角形を描画する(既定は閉じた輪郭。fillで辺を含めて塗る)。points の代わりに space で、perspective_set で登録したパースの空間の頂点(横,高さ,奥行き)を渡すと、奥へ収束する形(壁・窓・道路)を直接描ける"
     )]
     fn draw_polygon(
         &self,
@@ -578,7 +580,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "空間の点(横,高さ,奥行き。空白区切り)を画面の座標に変換する。建物の壁・窓・街灯・道路など、奥へ収束する形の頂点計算に使う。応答の polygon はそのまま draw_polygon の points に渡せる。scale はその位置での大きさの倍率"
+        description = "空間の点(横,高さ,奥行き。空白区切り)を画面の座標に変換する。建物の壁・窓・街灯・道路など、奥へ収束する形の頂点計算に使う。描くだけなら draw_polygon / draw_line の space を使う(変換は不要)。scale はその位置での大きさの倍率"
     )]
     fn perspective_project(
         &self,
