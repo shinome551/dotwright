@@ -1091,6 +1091,44 @@ async fn perspective_over_mcp() {
     assert!(data["perspective"].is_null());
 }
 
+/// ランドマークが保存され、比率のずれと印付きの preview がサーバ越しに得られる。
+#[tokio::test]
+async fn landmarks_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let reference = dir.path().join("ref.png");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 32, "height": 32 })).await;
+    call_ok(&client, "export", json!({ "output": reference })).await;
+    call_ok(&client, "guide_set", json!({ "input": reference })).await;
+    for (name, canvas_y, guide_y) in [("top", 2, 4), ("eye", 12, 16), ("chin", 22, 24)] {
+        let args = json!({ "name": name, "x": 16, "y": canvas_y });
+        call_ok(&client, "landmark_add", args).await;
+        let args =
+            json!({ "name": name, "x": 16, "y": guide_y, "on": "guide", "source_coords": true });
+        call_ok(&client, "landmark_add", args).await;
+    }
+    client.cancel().await.unwrap();
+
+    let client = spawn_server(&file).await;
+    let args = json!({ "pair": ["y:top:chin"], "ratio": ["eye=y:top:eye/y:top:chin"] });
+    let data = call_ok(&client, "measure", args).await;
+    assert_eq!(data["distances"][0]["delta"], 0.0);
+    assert_eq!(data["ratios"][0]["canvas"], 0.5);
+    assert_eq!(data["ratios"][0]["guide"], 0.6);
+    assert_eq!(data["ratios"][0]["numerator"]["delta"], -2.0);
+
+    let result = call(&client, "preview", json!({ "landmark_line": ["top:chin"] })).await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(data["landmarks"][2]["label"], "chin");
+
+    call_ok(&client, "landmark_remove", json!({ "name": "eye" })).await;
+    let data = call_ok(&client, "landmark_list", json!({})).await;
+    assert_eq!(data["landmarks"].as_array().unwrap().len(), 2);
+    client.cancel().await.unwrap();
+}
+
 /// 定義と配置がサーバ越しに使え、深さの上限まで再帰してもサーバが落ちない。
 #[tokio::test]
 async fn definitions_over_mcp() {

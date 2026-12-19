@@ -1,5 +1,6 @@
 //! 読み取り系の観察操作(get.pixel / analyze / diff統計 / preview 画像)。
 
+use paint_core::overlay::Projection;
 use paint_core::{analyze, diff, draw, grid, render, Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
@@ -131,6 +132,10 @@ pub struct PreviewSpec<'a> {
     pub blur: Option<f64>,
     /// 整数分の1へ平均縮小してから表示する
     pub downscale: Option<u32>,
+    /// ランドマークの印を重ねる
+    pub landmarks: bool,
+    /// ランドマークを結ぶ補助線(`a:b`)。指定すると印も重ねる
+    pub landmark_lines: &'a [String],
 }
 
 /// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
@@ -161,6 +166,7 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
         canvas = render::blur(&canvas, p.width, p.height, sigma)?;
     }
     let mut view = render::View::new(p, canvas, spec.region)?;
+    let shown = (view.x, view.y, view.width, view.height);
     if let Some(d) = spec.downscale {
         (view.pixels, view.width, view.height) =
             render::shrink_pixels(&view.pixels, view.width, view.height, d);
@@ -186,6 +192,27 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
         render::grayscale(&mut pixels);
     }
     let mut data = json!({ "width": w, "height": h, "scale": scale, "grid": spec.grid });
+    if spec.landmarks || !spec.landmark_lines.is_empty() {
+        // 印の色が変わらないよう、画面全体に掛ける変換の後に重ねる
+        let projection = Projection {
+            x: shown.0,
+            y: shown.1,
+            width: shown.2,
+            height: shown.3,
+            shrink: spec.downscale.unwrap_or(1),
+            flip_x: view.flip_x,
+            flip_y: view.flip_y,
+            fit: if spec.max_side.is_some() {
+                downscale
+            } else {
+                1
+            },
+            scale,
+            margin: spec.grid.then(|| grid::margins(&view)),
+        };
+        data["landmarks"] =
+            crate::landmark::overlay(p, spec.landmark_lines, &projection, (&mut pixels, w, h))?;
+    }
     if downscale > 1 {
         data["downscale"] = json!(downscale);
     }

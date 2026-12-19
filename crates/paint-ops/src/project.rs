@@ -66,6 +66,7 @@ pub fn info(p: &Project, file: &Path, a: &InfoArgs) -> Value {
         "palette_mode": p.palette_mode.as_str(),
         "regions": p.regions,
         "guide": crate::guide::describe(p),
+        "landmarks": crate::landmark::describe(p),
         "perspective": crate::perspective::describe(p),
         "definitions": crate::definition::describe(p),
         "history": {

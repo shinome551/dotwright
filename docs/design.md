@@ -347,6 +347,8 @@ enum PixelDelta {
 | `paint define / undefine / definitions` | `--input <json>` / `--name` / `[--name]` | 操作列の定義(名前・大きさ・パラメータ・操作列)。`Project.definitions` に持つ履歴外メタデータ。操作ログには読み込んだ内容を記録し、リプレイでも適用する |
 | `paint place` | `--name --x --y [--params <json>] [--flip-x] [--flip-y] [--blend]` | 定義を透明な別キャンバスに描いてからアクティブレイヤーへ貼る。参照は残さない。式の文法は `paint-core/src/definition.rs` の冒頭に記載し、変えるとリプレイ結果が変わる |
 | `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
+| `paint landmark add / list / remove` | `--name <n> --x <x> --y <y> [--on canvas\|guide] [--source-coords]` | ランドマークの登録。絵の側は `Project.landmarks`(キャンバス座標)、見本側は `Guide.landmarks`(元画像の画素座標。配置に追随)に持つ履歴外メタデータ |
+| `paint measure` | `--pair <組> --ratio <式>`(複数可) | ランドマーク間の距離と比率、絵と見本のずれ |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
 | `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide] [--flip [h\|v]] [--grayscale] [--blur <sigma>] [--downscale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |

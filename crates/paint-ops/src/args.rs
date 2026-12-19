@@ -1201,6 +1201,62 @@ pub struct GuideAdjustArgs {
     pub opacity: Option<u8>,
 }
 
+/// ランドマークを置く側。
+#[derive(Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LandmarkSide {
+    /// 描いている絵(全フレーム共通)
+    #[default]
+    Canvas,
+    /// 参照ガイド(画像に結び付き、ガイドの位置・倍率に追随する)
+    Guide,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkAddArgs {
+    /// 点の名前(例: top, chin, eye)。同じ側の同名は上書き。空白と : / = , は使えない
+    #[arg(long)]
+    pub name: String,
+    /// キャンバス座標(小数可。整数がピクセルの中心)
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: f64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: f64,
+    /// 点を置く側(絵とガイドの両方に同じ名前で置くと比べられる)
+    #[arg(long, value_enum, default_value_t = LandmarkSide::Canvas)]
+    #[serde(default)]
+    pub on: LandmarkSide,
+    /// x / y を参照画像(元画像)の画素座標とみなす(ガイド側のみ)
+    #[arg(long)]
+    #[serde(default)]
+    pub source_coords: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkRemoveArgs {
+    #[arg(long)]
+    pub name: String,
+    /// 消す側(省略時は両側)
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub on: Option<LandmarkSide>,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeasureArgs {
+    /// 測る2点(複数指定可)。"a:b" は直線距離、"x:a:b" / "y:a:b" は横 / 縦の符号付きの差(b - a)
+    #[arg(long)]
+    #[serde(default)]
+    pub pair: Vec<String>,
+    /// 比率(複数指定可)。"名前=組/組"(名前は省略可)。例: "eye=y:top:eye/y:top:chin"
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub ratio: Vec<String>,
+}
+
 /// ガイドとの差分画像の種類。
 #[derive(Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]

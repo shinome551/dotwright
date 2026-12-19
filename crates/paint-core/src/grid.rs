@@ -61,8 +61,7 @@ impl Layout {
         while label_step * pitch < needed {
             label_step *= 2;
         }
-        let margin_left = text_width(origin_y + height.saturating_sub(1)) + 4;
-        let margin_top = DIGIT_H + 2;
+        let (margin_left, margin_top) = margins_at(height, origin_y);
         Layout {
             scale,
             pitch,
@@ -73,6 +72,18 @@ impl Layout {
             out_h: margin_top + height * pitch + 1,
         }
     }
+}
+
+fn margins_at(height: u32, origin_y: u32) -> (u32, u32) {
+    (
+        text_width(origin_y + height.saturating_sub(1)) + 4,
+        DIGIT_H + 2,
+    )
+}
+
+/// グリッド表示の左・上の余白。セル (cx, cy) の左上は 余白 + 1 + c * (scale + 1)。
+pub fn margins(view: &render::View) -> (u32, u32) {
+    margins_at(view.height, view.y)
 }
 
 /// 数字 `n` の描画幅(3px/桁 + 桁間1px)。
