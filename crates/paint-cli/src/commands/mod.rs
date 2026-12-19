@@ -109,6 +109,11 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
                 downscale: args.downscale,
                 landmarks: args.landmarks,
                 landmark_lines: &args.landmark_line,
+                onion: observe::OnionSpec {
+                    range: args.onion,
+                    opacity: args.onion_opacity,
+                    no_loop: args.no_loop,
+                },
             };
             let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
             render::write_png(&args.output, &pixels, w, h)?;
@@ -140,6 +145,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         },
         Command::Frame { cmd } => match cmd {
             FrameCmd::List => read_only(file, |p| Ok(frame::list(p))),
+            FrameCmd::Diff(args) => read_only(file, |p| frame::diff(p, &args)),
             FrameCmd::Select(args) => mutate_no_history(file, |p| frame::select(p, args)),
             cmd => mutate(file, |p, _| cmd_frame(p, cmd)),
         },
@@ -235,7 +241,7 @@ fn cmd_frame(p: &mut Project, cmd: FrameCmd) -> Result<Value> {
         FrameCmd::Remove(args) => frame::remove(p, args),
         FrameCmd::Move(args) => frame::reorder(p, args),
         FrameCmd::Duration(args) => frame::duration(p, args),
-        FrameCmd::List => unreachable!("handled as read-only"),
+        FrameCmd::List | FrameCmd::Diff(_) => unreachable!("handled as read-only"),
     }
 }
 

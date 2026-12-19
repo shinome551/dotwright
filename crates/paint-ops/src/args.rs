@@ -1201,6 +1201,27 @@ pub struct GuideAdjustArgs {
     pub opacity: Option<u8>,
 }
 
+#[derive(Args, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FrameDiffArgs {
+    /// 比べる範囲(名前付きregion または座標 x,y,width,height)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
+    /// 単一レイヤーだけを比べる(省略時は可視レイヤーの合成結果。無いフレームでは透明とみなす)
+    #[arg(long)]
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// 合成から外すレイヤー(複数指定可。layer とは併用不可)
+    #[arg(long = "exclude-layer")]
+    #[serde(default)]
+    pub exclude_layer: Vec<String>,
+    /// 最終フレームから先頭へ戻る継ぎ目を測らない(繰り返さない動き用)
+    #[arg(long)]
+    #[serde(default)]
+    pub no_loop: bool,
+}
+
 /// ランドマークを置く側。
 #[derive(Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]

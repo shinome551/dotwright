@@ -90,7 +90,7 @@ paint export --output final.png --scale 8
 | landmark | `landmark add / list / remove`, `measure`(絵と参照画像に置いた目印から比率のずれを測る。表示は `preview --landmarks`) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
 | 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |
-| frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG / GIF) |
+| frame | `frame add / select / list / remove / move / duration / diff`(`diff` はコマ間とループ継ぎ目の差。重ね表示は `preview --onion`), `sheet export`, `animate export`(APNG / GIF) |
 | history | `undo`, `redo`, `checkpoint save / restore / list` |
 | batch | `batch <script.json>`(一括実行・単一undoエントリ。`--create` で新規作成から) |
 | log | `log analyze`(操作ログの頻度・頻出シーケンス集計)、`log seed`(リプレイ起点の追記) |

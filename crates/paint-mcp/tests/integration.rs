@@ -1129,6 +1129,39 @@ async fn landmarks_over_mcp() {
     client.cancel().await.unwrap();
 }
 
+/// フレーム間の差と前後フレームの重ね表示がサーバ越しに得られる。
+#[tokio::test]
+async fn motion_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = spawn_server(&dir.path().join("canvas.paint")).await;
+    call_ok(&client, "new", json!({ "width": 16, "height": 4 })).await;
+    let data = call_ok(&client, "frame_diff", json!({})).await;
+    assert_eq!(data["pairs"], json!([]));
+    for (i, x) in [0, 1, 2, 9].into_iter().enumerate() {
+        if i > 0 {
+            call_ok(&client, "frame_add", json!({})).await;
+        }
+        let rect =
+            json!({ "x": x, "y": 0, "width": 3, "height": 3, "color": "#ff0000", "fill": true });
+        call_ok(&client, "draw_rect", rect).await;
+    }
+    let data = call_ok(&client, "frame_diff", json!({ "no_loop": true })).await;
+    assert_eq!(data["pairs"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        (&data["largest"]["from"], &data["largest"]["times_median"]),
+        (&json!(2), &json!(3.0))
+    );
+    let args = json!({ "onion": 1, "onion_opacity": 200 });
+    let result = call(&client, "preview", args).await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(
+        data["onion"],
+        json!({ "before": [2], "after": [0], "opacity": 200 })
+    );
+    client.cancel().await.unwrap();
+}
+
 /// 定義と配置がサーバ越しに使え、深さの上限まで再帰してもサーバが落ちない。
 #[tokio::test]
 async fn definitions_over_mcp() {

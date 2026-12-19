@@ -1,7 +1,7 @@
 //! 読み取り系の観察操作(get.pixel / analyze / diff統計 / preview 画像)。
 
 use paint_core::overlay::Projection;
-use paint_core::{analyze, diff, draw, grid, render, Color, PaintError, Project, Result};
+use paint_core::{analyze, diff, draw, grid, motion, render, Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{AnalyzeArgs, Axis, GetPixelArgs};
@@ -136,6 +136,17 @@ pub struct PreviewSpec<'a> {
     pub landmarks: bool,
     /// ランドマークを結ぶ補助線(`a:b`)。指定すると印も重ねる
     pub landmark_lines: &'a [String],
+    pub onion: OnionSpec,
+}
+
+/// 前後フレームの重ね表示の指定。
+#[derive(Default)]
+pub struct OnionSpec {
+    /// 前後それぞれの枚数(省略時は重ねない)
+    pub range: Option<u32>,
+    pub opacity: Option<u8>,
+    /// 先頭と末尾をつながない
+    pub no_loop: bool,
 }
 
 /// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
@@ -155,11 +166,43 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
         return Err(PaintError::invalid_argument("downscale must be >= 1"));
     }
     let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
+    let onion = match &spec.onion {
+        OnionSpec {
+            range: Some(range),
+            opacity,
+            no_loop,
+        } => Some((
+            motion::neighbors(p, *range, !no_loop)?,
+            opacity.unwrap_or(motion::DEFAULT_ONION_OPACITY),
+        )),
+        OnionSpec {
+            opacity: None,
+            no_loop: false,
+            ..
+        } => None,
+        _ => {
+            return Err(PaintError::invalid_argument(
+                "onion-opacity and no-loop require onion",
+            ))
+        }
+    };
+    let current = onion.is_some().then(|| canvas.clone());
     if spec.guide {
         let guide = p.guide_ref()?;
         for (dst, g) in canvas.iter_mut().zip(guide.sample(p.width, p.height)) {
             *dst = g.over(*dst, guide.opacity);
         }
+    }
+    if let (Some((neighbors, opacity)), Some(current)) = (&onion, &current) {
+        motion::draw_onion(
+            p,
+            &mut canvas,
+            current,
+            neighbors,
+            *opacity,
+            spec.layer,
+            spec.exclude_layers,
+        );
     }
     // 切り抜きの前にぼかし、矩形の端にも周囲の色が効くようにする
     if let Some(sigma) = spec.blur {
@@ -227,6 +270,13 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
     }
     if spec.guide {
         data["guide"] = crate::guide::describe(p);
+    }
+    if let Some((neighbors, opacity)) = onion {
+        data["onion"] = json!(neighbors);
+        data["onion"]["opacity"] = json!(opacity);
+        if p.frames.len() < 2 {
+            data["warnings"] = json!(["the project has only one frame, so no onion skin is drawn"]);
+        }
     }
     if let Some(axis) = spec.flip {
         data["flip"] = json!(axis);
