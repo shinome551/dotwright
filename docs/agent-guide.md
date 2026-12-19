@@ -163,6 +163,7 @@ paint region recolor --from-color "#ff0000" --to-color "#aa0000" [--x --y --widt
 paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/180/270
 paint region scale --x 0 --y 0 --width 8 --height 8 \
     --to-x 16 --to-y 0 --to-width 4 --to-height 4   # nearest neighbor拡縮。移動元は保持
+paint region warp --x 40 --y 22 --radius 12 --dx 3 --dy -2 [--falloff smooth|linear]   # 円の中の絵をつまんで動かす
 ```
 
 - region系は移動元・移動先とも**矩形全体がキャンバス内**でなければ `OUT_OF_BOUNDS`(部分クリップしない)。
@@ -173,6 +174,13 @@ paint region scale --x 0 --y 0 --width 8 --height 8 \
 - `scale` は任意サイズへのnearest neighbor拡縮。**移動元は残る**(copy型)ので、
   不要なら `region move` や `draw rect --color transparent --fill` で消す。
   宛先 `(to-x, to-y)` + `to-width`×`to-height` が収まらなければ `OUT_OF_BOUNDS`。
+
+- `warp` は描いた後の輪郭を局所的に直す。中心 `(x, y)` にある絵が `(dx, dy)` だけ動き、円の縁へ向かって移動量が減る。
+  円の外は変わらない。輪郭の上に中心を置き、外向きに動かすと膨らみ、内向きに動かすとへこむ。内側の模様と陰影も一緒に動く。
+  - 移動距離は半径の半分まで(絵の折り重なりを防ぐ)。超えると `INVALID_ARGUMENT`。半径を広げるか、中心をずらしながら分ける。
+  - 色は元の絵のものだけを使い、中間色は作らない(palette locked でも使える)。キャンバスの外から引き込む所は端の色が延びる。
+  - 動かす先の側は絵が縮むので、幅1pxの線や点は途切れることがある。輪郭線は変形の後に描く。
+  - 対象はアクティブレイヤーだけ。線画と色を分けているときは、レイヤーを切り替えて同じ引数で繰り返す。
 
 ### 名前付きregion(semantic region)
 

@@ -374,7 +374,7 @@ async fn region_scale_and_quantize_over_mcp() {
 
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
-    for expected in ["region_scale", "quantize"] {
+    for expected in ["region_scale", "region_warp", "quantize"] {
         assert!(names.contains(&expected), "missing tool: {expected}");
     }
 
@@ -416,6 +416,28 @@ async fn region_scale_and_quantize_over_mcp() {
         )
         .await,
         "OUT_OF_BOUNDS"
+    );
+
+    // warp: 中心の絵(赤)がちょうど dx だけ動き、undo で戻る。半径の半分を超える移動はエラー
+    call_ok(
+        &client,
+        "region_warp",
+        json!({ "x": 0, "y": 0, "radius": 2, "dx": 1 }),
+    )
+    .await;
+    let d = call_ok(&client, "get_pixel", json!({ "x": 1, "y": 0 })).await;
+    assert_eq!(d["color"], "#ff0000ff");
+    call_ok(&client, "undo", json!({})).await;
+    let d = call_ok(&client, "get_pixel", json!({ "x": 1, "y": 0 })).await;
+    assert_eq!(d["color"], "#0000ffff");
+    assert_eq!(
+        call_err(
+            &client,
+            "region_warp",
+            json!({ "x": 0, "y": 0, "radius": 2, "dx": 2, "falloff": "linear" }),
+        )
+        .await,
+        "INVALID_ARGUMENT"
     );
 
     // quantize: パレット未登録はエラー → 登録後は最近傍色へ

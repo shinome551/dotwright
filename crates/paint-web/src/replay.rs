@@ -77,6 +77,7 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "region.recolor",
     "region.rotate",
     "region.scale",
+    "region.warp",
     "quantize",
     "layer.add",
     "layer.select",

@@ -531,6 +531,42 @@ pub struct RegionRecolorArgs {
     pub height: Option<u32>,
 }
 
+#[derive(Clone, Copy, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FalloffArg {
+    /// 中心付近と円の縁でなだらかに変わる
+    #[default]
+    Smooth,
+    /// 中心からの距離に比例して減る(中心が尖った形に動く)
+    Linear,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegionWarpArgs {
+    /// 動かす円の中心X(小数可)。ここにある絵が dx / dy だけ動く
+    #[arg(long, allow_negative_numbers = true)]
+    pub x: f64,
+    /// 動かす円の中心Y(小数可)
+    #[arg(long, allow_negative_numbers = true)]
+    pub y: f64,
+    /// 影響する円の半径(小数可)。円の外は変わらない
+    #[arg(long)]
+    pub radius: f64,
+    /// 右への移動量(小数可。負で左)。dy と合わせた距離は半径の半分まで
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub dx: f64,
+    /// 下への移動量(小数可。負で上)
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    #[serde(default)]
+    pub dy: f64,
+    /// 円の縁へ向かって移動量が減る形
+    #[arg(long, value_enum, default_value = "smooth")]
+    #[serde(default)]
+    pub falloff: FalloffArg,
+}
+
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegionRotateArgs {

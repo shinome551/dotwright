@@ -24,7 +24,7 @@ const MAX_COST: u64 = 400_000_000;
 const MAX_WARNINGS: usize = 10;
 
 /// 定義の中で使える操作。1枚の透明なキャンバスの中で完結するものに限る。
-const ALLOWED: [&str; 21] = [
+const ALLOWED: [&str; 22] = [
     "draw.pixel",
     "draw.line",
     "draw.rect",
@@ -43,6 +43,7 @@ const ALLOWED: [&str; 21] = [
     "region.recolor",
     "region.rotate",
     "region.scale",
+    "region.warp",
     "quantize",
     "stamp",
     "place",

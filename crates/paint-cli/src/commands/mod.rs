@@ -213,6 +213,7 @@ fn cmd_region(p: &mut Project, cmd: RegionCmd, warnings: &mut Vec<String>) -> Re
         RegionCmd::Recolor(args) => region::recolor(p, args, warnings),
         RegionCmd::Rotate(args) => region::rotate(p, args),
         RegionCmd::Scale(args) => region::scale(p, args),
+        RegionCmd::Warp(args) => region::warp(p, args),
         RegionCmd::Define(args) => region::define(p, args),
         RegionCmd::Undefine(args) => region::undefine(p, args),
         RegionCmd::List => unreachable!("handled as read-only"),

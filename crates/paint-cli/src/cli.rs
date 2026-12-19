@@ -186,6 +186,7 @@ impl Command {
                     RegionCmd::Recolor(_) => "recolor",
                     RegionCmd::Rotate(_) => "rotate",
                     RegionCmd::Scale(_) => "scale",
+                    RegionCmd::Warp(_) => "warp",
                     RegionCmd::Define(_) => "define",
                     RegionCmd::List => "list",
                     RegionCmd::Undefine(_) => "undefine",
@@ -322,6 +323,7 @@ impl Command {
                 RegionCmd::Recolor(a) => v(a),
                 RegionCmd::Rotate(a) => v(a),
                 RegionCmd::Scale(a) => v(a),
+                RegionCmd::Warp(a) => v(a),
                 RegionCmd::Define(a) => v(a),
                 RegionCmd::Undefine(a) => v(a),
                 RegionCmd::List => empty(),
@@ -443,6 +445,8 @@ pub enum RegionCmd {
     Rotate(RegionRotateArgs),
     /// 矩形をnearest neighborで任意サイズに拡縮して配置する(移動元は保持)
     Scale(RegionScaleArgs),
+    /// 円の中の絵をつまんで動かす(輪郭の一部を押す・引く。円の外は不変)
+    Warp(RegionWarpArgs),
     /// 名前付きregionを登録する(同名は上書き。undo対象外)
     Define(RegionDefineArgs),
     /// 登録済みの名前付きregion一覧を表示する

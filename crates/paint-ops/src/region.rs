@@ -1,12 +1,12 @@
-//! 矩形領域操作(copy / move / mirror / recolor / rotate / scale / define / undefine)。
+//! 矩形領域操作(copy / move / mirror / recolor / rotate / scale / warp / define / undefine)。
 
-use paint_core::region::{self, MirrorAxis, Rotation};
+use paint_core::region::{self, Falloff, MirrorAxis, Rotation, Warp};
 use paint_core::{Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{
-    Axis, NameArgs, RegionCopyArgs, RegionDefineArgs, RegionMirrorArgs, RegionRecolorArgs,
-    RegionRotateArgs, RegionScaleArgs,
+    Axis, FalloffArg, NameArgs, RegionCopyArgs, RegionDefineArgs, RegionMirrorArgs,
+    RegionRecolorArgs, RegionRotateArgs, RegionScaleArgs, RegionWarpArgs,
 };
 use crate::util::{changed_data, named_or_coords_rect, required_rect, resolve_draw_color};
 
@@ -69,6 +69,23 @@ pub fn scale(p: &mut Project, a: RegionScaleArgs) -> Result<Value> {
         a.to_width,
         a.to_height,
     )?;
+    Ok(changed_data(p, changed))
+}
+
+pub fn warp(p: &mut Project, a: RegionWarpArgs) -> Result<Value> {
+    let warp = Warp {
+        x: a.x,
+        y: a.y,
+        radius: a.radius,
+        dx: a.dx,
+        dy: a.dy,
+        falloff: match a.falloff {
+            FalloffArg::Smooth => Falloff::Smooth,
+            FalloffArg::Linear => Falloff::Linear,
+        },
+    };
+    let (w, h) = (p.width, p.height);
+    let changed = region::warp(p.active_layer_mut(), w, h, warp)?;
     Ok(changed_data(p, changed))
 }
 
