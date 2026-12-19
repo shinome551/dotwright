@@ -277,7 +277,9 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::rect(p, a, w))
     }
 
-    #[tool(description = "flood fill(開始点と同色の4連結領域を置換)")]
+    #[tool(
+        description = "flood fill(開始点と同色の4連結領域を置換)。boundary_layer で線画など別レイヤーの色がある画素を壁にし、grow でその下へ塗りを食い込ませる。応答の filled.touches_edge と warnings で輪郭の隙間からの漏れが分かる"
+    )]
     fn fill(&self, Parameters(a): Parameters<FillArgs>) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, w| ops_draw::fill(p, a, w))
     }
@@ -394,7 +396,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "PNGを新規レイヤーとして取り込む(quantizeでパレットへ減色。locked時は必須)"
+        description = "PNGを新規レイヤーとして取り込む(quantizeでパレットへ減色。locked時は必須)。scale / fit で大きさを変え、background で背景色を透明にする。線画の下に色を敷くときは background_all も付ける"
     )]
     fn import_png(
         &self,

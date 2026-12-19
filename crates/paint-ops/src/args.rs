@@ -385,6 +385,22 @@ pub struct FillArgs {
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,
+    /// 塗りの壁にするレイヤー(線画など。複数指定可)。色がある画素は半透明でも壁になる。非表示のレイヤーも使える
+    #[arg(long = "boundary-layer")]
+    #[serde(default)]
+    pub boundary_layer: Vec<String>,
+    /// 開始点の色とみなす色の距離(RGBA の差の二乗和の平方根、0〜510。省略時は0=完全一致)
+    #[arg(long, default_value_t = 0.0)]
+    #[serde(default)]
+    pub tolerance: f64,
+    /// 塗った領域を外側へ広げるピクセル数(0〜64)。boundary_layer 指定時は壁の下だけへ広げる
+    #[arg(long, default_value_t = 0)]
+    #[serde(default)]
+    pub grow: u32,
+    /// 塗る範囲を制限する(登録名 または x,y,width,height)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -812,6 +828,16 @@ pub struct StampArgs {
     pub blend: bool,
 }
 
+#[derive(Clone, Copy, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ResampleArg {
+    /// 覆う範囲の平均(細い線が消えにくい。中間色と半透明が生まれる)
+    #[default]
+    Average,
+    /// 中心の最近傍(元の色だけを使う)
+    Nearest,
+}
+
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportPngArgs {
@@ -821,14 +847,38 @@ pub struct ImportPngArgs {
     /// 作成するレイヤー名(既存名はエラー)
     #[arg(long)]
     pub layer: String,
-    /// 配置先左上のX座標(省略時は0)
-    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    /// 配置先左上のX座標(省略時は0。fit では中央)
+    #[arg(long, allow_negative_numbers = true)]
     #[serde(default)]
-    pub x: i64,
-    /// 配置先左上のY座標(省略時は0)
-    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    pub x: Option<i64>,
+    /// 配置先左上のY座標(省略時は0。fit では中央)
+    #[arg(long, allow_negative_numbers = true)]
     #[serde(default)]
-    pub y: i64,
+    pub y: Option<i64>,
+    /// 元画像に対する倍率(小数可。省略時は等倍)
+    #[arg(long)]
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// キャンバスより大きい画像を、縦横比を保って収まるまで縮小する(小さい画像は等倍)。scale とは併用不可
+    #[arg(long)]
+    #[serde(default)]
+    pub fit: bool,
+    /// 縮小時の補間(拡大は常に nearest)
+    #[arg(long, value_enum, default_value = "average")]
+    #[serde(default)]
+    pub resample: ResampleArg,
+    /// 背景色(色 / パレット名 / auto=四隅の色)。外周に接するこの色の連結領域を透明にして取り込む
+    #[arg(long)]
+    #[serde(default)]
+    pub background: Option<String>,
+    /// 輪郭に囲まれた内側も含め、画像全体の背景色を透明にする(線画の下に色レイヤーを敷くとき)
+    #[arg(long)]
+    #[serde(default)]
+    pub background_all: bool,
+    /// 背景色とみなす色の距離(RGBA の差の二乗和の平方根、0〜510。省略時は0=完全一致)。線の縁のぼけた白を除く
+    #[arg(long)]
+    #[serde(default)]
+    pub background_tolerance: Option<f64>,
     /// 取り込み時にパレット最近傍色へ減色する(palette locked では必須)
     #[arg(long)]
     #[serde(default)]
