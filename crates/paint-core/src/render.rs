@@ -6,6 +6,7 @@ use serde::Serialize;
 use crate::canvas::Layer;
 use crate::color::Color;
 use crate::error::{PaintError, Result};
+use crate::frame::Frame;
 use crate::project::Project;
 use crate::region::{MirrorAxis, Rect};
 
@@ -145,23 +146,38 @@ pub fn select_pixels(
         project.layer_by_name(name)?;
     }
     if let Some(name) = layer {
-        return Ok((
-            name.to_string(),
-            project.layer_by_name(name)?.pixels.clone(),
-        ));
+        project.layer_by_name(name)?;
     }
-    let pixels = if exclude_layers.is_empty() {
-        composite(project)
-    } else {
-        let kept: Vec<_> = project
-            .layers
-            .iter()
-            .filter(|l| !exclude_layers.contains(&l.name))
-            .cloned()
-            .collect();
-        composite_layers(&kept, project.width, project.height)
-    };
-    Ok(("composite".to_string(), pixels))
+    let target = layer.unwrap_or("composite").to_string();
+    let frame = project.active_frame_ref();
+    Ok((target, frame_pixels(project, frame, layer, exclude_layers)))
+}
+
+/// 1フレームから `select_pixels` と同じ規則で画素列を選ぶ。
+/// フレームに無いレイヤー名は、`layer` なら透明、`exclude_layers` なら外すものが無いとみなす。
+pub fn frame_pixels(
+    project: &Project,
+    frame: &Frame,
+    layer: Option<&str>,
+    exclude_layers: &[String],
+) -> Vec<Color> {
+    let (width, height) = (project.width, project.height);
+    if let Some(name) = layer {
+        return frame.layers.iter().find(|l| l.name == name).map_or_else(
+            || vec![Color::TRANSPARENT; (width * height) as usize],
+            |l| l.pixels.clone(),
+        );
+    }
+    if exclude_layers.is_empty() {
+        return composite_layers(&frame.layers, width, height);
+    }
+    let kept: Vec<_> = frame
+        .layers
+        .iter()
+        .filter(|l| !exclude_layers.contains(&l.name))
+        .cloned()
+        .collect();
+    composite_layers(&kept, width, height)
 }
 
 /// 表示対象の画素列。region で切り抜いた場合も左上の絶対座標を持つ。

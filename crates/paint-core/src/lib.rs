@@ -14,6 +14,7 @@ pub mod history;
 pub mod interchange;
 pub mod landmark;
 pub mod lines;
+pub mod motion;
 pub mod oplog;
 pub mod overlay;
 pub mod palette;

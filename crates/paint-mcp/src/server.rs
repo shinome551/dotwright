@@ -578,7 +578,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。landmarks=true / landmark_lineでランドマークの印と補助線を重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。landmarks=true / landmark_lineでランドマークの印と補助線を重ねる。onion=1 で前後フレームの動いた画素を赤・青に染めて重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
@@ -597,6 +597,11 @@ impl PaintServer {
                 downscale: a.downscale,
                 landmarks: a.landmarks.unwrap_or(false),
                 landmark_lines: &a.landmark_line,
+                onion: observe::OnionSpec {
+                    range: a.onion,
+                    opacity: a.onion_opacity,
+                    no_loop: a.no_loop,
+                },
             };
             let (pixels, w, h, data) = observe::preview_image(p, spec)?;
             let png = render::encode_png(&pixels, w, h)?;
@@ -810,6 +815,16 @@ impl PaintServer {
     #[tool(description = "フレーム一覧(index・表示時間・レイヤー数)を返す")]
     fn frame_list(&self) -> Result<CallToolResult, ErrorData> {
         self.read(|p| Ok(ok(frame::list(p))))
+    }
+
+    #[tool(
+        description = "隣り合うフレームの差(変化ピクセル数・割合・平均色差・範囲)を、最終→先頭のループ継ぎ目も含めて一覧で返す。largest が最も大きく変わる箇所で、times_median は中央値の何倍か。動きが跳んでいる箇所の検出に使う。no_loop=true で継ぎ目を除く"
+    )]
+    fn frame_diff(
+        &self,
+        Parameters(a): Parameters<FrameDiffArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| frame::diff(p, &a).map(ok))
     }
 
     #[tool(description = "フレームを削除する(最後の1枚は削除不可)")]

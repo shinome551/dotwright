@@ -81,6 +81,15 @@ pub struct PreviewArgs {
     /// ランドマークを結ぶ補助線 "a:b" の配列(絵=赤の実線、参照ガイド=青の破線。印も重ねる)
     #[serde(default)]
     pub landmark_line: Vec<String>,
+    /// 前後それぞれ何枚のフレームを重ねるか(1-8)。今のフレームと違う画素だけを染める(前=赤 / 後=青 / 両方=紫)
+    #[serde(default)]
+    pub onion: Option<u32>,
+    /// onion で重ねる濃さ(0-255。省略時は128。遠いフレームほど薄くなる)
+    #[serde(default)]
+    pub onion_opacity: Option<u8>,
+    /// onion で先頭と末尾のフレームをつながない(省略時はfalse)
+    #[serde(default)]
+    pub no_loop: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]

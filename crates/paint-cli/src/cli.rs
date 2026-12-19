@@ -235,6 +235,7 @@ impl Command {
                     FrameCmd::Add(_) => "add",
                     FrameCmd::Select(_) => "select",
                     FrameCmd::List => "list",
+                    FrameCmd::Diff(_) => "diff",
                     FrameCmd::Remove(_) => "remove",
                     FrameCmd::Move(_) => "move",
                     FrameCmd::Duration(_) => "duration",
@@ -372,6 +373,7 @@ impl Command {
                 FrameCmd::Move(a) => v(a),
                 FrameCmd::Duration(a) => v(a),
                 FrameCmd::List => empty(),
+                FrameCmd::Diff(a) => v(a),
             },
             Command::Sheet {
                 cmd: SheetCmd::Export(a),
@@ -531,6 +533,8 @@ pub enum FrameCmd {
     Move(FrameMoveArgs),
     /// 表示時間(ミリ秒)を変更する
     Duration(FrameDurationArgs),
+    /// 隣り合うフレーム(とループの継ぎ目)の差を測り、最大の箇所を返す
+    Diff(FrameDiffArgs),
 }
 
 #[derive(Subcommand)]
@@ -685,6 +689,15 @@ pub struct PreviewArgs {
     /// ランドマークを結ぶ補助線 "a:b"(複数指定可。絵=赤の実線、参照ガイド=青の破線。印も重ねる)
     #[arg(long = "landmark-line")]
     pub landmark_line: Vec<String>,
+    /// 前後 N 枚のフレームのうち、今と違う画素を染めて重ねる(前=赤 / 後=青 / 両方=紫。N の省略時は1、最大8)
+    #[arg(long, num_args = 0..=1, default_missing_value = "1")]
+    pub onion: Option<u32>,
+    /// --onion で重ねる濃さ(0-255。省略時は128。遠いフレームほど薄くなる)
+    #[arg(long)]
+    pub onion_opacity: Option<u8>,
+    /// --onion で先頭と末尾のフレームをつながない(繰り返さない動き用)
+    #[arg(long)]
+    pub no_loop: bool,
 }
 
 #[derive(Args, serde::Serialize)]

@@ -237,13 +237,14 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
 paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
-paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin]
+paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin] [--onion]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
     # --region: 指定した矩形に切り抜き(--gridのラベルは絶対座標のまま)
     # --layer body: そのレイヤーだけを表示(非表示でも可。不透明度は掛けない)
     # --exclude-layer background: 指定レイヤーを合成から外す(複数指定可。--layer とは併用不可)
     # --guide: 参照ガイドを半透明で重ねる(下の「参照ガイド」)
+    # --onion: 前後フレームの動いた画素を染めて重ねる(下の「動きの確認」)
     # --landmarks / --landmark-line: ランドマークの印と補助線を重ねる(下の「ランドマークと比率」)
     # 評価用の変換(表示だけでファイルは変わらない。併用可):
     #   --flip [h|v]: 左右(既定)/ 上下に反転。--grid の座標ラベルは元の座標のままなので、そのまま修正箇所の指定に使える
@@ -633,6 +634,37 @@ paint animate export --output anim.gif               # 拡張子 .gif ならGIF(
   応答の `warnings` に出る。応答の `color_count` は使用色数
 - checkpoint は全フレームを保存・復元する。diff は「双方のアクティブフレーム」の合成結果を比較する
 
+#### 動きの確認(frame diff / preview --onion)
+
+```sh
+paint frame diff [--region 8,2,12,10] [--layer bird | --exclude-layer sky] [--no-loop]   # 隣り合うコマの差の一覧
+paint preview --output onion.png --onion [2] [--onion-opacity 128] [--no-loop]           # アクティブフレームの前後を重ねる
+```
+
+- `frame diff` は隣り合うコマの差と、**最終→先頭のループ継ぎ目**(`"loop": true`)を `pairs` に並べる。
+  `largest` が最も大きく変わる箇所で、`times_median`(中央値の何倍か)が目立って大きければ、そこで動きが跳んでいる疑いがある。
+
+```json
+{
+  "frame_count": 5,
+  "pairs": [{ "from": 0, "to": 1, "loop": false, "changed_pixels": 4, "changed_ratio": 0.0625,
+              "mean_difference": 20.6764, "mean_changed_difference": 330.8217,
+              "bbox": { "x": 2, "y": 1, "width": 3, "height": 2 } }],
+  "median_difference": 20.6764,
+  "largest": { "from": 4, "to": 0, "loop": true, "mean_difference": 41.3527, "times_median": 2.0 }
+}
+```
+
+- `mean_difference` は範囲全体での色の差の平均(変わらない画素は 0)、`mean_changed_difference` は変わった画素だけの平均。
+  距離は `fill` の `--tolerance` と同じ 0〜510。`largest` と `median_difference` は `mean_difference` で決める。
+- 差は「変わった画素の量と色」で、移動距離ではない。重ならないほど離れて動くと、どこまで跳んでも値は同じになるので、
+  跳びの向きと距離は `--onion` か `bbox` で見る。動く物が複数あるときは `--region` / `--layer` で1つずつ測る。
+- `--onion [N]` は前後 N 枚(既定1、最大8)のうち、**今のコマと違う画素だけ**を染めて重ねる: 前=赤、後=青、
+  前後の両方が今と違う所=紫。遠いコマほど薄い。不透明な背景の上では、今だけある物も「前後の両方と違う」ので紫がかる。
+  背景を `--exclude-layer` で外すと、今の絵は染まらない。
+- どちらも先頭と末尾をつないで扱う(`animate export` の既定が無限ループのため)。繰り返さない動きでは `--no-loop` を付ける。
+- 1コマだけなら `pairs` は空で、`warnings` で知らせる。ファイルも `export` も変わらない。
+
 ### 操作ログ(log)
 
 全コマンド(観察系・失敗した操作・MCPツール呼び出し含む)は自動で
@@ -722,6 +754,7 @@ paint layer merge --name effects --into body
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
 - 座標を正確に読みたいときは `preview --grid`(MCPでは `grid: true`)。ピクセルがグリッド線で区切られ、上端・左端に座標ラベルが付く。
 - 人物などを見本のとおりに描くときは、`guide diff`(重なり)だけでなく `landmark` と `measure` で比率のずれを測る。
+- アニメーションは `frame diff` で跳んでいるコマを探し、そのコマを `frame select` して `preview --onion` で位置関係を見る。
 - 見慣れて粗に気づきにくくなったら、`preview --flip`(左右の歪み)、`--grayscale`(明暗の分離)、
   `--blur` / `--downscale`(大きな形の読みやすさ)で見直す。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。
