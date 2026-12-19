@@ -81,6 +81,8 @@ paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--
 paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
     # 線と多角形は、--space "横,高さ,奥行き ..." でパース付きでも描ける(下の「パース補助」)
 paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
+paint draw curve --points "20,4 8,20 14,44" --color hair --width-start 12 --width-end 0   # 先細りの帯(毛束・羽根・草・尻尾)。line も同じ
+    # [--cap-start flat|round|pointed] [--cap-end flat|round|pointed] で端の形を選ぶ
 paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
 paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
@@ -105,6 +107,11 @@ paint draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"
 - 座標の整数値はピクセル中心を指す。`polygon` / `curve` の頂点は小数も可。
 - `line --width N`(N>=2)は幅 N の帯を塗る。端点は角で、始点・終点ピクセルまで。偶数幅は中心線の上/左へ寄る。
   `--dash on,off` はピクセル単位の破線(`line` / `curve` 共通)。
+- `line` / `curve` の `--width-start A --width-end B` は、太さが始点の A から終点の B へ経路の長さに比例して変わる帯を塗る
+  (各 0〜256、省略した側は `--width`。両方 0 はエラー)。1px より細い部分も太さ1の線でつながる。`--width-end 0` で先端が尖る。
+  `--cap-start` / `--cap-end` は端の形で、`flat`(既定。端点のピクセルまで)/ `round`(端点を中心とする半円)/
+  `pointed`(太さの半分だけ外へ伸びる三角形)。`round` と `pointed` は端点の外側へ伸びる。太さが一定の線にも使える。
+  いずれも `--dash` とは併用できない。
 - `ellipse` は外接矩形で指定する(中心+半径の半ピクセル問題を避けるため)。ピクセル中心が楕円内のものを塗るので
   偶数幅でも左右対称。既定は1px輪郭、`--fill` で内部も塗り、`--stroke` で輪郭だけ別色にする(輪郭+fill の2段は不要)。
 - `polygon --fill` は辺上のピクセルも塗る(`"0,0 4,0 4,4 0,4"` は `rect` と同じ 5x5)。自己交差時の塗りは
