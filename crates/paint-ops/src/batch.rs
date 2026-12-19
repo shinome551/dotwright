@@ -52,6 +52,7 @@ pub fn exec_op(
         "region.recolor" => crate::region::recolor(p, de(args)?, warnings),
         "region.rotate" => crate::region::rotate(p, de(args)?),
         "region.scale" => crate::region::scale(p, de(args)?),
+        "region.warp" => crate::region::warp(p, de(args)?),
         "region.define" => crate::region::define(p, de(args)?),
         "region.undefine" => crate::region::undefine(p, de(args)?),
         // perspective と define は region と同じく undo 履歴の対象外だが、batch 内では途中失敗時に他の操作と一緒に戻る

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::canvas::Layer;
 use crate::color::Color;
-use crate::draw::idx;
+use crate::draw::{idx, MAX_COORD};
 use crate::error::{PaintError, Result};
 use crate::project::Project;
 
@@ -403,6 +403,115 @@ pub fn rotate(
         }
     }
     Ok(count_diff(&before, &layer.pixels))
+}
+
+/// 中心から離れるにつれて移動量が減る割合の形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Falloff {
+    /// 中心付近と円の縁でなだらかに変わる(smoothstep)
+    #[default]
+    Smooth,
+    /// 距離に比例して減る
+    Linear,
+}
+
+impl Falloff {
+    /// 中心からの距離の割合 `t`(0〜1)での移動量の割合。
+    fn weight(self, t: f64) -> f64 {
+        let u = (1.0 - t).clamp(0.0, 1.0);
+        match self {
+            Falloff::Smooth => u * u * (3.0 - 2.0 * u),
+            Falloff::Linear => u,
+        }
+    }
+}
+
+/// `region warp` の指定。座標は整数がピクセルの中心。
+#[derive(Debug, Clone, Copy)]
+pub struct Warp {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub falloff: Falloff,
+}
+
+/// `region warp`: 円の中の絵を、中心でちょうど (dx, dy)、円の縁で 0 になるように動かす。
+///
+/// 元の位置 q は q + d * weight(|q - c| / r) へ移る。移動量を半径の半分までに抑えると
+/// weight の傾き(最大 1.5 / r)と合わせて縮小写像になり、折り重なりが起きず、
+/// 逆写像が反復で求まる。色は最寄りのピクセルからそのまま取るので新しい色は生まれない。
+/// 元の位置がキャンバスの外になる所は端のピクセルを延ばす。
+pub fn warp(layer: &mut Layer, canvas_w: u32, canvas_h: u32, warp: Warp) -> Result<u64> {
+    let Warp {
+        x: cx,
+        y: cy,
+        radius,
+        dx,
+        dy,
+        falloff,
+    } = warp;
+    let limit = MAX_COORD as f64;
+    if [cx, cy, radius, dx, dy]
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > limit)
+    {
+        return Err(PaintError::invalid_argument(format!(
+            "warp values must be finite and within +-{MAX_COORD}"
+        )));
+    }
+    if radius <= 0.0 {
+        return Err(PaintError::invalid_argument("warp radius must be > 0"));
+    }
+    let distance = dx.hypot(dy);
+    if distance > radius / 2.0 {
+        return Err(PaintError::invalid_argument(format!(
+            "warp moves {distance:.1}px but radius {radius} allows at most {:.1}px \
+             (half the radius, to avoid folding): use radius >= {} or split the move",
+            radius / 2.0,
+            (distance * 2.0).ceil()
+        )));
+    }
+    let (max_x, max_y) = (canvas_w as i64 - 1, canvas_h as i64 - 1);
+    let (x0, x1) = (
+        ((cx - radius).ceil() as i64).max(0),
+        ((cx + radius).floor() as i64).min(max_x),
+    );
+    let (y0, y1) = (
+        ((cy - radius).ceil() as i64).max(0),
+        ((cy + radius).floor() as i64).min(max_y),
+    );
+    let mut writes = Vec::new();
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let p = (x as f64, y as f64);
+            if (p.0 - cx).hypot(p.1 - cy) >= radius {
+                continue;
+            }
+            let mut q = p;
+            for _ in 0..64 {
+                let w = falloff.weight((q.0 - cx).hypot(q.1 - cy) / radius);
+                let next = (p.0 - dx * w, p.1 - dy * w);
+                let step = (next.0 - q.0).abs().max((next.1 - q.1).abs());
+                q = next;
+                if step < 1e-6 {
+                    break;
+                }
+            }
+            let sx = (q.0.round() as i64).clamp(0, max_x);
+            let sy = (q.1.round() as i64).clamp(0, max_y);
+            let to = idx(canvas_w, x, y);
+            let color = layer.pixels[idx(canvas_w, sx, sy)];
+            if layer.pixels[to] != color {
+                writes.push((to, color));
+            }
+        }
+    }
+    for &(i, color) in &writes {
+        layer.pixels[i] = color;
+    }
+    Ok(writes.len() as u64)
 }
 
 fn count_diff(before: &[Color], after: &[Color]) -> u64 {

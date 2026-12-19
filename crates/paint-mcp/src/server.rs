@@ -472,6 +472,16 @@ impl PaintServer {
     }
 
     #[tool(
+        description = "円(中心 x/y・半径 radius)の中の絵をつまんで dx/dy だけ動かす。描いた後に輪郭の一部を押す・引くのに使う。移動量は中心で最大、円の縁で0。円の外は不変。移動距離は半径の半分まで"
+    )]
+    fn region_warp(
+        &self,
+        Parameters(a): Parameters<RegionWarpArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| region::warp(p, a))
+    }
+
+    #[tool(
         description = "領域内(省略時はレイヤー全体)の不透明ピクセルをパレット最近傍色(RGB距離)へ置換する減色。完全透明は保持"
     )]
     fn quantize(
