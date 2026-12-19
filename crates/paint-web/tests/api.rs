@@ -218,7 +218,16 @@ fn replay_matches_saved_project() {
         });
         sim.mutate("place", json!({"name": "dot", "x": 6, "y": 0, "params": {"c": "#111111"}}));
     }
-    let last = last + 8;
+    // ガイドはログに残らないが、ガイド側のランドマークを含む batch も再生を止めない
+    let reference = dir.path().join("ref.png");
+    paint_core::render::export_png(&sim.project, &reference, None).unwrap();
+    let args = serde_json::from_value(json!({"input": reference})).unwrap();
+    paint_ops::guide::set(&mut sim.project, args).unwrap();
+    sim.batch(vec![
+        ("landmark.add", json!({"name": "top", "x": 1, "y": 1, "on": "guide"})),
+        ("draw.pixel", json!({"x": 3, "y": 3, "color": "#778899"})),
+    ]);
+    let last = last + 11;
     let mut cache = ReplayCache::empty();
     cache.refresh(&oplog::log_path(&sim.file)).unwrap();
     let replayed = cache.state_at(last).unwrap();

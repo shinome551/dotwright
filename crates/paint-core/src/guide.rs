@@ -11,6 +11,7 @@ use crate::analyze::{self, BBox, BackgroundInfo, BackgroundMatch, BackgroundSpec
 use crate::color::Color;
 use crate::error::{PaintError, Result};
 use crate::interchange;
+use crate::landmark::{self, Landmark, Point};
 use crate::project::{pixel_codec, Project};
 use crate::render;
 use crate::resample::{self, Resample, Span};
@@ -40,6 +41,9 @@ pub struct Guide {
     pub height: u32,
     #[serde(with = "pixel_codec")]
     pub pixels: Vec<Color>,
+    /// 見本の上のランドマーク。元画像の画素座標で持つので、配置を変えると絵の上では一緒に動く
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landmarks: Vec<Landmark>,
 }
 
 /// 配置の指定。省略した項目は set では既定値、adjust では現在値のまま。
@@ -100,6 +104,7 @@ impl Guide {
             width,
             height,
             pixels,
+            landmarks: Vec::new(),
         };
         Ok((guide, background))
     }
@@ -126,7 +131,19 @@ impl Guide {
         {
             return Err(PaintError::invalid_format("invalid guide image"));
         }
-        Ok(())
+        landmark::validate(&self.landmarks)
+    }
+
+    /// 元画像の画素座標 → キャンバス座標(どちらも整数がピクセルの中心)。
+    pub fn to_canvas(&self, (x, y): Point) -> Point {
+        let axis = |v: f64, origin: i64| (v + 0.5) * self.scale + origin as f64 - 0.5;
+        (axis(x, self.x), axis(y, self.y))
+    }
+
+    /// キャンバス座標 → 元画像の画素座標。
+    pub fn to_source(&self, (x, y): Point) -> Point {
+        let axis = |v: f64, origin: i64| (v + 0.5 - origin as f64) / self.scale - 0.5;
+        (axis(x, self.x), axis(y, self.y))
     }
 
     /// キャンバスの各ピクセルに対応する色を求める。縮小時は覆う範囲の alpha 加重平均、
@@ -304,6 +321,7 @@ mod tests {
             width,
             height,
             pixels,
+            landmarks: Vec::new(),
         }
     }
 

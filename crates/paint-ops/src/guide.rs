@@ -23,15 +23,39 @@ pub fn set(p: &mut Project, a: GuideSetArgs) -> Result<Value> {
         scale: a.scale,
         opacity: a.opacity,
     };
-    let (guide, background) = Guide::load(
+    let (mut guide, background) = Guide::load(
         Path::new(&a.input),
         p.width,
         p.height,
         placement,
         background,
     )?;
+    // 同じ大きさなら同じ絵の入れ直し(背景の透明化だけをやり直すなど)とみなし、ランドマークを引き継ぐ
+    let landmarks = p.guide.take().map_or(Vec::new(), |old| {
+        let same =
+            (old.source_width, old.source_height) == (guide.source_width, guide.source_height);
+        let names: Vec<String> = old.landmarks.iter().map(|l| l.name.clone()).collect();
+        if same {
+            guide.landmarks = old.landmarks;
+        }
+        names
+    });
+    let kept = !guide.landmarks.is_empty();
     p.guide = Some(guide);
     let mut data = json!({ "guide": describe(p) });
+    if !landmarks.is_empty() {
+        let key = if kept {
+            "kept_landmarks"
+        } else {
+            "removed_landmarks"
+        };
+        data[key] = json!(landmarks);
+        data["warnings"] = json!([if kept {
+            "guide landmarks were kept because the new image has the same size; check that they still fit"
+        } else {
+            "guide landmarks were removed because the new image has a different size"
+        }]);
+    }
     if let Some(background) = background {
         data["background"] = json!(background);
     }
@@ -54,9 +78,18 @@ pub fn adjust(p: &mut Project, a: GuideAdjustArgs) -> Result<Value> {
 }
 
 pub fn clear(p: &mut Project) -> Result<Value> {
-    p.guide_ref()?;
+    let names: Vec<String> = p
+        .guide_ref()?
+        .landmarks
+        .iter()
+        .map(|l| l.name.clone())
+        .collect();
     p.guide = None;
-    Ok(json!({ "guide": null }))
+    let mut data = json!({ "guide": null });
+    if !names.is_empty() {
+        data["removed_landmarks"] = json!(names);
+    }
+    Ok(data)
 }
 
 /// ガイドの設定(画素列は含めない)。未設定なら null。

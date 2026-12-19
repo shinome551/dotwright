@@ -75,6 +75,12 @@ pub struct PreviewArgs {
     /// 整数分の1へ平均縮小してから表示する(小さく見たときの読みやすさの確認。max_side / grid とは併用不可)
     #[serde(default)]
     pub downscale: Option<u32>,
+    /// ランドマークの印と名前を重ねる(絵=赤の+、参照ガイド=青のx。省略時はfalse)
+    #[serde(default)]
+    pub landmarks: Option<bool>,
+    /// ランドマークを結ぶ補助線 "a:b" の配列(絵=赤の実線、参照ガイド=青の破線。印も重ねる)
+    #[serde(default)]
+    pub landmark_line: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -11,6 +11,7 @@ pub mod draw;
 pub mod frame;
 pub mod guide;
 pub mod history;
+pub mod landmark;
 pub mod layer;
 pub mod mirror;
 pub mod observe;

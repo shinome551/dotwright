@@ -172,6 +172,10 @@ impl<'a> Replayer<'a> {
     /// 1エントリを適用する。状態が変わったら true。
     /// 適用エラーはdesyncedに畳み込み、以後次のシードまで状態を凍結する。
     fn step(&mut self, entry: &LogEntry) -> bool {
+        // ランドマークは絵に影響しない。ガイドはログに残らないので、ガイド側の登録は再実行できない
+        if entry.command.starts_with("landmark.") {
+            return false;
+        }
         let kind = classify(entry);
         match kind {
             StepKind::Seed => match oplog::decode_seed(entry) {

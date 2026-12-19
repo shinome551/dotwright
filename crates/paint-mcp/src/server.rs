@@ -16,7 +16,7 @@ use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project};
 use paint_ops::args::*;
 use paint_ops::{
-    batch, definition, draw as ops_draw, frame, guide, history, layer, observe, palette,
+    batch, definition, draw as ops_draw, frame, guide, history, landmark, layer, observe, palette,
     perspective, pixelmap, region, share,
 };
 use rmcp::handler::server::wrapper::Parameters;
@@ -578,7 +578,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
+        description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。landmarks=true / landmark_lineでランドマークの印と補助線を重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {
         self.read(|p| {
@@ -595,6 +595,8 @@ impl PaintServer {
                 grayscale: a.grayscale.unwrap_or(false),
                 blur: a.blur,
                 downscale: a.downscale,
+                landmarks: a.landmarks.unwrap_or(false),
+                landmark_lines: &a.landmark_line,
             };
             let (pixels, w, h, data) = observe::preview_image(p, spec)?;
             let png = render::encode_png(&pixels, w, h)?;
@@ -692,6 +694,38 @@ impl PaintServer {
             let png = render::encode_png(&pixels, w, h)?;
             Ok(ok_with_png(data, png))
         })
+    }
+
+    #[tool(
+        description = "ランドマーク(頭頂・顎・目など、名前付きの点)を登録する。on=canvas は描いている絵、on=guide は参照ガイドの上の点で、同じ名前で両方に置くと measure で比べられる。座標はキャンバス座標(小数可)。on=guide で source_coords=true なら元画像の画素座標。ガイド側の点はガイドの位置・倍率に追随する。同名は上書き、undo対象外、exportには出ない"
+    )]
+    fn landmark_add(
+        &self,
+        Parameters(a): Parameters<LandmarkAddArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| landmark::add(p, a))
+    }
+
+    #[tool(
+        description = "登録済みランドマークの一覧。絵とガイドの点を名前で組にし、両方にあればずれ(delta = 絵 - ガイド)も返す"
+    )]
+    fn landmark_list(&self) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| Ok(ok(landmark::list(p))))
+    }
+
+    #[tool(description = "ランドマークを削除する(on の省略時は絵とガイドの両方から。undo対象外)")]
+    fn landmark_remove(
+        &self,
+        Parameters(a): Parameters<LandmarkRemoveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate_no_history(|p| landmark::remove(p, a))
+    }
+
+    #[tool(
+        description = "ランドマーク間の距離(pair)と比率(ratio)を、絵と参照ガイドの両方で測り、ずれを px と % で返す。組は \"a:b\"=直線距離、\"x:a:b\" / \"y:a:b\"=横 / 縦の差。比率は \"eye=y:top:eye/y:top:chin\" のように書く。比率はガイドの位置・倍率に依らず、numerator.delta が絵の側で直すべき長さ(px)"
+    )]
+    fn measure(&self, Parameters(a): Parameters<MeasureArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| landmark::measure(p, &a).map(ok))
     }
 
     #[tool(description = "パレットに色を登録する")]

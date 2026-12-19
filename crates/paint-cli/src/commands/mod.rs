@@ -8,7 +8,7 @@ use std::path::Path;
 use paint_core::oplog::{self, LogEntry};
 use paint_core::{diff, render, PaintError, Project, Result};
 use paint_ops::{
-    batch, definition, draw as ops_draw, frame, guide, history, layer, observe, palette,
+    batch, definition, draw as ops_draw, frame, guide, history, landmark, layer, observe, palette,
     perspective, pixelmap, region, share,
 };
 use serde_json::{json, Value};
@@ -107,6 +107,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
                 grayscale: args.grayscale,
                 blur: args.blur,
                 downscale: args.downscale,
+                landmarks: args.landmarks,
+                landmark_lines: &args.landmark_line,
             };
             let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
             render::write_png(&args.output, &pixels, w, h)?;
@@ -169,6 +171,12 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             PerspectiveCmd::Project(args) => read_only(file, |p| perspective::project(p, &args)),
             PerspectiveCmd::Locate(args) => read_only(file, |p| perspective::locate(p, &args)),
         },
+        Command::Landmark { cmd } => match cmd {
+            LandmarkCmd::Add(args) => mutate_no_history(file, |p| landmark::add(p, args)),
+            LandmarkCmd::Remove(args) => mutate_no_history(file, |p| landmark::remove(p, args)),
+            LandmarkCmd::List => read_only(file, |p| Ok(landmark::list(p))),
+        },
+        Command::Measure(args) => read_only(file, |p| landmark::measure(p, &args)),
         Command::Guide { cmd } => match cmd {
             GuideCmd::Set(args) => mutate_no_history(file, |p| guide::set(p, args)),
             GuideCmd::Adjust(args) => mutate_no_history(file, |p| guide::adjust(p, args)),

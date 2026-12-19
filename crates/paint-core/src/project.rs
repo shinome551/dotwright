@@ -39,6 +39,9 @@ pub struct Project {
     /// 参照ガイド画像。undo履歴・checkpoint・export の対象外。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide: Option<crate::guide::Guide>,
+    /// 絵の側のランドマーク(全フレーム共通)。undo履歴・checkpoint・export の対象外。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landmarks: Vec<crate::landmark::Landmark>,
     /// パース(消失点と地平線)。undo履歴・checkpoint・export の対象外。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perspective: Option<crate::perspective::Perspective>,
@@ -68,6 +71,7 @@ impl Project {
             palette_mode: crate::palette::PaletteMode::Free,
             regions: Vec::new(),
             guide: None,
+            landmarks: Vec::new(),
             perspective: None,
             definitions: Default::default(),
             history: History::default(),
@@ -294,6 +298,7 @@ impl Project {
         if let Some(guide) = &self.guide {
             guide.validate()?;
         }
+        crate::landmark::validate(&self.landmarks)?;
         if let Some(perspective) = &self.perspective {
             perspective.validate()?;
         }

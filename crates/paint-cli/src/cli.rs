@@ -120,6 +120,13 @@ pub enum Command {
         #[command(subcommand)]
         cmd: GuideCmd,
     },
+    /// ランドマーク(絵と参照ガイドの上の名前付きの点)の登録
+    Landmark {
+        #[command(subcommand)]
+        cmd: LandmarkCmd,
+    },
+    /// ランドマーク間の距離と比率を測り、参照ガイドとのずれを返す
+    Measure(MeasureArgs),
     /// パース(消失点と地平線)の登録と、空間の座標⇔画面の座標の変換
     Perspective {
         #[command(subcommand)]
@@ -251,6 +258,15 @@ impl Command {
                     PerspectiveCmd::Locate(_) => "locate",
                 }
             ),
+            Command::Landmark { cmd } => format!(
+                "landmark.{}",
+                match cmd {
+                    LandmarkCmd::Add(_) => "add",
+                    LandmarkCmd::List => "list",
+                    LandmarkCmd::Remove(_) => "remove",
+                }
+            ),
+            Command::Measure(_) => "measure".into(),
             Command::Guide { cmd } => format!(
                 "guide.{}",
                 match cmd {
@@ -371,6 +387,12 @@ impl Command {
                 PerspectiveCmd::Locate(a) => v(a),
                 PerspectiveCmd::Info | PerspectiveCmd::Clear => empty(),
             },
+            Command::Landmark { cmd } => match cmd {
+                LandmarkCmd::Add(a) => v(a),
+                LandmarkCmd::Remove(a) => v(a),
+                LandmarkCmd::List => empty(),
+            },
+            Command::Measure(a) => v(a),
             Command::Guide { cmd } => match cmd {
                 GuideCmd::Set(a) => v(a),
                 GuideCmd::Adjust(a) => v(a),
@@ -545,6 +567,16 @@ pub enum PerspectiveCmd {
 }
 
 #[derive(Subcommand)]
+pub enum LandmarkCmd {
+    /// 点を登録する(同名は上書き。undo対象外、exportには出ない)
+    Add(LandmarkAddArgs),
+    /// 絵とガイドの点を名前で組にした一覧とずれを表示する
+    List,
+    /// 点を削除する
+    Remove(LandmarkRemoveArgs),
+}
+
+#[derive(Subcommand)]
 pub enum GuideCmd {
     /// PNGを参照ガイドとして埋め込む(既存のガイドは置き換え。undo対象外、exportには出ない)
     Set(GuideSetArgs),
@@ -647,6 +679,12 @@ pub struct PreviewArgs {
     /// 整数分の1へ平均縮小してから表示する(小さく見たときの読みやすさの確認。--max-side / --grid とは併用不可)
     #[arg(long)]
     pub downscale: Option<u32>,
+    /// ランドマークの印と名前を重ねる(絵=赤の+、参照ガイド=青のx)
+    #[arg(long)]
+    pub landmarks: bool,
+    /// ランドマークを結ぶ補助線 "a:b"(複数指定可。絵=赤の実線、参照ガイド=青の破線。印も重ねる)
+    #[arg(long = "landmark-line")]
+    pub landmark_line: Vec<String>,
 }
 
 #[derive(Args, serde::Serialize)]

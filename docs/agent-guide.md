@@ -237,13 +237,14 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
 paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
-paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide]
+paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
     # --region: 指定した矩形に切り抜き(--gridのラベルは絶対座標のまま)
     # --layer body: そのレイヤーだけを表示(非表示でも可。不透明度は掛けない)
     # --exclude-layer background: 指定レイヤーを合成から外す(複数指定可。--layer とは併用不可)
     # --guide: 参照ガイドを半透明で重ねる(下の「参照ガイド」)
+    # --landmarks / --landmark-line: ランドマークの印と補助線を重ねる(下の「ランドマークと比率」)
     # 評価用の変換(表示だけでファイルは変わらない。併用可):
     #   --flip [h|v]: 左右(既定)/ 上下に反転。--grid の座標ラベルは元の座標のままなので、そのまま修正箇所の指定に使える
     #   --grayscale: 明暗だけにする(BT.601 輝度)
@@ -463,6 +464,43 @@ paint guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --e
 - **背景が不透明だと形の比較にならない**(応答の `warnings` で知らせる)。見本側は `guide set --background auto`
   (外周に接する単色の背景を透明にする。完全に同じ色の画素だけ)、絵の側は `--exclude-layer` で背景を外す。
 
+### ランドマークと比率(landmark / measure)
+
+頭頂・顎・目などの目印を見本と絵の両方に置き、比率がどれだけずれているかを数値で得る。点は自分で置く(自動検出はしない)。
+
+```sh
+paint landmark add --name top --x 52 --y 14 --on guide                    # 見本の上の点(キャンバス座標)
+paint landmark add --name top --x 410 --y 96 --on guide --source-coords   # 同じく、元画像の画素座標で指定
+paint landmark add --name top --x 50 --y 12                               # 絵の上の点(--on canvas が既定)
+paint landmark list
+paint landmark remove --name top [--on canvas|guide]                      # --on の省略時は両側
+paint measure --pair y:top:chin --ratio "eye=y:top:eye/y:top:chin" --ratio "shoulder=x:sh_l:sh_r/y:top:chin"
+paint preview --output marks.png --guide --landmarks [--landmark-line top:chin]
+```
+
+- 座標は整数がピクセルの中心で、小数も使える。見本の上の位置は `preview --guide --grid` で読むとキャンバス座標になる。
+  見本の画像を直接見て決めた点は `--source-coords` でそのまま渡せる。
+- **見本側の点は画像に結び付く**: `guide adjust` で位置・倍率を変えると、キャンバス座標の値も一緒に動く。絵の側の点は動かない。
+  `guide set` で画像を入れ替えると、同じ大きさなら残り(`kept_landmarks`)、違う大きさなら消える(`removed_landmarks`)。`guide clear` でも消える。
+- 絵の側の点は全フレーム共通。どちらの側も undo・checkpoint・`export` の対象外。絵を描き直して目印が動いたら登録し直す。
+- 距離の書き方: `a:b` は直線距離、`x:a:b` / `y:a:b` は横 / 縦の差(b - a。符号付き)。高さの比には `y:` を使う
+  (直線距離では、2点の横のずれまで長さに入る)。比率は `[名前=]組/組`。
+- `measure` の data(`delta` は 絵 - 見本。点が片側だけのときは、もう片側が null になり `warnings` で知らせる):
+
+```json
+{
+  "distances": [{ "pair": "y:top:chin", "canvas": 40.0, "guide": 25.0, "delta": 15.0, "delta_percent": 60.0 }],
+  "ratios": [{ "name": "eye", "ratio": "eye=y:top:eye/y:top:chin", "canvas": 0.5, "guide": 0.6,
+               "delta": -0.1, "delta_percent": -16.67,
+               "numerator": { "canvas": 20.0, "expected": 24.0, "delta": -4.0 } }]
+}
+```
+
+- 比率は見本の位置・倍率に依らない。`distances` の差は見本を絵と同じ大きさに重ねているときだけ意味を持つ。
+- **直す量は `numerator.delta` を見る**: 分母の長さを今の絵のままにしたとき、分子が何px長いか(負なら短いか)。上の例では目を4px下げる。
+- 印は絵が赤の `+`(補助線は実線)、見本が青の `x`(破線)。拡大後の画像に描くので、反転・切り抜き・縮小・グリッドと併用できる。
+  内蔵フォントに無い文字(日本語など)の名前は `#番号` で示し、応答の `landmarks[].label` と対応する。
+
 ### 部品の流用(stamp / import png)
 
 ```sh
@@ -539,11 +577,11 @@ paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)
 
 - 使用可能なのは変更系のみ: `draw.*` / `fill` / `outline` / `region.*`(`region.define` / `region.undefine` 含む)/
   `layer.*`(`layer.list` を除く)/ `frame.*`(`frame.list` を除く)/ `palette.add` / `palette.remove` /
-  `palette.import` / `palette.mode` / `perspective.set` / `perspective.clear` / `define` / `undefine` / `place` /
+  `palette.import` / `palette.mode` / `perspective.set` / `perspective.clear` / `landmark.add` / `landmark.remove` / `define` / `undefine` / `place` /
   `quantize` / `stamp` / `import.png`。
 - `layer.select` / `frame.select` は batch 内では後続操作の対象を切り替える。batch 全体の1エントリに含まれ、
   undo で batch 前の選択に戻る。
-- `palette.mode` / `perspective.*` / `define` / `undefine` は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
+- `palette.mode` / `perspective.*` / `landmark.*` / `define` / `undefine` は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に元へ戻る。
 - `--create` は新規作成と実行を1回で行う。全操作が成功したときだけファイルを作る(既存ファイルは `--force` が必要で、
   失敗時は既存ファイルも操作ログも変えない)。成功時は `new` と同様に既存ログを `.1` へ退避し、作成直後の状態を
   リプレイ起点(`log.seed`)として記録する。undo 1回で作成直後の空キャンバスに戻る。
@@ -683,6 +721,7 @@ paint layer merge --name effects --into body
   以後の編集・確認(`--region`)を名前参照にすると座標ミスが減る。移動したら再登録を忘れずに。
 - `preview` は整数倍率の nearest neighbor 拡大なのでドットの境界が正確に見える。
 - 座標を正確に読みたいときは `preview --grid`(MCPでは `grid: true`)。ピクセルがグリッド線で区切られ、上端・左端に座標ラベルが付く。
+- 人物などを見本のとおりに描くときは、`guide diff`(重なり)だけでなく `landmark` と `measure` で比率のずれを測る。
 - 見慣れて粗に気づきにくくなったら、`preview --flip`(左右の歪み)、`--grayscale`(明暗の分離)、
   `--blur` / `--downscale`(大きな形の読みやすさ)で見直す。
 - プロジェクトファイルは履歴込みで保存されるため、プロセスをまたいでも undo / checkpoint が使える。

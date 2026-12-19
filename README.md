@@ -82,11 +82,12 @@ paint export --output final.png --scale 8
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / opacity / describe / remove / merge` |
 | draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
-| region | `region copy / move / mirror / recolor / rotate / scale / define / list / undefine` |
+| region | `region copy / move / mirror / recolor / rotate / scale / warp / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
 | define | `define / undefine / definitions / place`(操作列に名前とパラメータを付けて登録し、値を変えて配置する。計算式・条件・再帰) |
 | perspective | `perspective set / info / clear / project / locate`(消失点の登録と、奥行きのある座標⇔画面座標の計算。描画は `draw polygon / line --space`) |
 | guide | `guide set / adjust / info / clear / diff`(参照画像の埋め込み、形と色の差分測定。重ね合わせは `preview --guide`) |
+| landmark | `landmark add / list / remove`, `measure`(絵と参照画像に置いた目印から比率のずれを測る。表示は `preview --landmarks`) |
 | palette | `palette add / remove / list / mode / import / export`, `quantize`(パレット最近傍減色) |
 | 部品 | `stamp`(他の .paint を貼る)、`import png`(PNG をレイヤーとして取り込む) |
 | frame | `frame add / select / list / remove / move / duration`, `sheet export`, `animate export`(APNG / GIF) |
