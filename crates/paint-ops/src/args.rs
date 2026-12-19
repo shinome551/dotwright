@@ -148,6 +148,22 @@ pub struct DrawLineArgs {
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_u32")]
     pub width: u32,
+    /// 始点の太さ(0〜256。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
+    #[arg(long)]
+    #[serde(default)]
+    pub width_start: Option<u32>,
+    /// 終点の太さ(0〜256。省略時は width)。0 で先端が尖る
+    #[arg(long)]
+    #[serde(default)]
+    pub width_end: Option<u32>,
+    /// 始点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub cap_start: Option<CapArg>,
+    /// 終点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub cap_end: Option<CapArg>,
     /// 破線パターン "on,off"(ピクセル単位。例: 2,1)
     #[arg(long)]
     #[serde(default)]
@@ -269,6 +285,22 @@ pub struct DrawCurveArgs {
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_u32")]
     pub width: u32,
+    /// 始点の太さ(0〜256。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
+    #[arg(long)]
+    #[serde(default)]
+    pub width_start: Option<u32>,
+    /// 終点の太さ(0〜256。省略時は width)。0 で先端が尖る
+    #[arg(long)]
+    #[serde(default)]
+    pub width_end: Option<u32>,
+    /// 始点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub cap_start: Option<CapArg>,
+    /// 終点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub cap_end: Option<CapArg>,
     /// 破線パターン "on,off"(ピクセル単位。例: 2,1)
     #[arg(long)]
     #[serde(default)]
@@ -835,6 +867,17 @@ pub enum GradientAxisArg {
 
 fn axis_default() -> GradientAxisArg {
     GradientAxisArg::V
+}
+
+#[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CapArg {
+    /// 角(端点のピクセルまで)
+    Flat,
+    /// 端点を中心とする半円
+    Round,
+    /// 端点から太さの半分だけ外へ伸びる三角形
+    Pointed,
 }
 
 #[derive(Clone, Copy, ValueEnum, Serialize, Deserialize, JsonSchema)]

@@ -308,6 +308,7 @@ impl Stroke {
 /// * 太さ2以上・直線(`pixel_perfect` なし): 帯の多角形を塗る(端点は半ピクセル延長した角)。
 /// * 太さ2以上・曲線(`pixel_perfect`): 細線のピクセル列の各点に、進行方向と垂直な
 ///   幅 w のスパンを打つ。帯の多角形だと偶数幅で曲がり目に1pxの「かぎ」が出るため。
+///   スパンの縦横が切り替わる所に残る穴は `fill_pinholes` で埋める。
 ///
 /// 破線の周期はピクセル単位(ピクセル列の番号、帯の多角形では弧長)。
 pub fn stroke_polyline(
@@ -318,34 +319,23 @@ pub fn stroke_polyline(
     pixel_perfect: bool,
 ) -> Result<Mask> {
     stroke.validate()?;
-    let mut mask = Mask::new(canvas_w, canvas_h);
     if stroke.width == 1 || pixel_perfect {
-        let mut seq: Vec<(i64, i64)> = Vec::new();
-        let mut seg = Vec::new();
-        for w in pts.windows(2) {
-            seg.clear();
-            bresenham(round_pt(w[0]), round_pt(w[1]), &mut seg);
-            for &p in &seg {
-                if seq.last() != Some(&p) {
-                    seq.push(p);
-                }
-            }
-        }
-        if seq.is_empty() {
-            seq.push(round_pt(pts[0]));
-        }
+        let mut seq = pixel_path(pts);
         if pixel_perfect {
             seq = remove_l_corners(seq);
         }
         let w = stroke.width as i64;
+        // キャンバスの端で切れた穴も穴と判定できるよう、太さの分だけ広い面に描いてから切り出す
+        let pad = if w > 2 { w } else { 0 };
+        let mut mask = Mask::new(canvas_w + 2 * pad as u32, canvas_h + 2 * pad as u32);
+        let dash_on = |i: usize| match stroke.dash {
+            Some((on, off)) => (i as u64 % (on as u64 + off as u64)) < on as u64,
+            None => true,
+        };
         // 偶数幅は中心の上/左へ寄せる(帯の多角形と同じ規約)
         let offsets = -(w / 2)..=(w - 1 - w / 2);
         for (i, &(x, y)) in seq.iter().enumerate() {
-            let on = match stroke.dash {
-                Some((on, off)) => (i as u64 % (on as u64 + off as u64)) < on as u64,
-                None => true,
-            };
-            if !on {
+            if !dash_on(i) {
                 continue;
             }
             // 前後2点から局所の進行方向を求め、横寄りなら縦スパン、縦寄りなら横スパン
@@ -354,14 +344,32 @@ pub fn stroke_polyline(
             let horizontal = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
             for d in offsets.clone() {
                 if horizontal {
-                    mask.set(x, y + d);
+                    mask.set(x + pad, y + d + pad);
                 } else {
-                    mask.set(x + d, y);
+                    mask.set(x + d + pad, y + pad);
                 }
             }
         }
-        return Ok(mask);
+        if pad == 0 {
+            return Ok(mask);
+        }
+        let path: Vec<(i64, i64, bool)> = seq
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| (x + pad, y + pad, dash_on(i)))
+            .collect();
+        fill_pinholes(&mut mask, &path, w);
+        let mut out = Mask::new(canvas_w, canvas_h);
+        for y in 0..canvas_h as i64 {
+            for x in 0..canvas_w as i64 {
+                if mask.get(x + pad, y + pad) {
+                    out.set(x, y);
+                }
+            }
+        }
+        return Ok(out);
     }
+    let mut mask = Mask::new(canvas_w, canvas_h);
     let half = stroke.width as f64 / 2.0;
     let pieces: Vec<Vec<Point>> = match stroke.dash {
         None => vec![pts.to_vec()],
@@ -371,6 +379,210 @@ pub fn stroke_polyline(
         thick_path(&mut mask, &piece, half);
     }
     Ok(mask)
+}
+
+/// 折れ線をなぞる Bresenham のピクセル列(連続する重複は除く)。
+fn pixel_path(pts: &[Point]) -> Vec<(i64, i64)> {
+    let mut seq = vec![round_pt(pts[0])];
+    let mut seg = Vec::new();
+    for w in pts.windows(2) {
+        seg.clear();
+        bresenham(round_pt(w[0]), round_pt(w[1]), &mut seg);
+        for &p in &seg {
+            if seq.last() != Some(&p) {
+                seq.push(p);
+            }
+        }
+    }
+    seq
+}
+
+/// 太い曲線の内側に残った穴を埋める。
+/// 対象は、マスクに囲まれた(4連結で外へ出られない)空きのうち、全画素が経路から
+/// 太さの半分以内にあるもの。線が輪を描いて囲んだ領域は経路から離れた画素を含むので残る。
+/// 破線の切れ目(最も近い経路の点が描かれていない)も残す。
+fn fill_pinholes(mask: &mut Mask, path: &[(i64, i64, bool)], width: i64) {
+    let (w, h) = (mask.width as i64, mask.height as i64);
+    let mut seen = mask.bits.clone();
+    let in_stroke = |x: i64, y: i64| {
+        path.iter()
+            .map(|&(px, py, on)| ((px - x).pow(2) + (py - y).pow(2), !on))
+            .min()
+            .is_some_and(|(d2, off)| !off && 4 * d2 <= width * width)
+    };
+    let mut hole = Vec::new();
+    for start in 0..seen.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        hole.clear();
+        hole.push((start as i64 % w, start as i64 / w));
+        let mut enclosed = true;
+        let mut next = 0;
+        while next < hole.len() {
+            let (x, y) = hole[next];
+            next += 1;
+            for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                    enclosed = false;
+                    continue;
+                }
+                let i = idx(mask.width, nx, ny);
+                if !seen[i] {
+                    seen[i] = true;
+                    hole.push((nx, ny));
+                }
+            }
+        }
+        if enclosed && hole.iter().all(|&(x, y)| in_stroke(x, y)) {
+            for &(x, y) in &hole {
+                mask.set(x, y);
+            }
+        }
+    }
+}
+
+/// 先細りの帯の端の形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cap {
+    /// 角(端点のピクセルまで)
+    #[default]
+    Flat,
+    /// 端点を中心とする半円
+    Round,
+    /// 端点から太さの半分だけ伸びる三角形
+    Pointed,
+}
+
+/// 始点から終点へ太さが直線的に変わる帯の描き方。
+#[derive(Debug, Clone, Copy)]
+pub struct Taper {
+    pub start: u32,
+    pub end: u32,
+    pub cap_start: Cap,
+    pub cap_end: Cap,
+}
+
+/// 折れ線に沿って、弧長に比例して太さが変わる帯を塗る。
+/// 各ピクセルを経路上の最寄り点からの距離で判定するので、曲がり目にも穴が空かない。
+/// 1px より細くなる部分は途切れないよう、中心線(太さ1)を必ず描く。
+pub fn taper_polyline(canvas_w: u32, canvas_h: u32, pts: &[Point], taper: Taper) -> Result<Mask> {
+    if taper.start == 0 && taper.end == 0 {
+        return Err(PaintError::invalid_argument(
+            "width-start and width-end must not both be 0",
+        ));
+    }
+    if taper.start.max(taper.end) > 256 {
+        return Err(PaintError::invalid_argument("line width must be <= 256"));
+    }
+    let mut mask = Mask::new(canvas_w, canvas_h);
+    for (x, y) in remove_l_corners(pixel_path(pts)) {
+        mask.set(x, y);
+    }
+
+    // 曲線は 1/4px 間隔まで細分されているので、1px 未満の刻みを間引く(端点は必ず残す)
+    let dist = |a: Point, b: Point| (a.0 - b.0).hypot(a.1 - b.1);
+    let last = pts[pts.len() - 1];
+    let mut path = vec![pts[0]];
+    for &p in &pts[1..] {
+        if dist(path[path.len() - 1], p) >= 1.0 {
+            path.push(p);
+        }
+    }
+    if path[path.len() - 1] != last {
+        if path.len() > 1 && dist(path[path.len() - 1], last) < 1.0 {
+            path.pop();
+        }
+        path.push(last);
+    }
+
+    let mut cum = vec![0.0];
+    for w in path.windows(2) {
+        cum.push(cum[cum.len() - 1] + dist(w[0], w[1]));
+    }
+    let total = cum[cum.len() - 1];
+    let (r0, r1) = (taper.start as f64 / 2.0, taper.end as f64 / 2.0);
+    let radius = |s: f64| {
+        if total > 0.0 {
+            r0 + (r1 - r0) * s / total
+        } else {
+            r0.max(r1)
+        }
+    };
+    let dirs: Vec<Point> = path.windows(2).filter_map(|w| unit(w[0], w[1])).collect();
+
+    for (i, &d) in dirs.iter().enumerate() {
+        let (a, len) = (path[i], cum[i + 1] - cum[i]);
+        cover(&mut mask, &[a, path[i + 1]], r0.max(r1), |p| {
+            let t = (p.0 - a.0) * d.0 + (p.1 - a.1) * d.1;
+            let foot = (a.0 + d.0 * t, a.1 + d.1 * t);
+            (-EPS..=len + EPS).contains(&t)
+                && within((p.0 - foot.0, p.1 - foot.1), radius(cum[i] + t))
+        });
+        // 曲がり目の外側のくさび: 前の区間の終わりより先、次の区間の始まりより手前
+        if let Some(&n) = dirs.get(i + 1) {
+            let (c, r) = (path[i + 1], radius(cum[i + 1]));
+            cover(&mut mask, &[c], r, |p| {
+                let v = (p.0 - c.0, p.1 - c.1);
+                v.0 * d.0 + v.1 * d.1 >= -EPS && v.0 * n.0 + v.1 * n.1 <= EPS && within(v, r)
+            });
+        }
+    }
+    let first_dir = dirs.first().copied().unwrap_or((1.0, 0.0));
+    let last_dir = dirs.last().copied().unwrap_or((1.0, 0.0));
+    let ends = [
+        (
+            path[0],
+            (-first_dir.0, -first_dir.1),
+            radius(0.0),
+            taper.cap_start,
+        ),
+        (last, last_dir, radius(total), taper.cap_end),
+    ];
+    for (c, d, r, cap) in ends {
+        cover(&mut mask, &[c], r + 1.0, |p| {
+            let v = (p.0 - c.0, p.1 - c.1);
+            let t = v.0 * d.0 + v.1 * d.1;
+            let side = (v.0 - d.0 * t, v.1 - d.1 * t);
+            t >= -EPS
+                && match cap {
+                    Cap::Flat => t < 0.5 - EPS && within(side, r),
+                    // 先端がちょうど整数に乗ると1pxだけ突き出るので除く
+                    Cap::Round => t < r - EPS && within(v, r),
+                    Cap::Pointed => t <= r && within(side, r - t),
+                }
+        });
+    }
+    Ok(mask)
+}
+
+const EPS: f64 = 1e-6;
+
+/// 中心からのずれ `v` が半径 `r` の内側か。ちょうど境界上なら上/左側だけ含める
+/// (偶数幅を上/左へ寄せる、ほかの太線と同じ規約)。
+fn within(v: Point, r: f64) -> bool {
+    let d = v.0.hypot(v.1);
+    d < r - EPS || (d <= r + EPS && (v.1 < -EPS || (v.1 <= EPS && v.0 < -EPS)))
+}
+
+/// `around` の外接矩形を `margin` 広げた範囲で、`inside` を満たすピクセルを立てる。
+fn cover(mask: &mut Mask, around: &[Point], margin: f64, inside: impl Fn(Point) -> bool) {
+    let range = |axis: fn(&Point) -> f64, size: u32| {
+        let lo = around.iter().map(axis).fold(f64::INFINITY, f64::min);
+        let hi = around.iter().map(axis).fold(f64::NEG_INFINITY, f64::max);
+        let lo = ((lo - margin).floor() as i64).max(0);
+        let hi = ((hi + margin).ceil() as i64).min(size as i64 - 1);
+        lo..=hi
+    };
+    let xs = range(|p| p.0, mask.width);
+    for y in range(|p| p.1, mask.height) {
+        for x in xs.clone() {
+            if inside((x as f64, y as f64)) {
+                mask.set(x, y);
+            }
+        }
+    }
 }
 
 fn unit(a: Point, b: Point) -> Option<Point> {

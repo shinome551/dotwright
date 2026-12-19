@@ -545,6 +545,169 @@ fn curve_dash_and_width() {
     }
 }
 
+/// 4連結で外へ出られない透明領域のピクセル数。
+fn enclosed_pixels(g: &Grid) -> usize {
+    let (w, h) = (g.w as i32, g.h as i32);
+    let mut outside = HashSet::new();
+    let mut stack: Vec<(i32, i32)> = (0..w)
+        .flat_map(|x| [(x, 0), (x, h - 1)])
+        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+        .collect();
+    while let Some((x, y)) = stack.pop() {
+        if x < 0 || y < 0 || x >= w || y >= h || g.opaque(x as u32, y as u32) {
+            continue;
+        }
+        if outside.insert((x, y)) {
+            stack.extend([(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
+        }
+    }
+    (w * h) as usize - g.count_opaque() - outside.len()
+}
+
+/// 描いてから格子を読む。`args` は "curve" / "line" より後ろの引数。
+fn stroke_grid(dir: &TempDir, size: u32, shape: &str, args: &[&str]) -> Grid {
+    let f = canvas(dir, size, size);
+    let mut all = vec!["draw", shape, "--color", W];
+    all.extend(args);
+    ok(&f, &all);
+    grid(&f)
+}
+
+#[test]
+fn thick_curve_has_no_holes_but_keeps_loops_open() {
+    let dir = TempDir::new().unwrap();
+    // スパンの縦横が切り替わる所に穴が空いていた曲線(#29)
+    for pts in ["20,100 60,10 110,100", "70,20 20,60 120,80 70,130"] {
+        for width in ["13", "14"] {
+            let g = stroke_grid(&dir, 160, "curve", &["--points", pts, "--width", width]);
+            assert_eq!(enclosed_pixels(&g), 0, "{pts} width {width}\n{}", g.dump());
+        }
+    }
+    // 穴の途中でキャンバスが切れても残らない(穴は x=38, y=71〜73。左へ38ずらすと左端に来る)
+    let pts = ["--points", "-18,100 22,10 72,100", "--width", "14"];
+    let g = stroke_grid(&dir, 160, "curve", &pts);
+    for y in 71..=73 {
+        assert!(g.opaque(0, y), "row {y}: {}", g.row(y));
+    }
+    // 線が輪を描いて囲んだ領域は塗らない
+    let pts = ["--points", "20,140 190,-20 -30,-20 140,140", "--width", "6"];
+    let g = stroke_grid(&dir, 160, "curve", &pts);
+    assert!(enclosed_pixels(&g) > 100, "{}", g.dump());
+}
+
+// ---------------------------------------------------------------- 先細り
+
+#[test]
+fn taper_narrows_to_a_connected_point() {
+    let dir = TempDir::new().unwrap();
+    // 直線: 列ごとの太さが単調に減り、先端は1pxで終点まで届く
+    let line = ["--x1", "2", "--y1", "20", "--x2", "37", "--y2", "20"];
+    let mut args = line.to_vec();
+    args.extend(["--width-start", "12", "--width-end", "0"]);
+    let g = stroke_grid(&dir, 40, "line", &args);
+    let column = |g: &Grid, x: u32| (0..g.h).filter(|&y| g.opaque(x, y)).count();
+    let widths: Vec<usize> = (0..40).map(|x| column(&g, x)).collect();
+    assert_eq!(widths[..3], [0, 0, 12], "{}", g.dump());
+    assert_eq!(widths[37..], [1, 0, 0], "{}", g.dump());
+    assert!(widths[2..].windows(2).all(|w| w[0] >= w[1]), "{widths:?}");
+    // 毛束のように曲がっていても、穴も途切れもない(向きを逆にしても同じ)
+    for (start, end) in [("14", "0"), ("0", "14"), ("3", "30")] {
+        for pts in ["20,100 60,10 110,100", "70,20 20,60 120,80 70,130"] {
+            let g = stroke_grid(
+                &dir,
+                160,
+                "curve",
+                &["--points", pts, "--width-start", start, "--width-end", end],
+            );
+            assert_eq!(enclosed_pixels(&g), 0, "{pts} {start}->{end}\n{}", g.dump());
+            assert!(single_8_component(&g), "{pts} {start}->{end}\n{}", g.dump());
+        }
+    }
+    // 片方だけ指定すると、もう片方は --width
+    let mut args = line.to_vec();
+    args.extend(["--width", "8", "--width-end", "2"]);
+    let g = stroke_grid(&dir, 40, "line", &args);
+    assert_eq!((column(&g, 2), column(&g, 37)), (8, 2), "{}", g.dump());
+}
+
+#[test]
+fn stroke_caps() {
+    let dir = TempDir::new().unwrap();
+    let draw = |extra: &[&str]| {
+        let mut args = vec!["--x1", "8", "--y1", "10", "--x2", "14", "--y2", "10"];
+        args.extend(["--width", "5"]);
+        args.extend(extra);
+        stroke_grid(&dir, 24, "line", &args)
+    };
+    let rows = |g: &Grid| (8..=12).map(|y| g.row(y)).collect::<Vec<_>>();
+    // flat は従来の太線と同じ
+    let plain = draw(&[]);
+    assert_eq!(draw(&["--cap-start", "flat"]).px, plain.px);
+    // 始点は角のまま、終点だけ半円 / 三角形になる
+    assert_eq!(
+        rows(&draw(&["--cap-end", "round"])),
+        [
+            "........########........",
+            "........#########.......",
+            "........#########.......",
+            "........#########.......",
+            "........########........",
+        ]
+    );
+    assert_eq!(
+        rows(&draw(&["--cap-end", "pointed"])),
+        [
+            "........#######.........",
+            "........########........",
+            "........#########.......",
+            "........########........",
+            "........#######.........",
+        ]
+    );
+}
+
+#[test]
+fn taper_works_with_mirror_blend_and_batch() {
+    let dir = TempDir::new().unwrap();
+    let args = json!({
+        "points": "10,4 4,14 8,26", "color": "#ff000080", "width_start": 7, "width_end": 0,
+        "cap_start": "round", "blend": true, "mirror_x": true
+    });
+    let f = canvas(&dir, 32, 32);
+    let ops = json!([{"command": "draw.curve", "args": args}]).to_string();
+    let path = dir.path().join("ops.json");
+    std::fs::write(&path, ops).unwrap();
+    ok(&f, &["batch", path.to_str().unwrap()]);
+    let g = grid(&f);
+    assert!(g.count_opaque() > 60, "{}", g.dump());
+    for (x, y) in g.opaque_points() {
+        // 帯の部品どうしが重なっても半透明は1回だけ掛かる
+        assert_eq!(g.at(x, y), rgba("#ff000080"), "({x},{y})");
+        assert!(
+            g.opaque(31 - x, y),
+            "({x},{y}) is not mirrored\n{}",
+            g.dump()
+        );
+    }
+}
+
+#[test]
+fn taper_rejects_bad_arguments() {
+    let dir = TempDir::new().unwrap();
+    let f = canvas(&dir, 16, 16);
+    for extra in [
+        vec!["--width-start", "0", "--width-end", "0"],
+        vec!["--width-end", "257"],
+        vec!["--width-end", "0", "--dash", "2,1"],
+        vec!["--cap-end", "round", "--dash", "2,1"],
+    ] {
+        let mut args = vec!["draw", "curve", "--points", "1,1 8,1 8,8", "--color", W];
+        args.extend(&extra);
+        assert_eq!(err_code(&f, &args), "INVALID_ARGUMENT", "{extra:?}");
+    }
+    assert_eq!(grid(&f).count_opaque(), 0);
+}
+
 // ---------------------------------------------------------------- outline
 
 #[test]

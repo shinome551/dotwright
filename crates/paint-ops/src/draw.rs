@@ -5,14 +5,14 @@
 use paint_core::draw::{self, PaintMode};
 use paint_core::font::{self, Font, TextStyle};
 use paint_core::gradient::{Dither, Gradient, GradientAxis};
-use paint_core::shape::{self, FillRule, Stroke};
+use paint_core::shape::{self, Cap, FillRule, Mask, Point, Stroke, Taper};
 use paint_core::{PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{
-    DitherArg, DrawCurveArgs, DrawEllipseArgs, DrawGradientArgs, DrawLineArgs, DrawPixelArgs,
-    DrawPolygonArgs, DrawRectArgs, DrawTextArgs, FillArgs, FillRuleArg, FontArg, GradientAxisArg,
-    OutlineArgs,
+    CapArg, DitherArg, DrawCurveArgs, DrawEllipseArgs, DrawGradientArgs, DrawLineArgs,
+    DrawPixelArgs, DrawPolygonArgs, DrawRectArgs, DrawTextArgs, FillArgs, FillRuleArg, FontArg,
+    GradientAxisArg, OutlineArgs,
 };
 use crate::mirror::{draw_mirrored, Mirror};
 use crate::perspective::space_points;
@@ -31,6 +31,54 @@ fn stroke(width: u32, dash: Option<&str>) -> Result<Stroke> {
         width,
         dash: dash.map(shape::parse_dash).transpose()?,
     })
+}
+
+/// 太さ・端の形・破線の指定。`line` と `curve` で共通。
+struct StrokeSpec<'a> {
+    width: u32,
+    width_start: Option<u32>,
+    width_end: Option<u32>,
+    cap_start: Option<CapArg>,
+    cap_end: Option<CapArg>,
+    dash: Option<&'a str>,
+}
+
+impl StrokeSpec<'_> {
+    /// 先細りか端の形が指定されていれば、その帯の描き方を返す。
+    fn taper(&self) -> Result<Option<Taper>> {
+        if self.width_start.is_none()
+            && self.width_end.is_none()
+            && self.cap_start.is_none()
+            && self.cap_end.is_none()
+        {
+            return Ok(None);
+        }
+        if self.dash.is_some() {
+            return Err(PaintError::invalid_argument(
+                "dash cannot be combined with width-start / width-end / cap-start / cap-end",
+            ));
+        }
+        let cap = |c: Option<CapArg>| match c {
+            None | Some(CapArg::Flat) => Cap::Flat,
+            Some(CapArg::Round) => Cap::Round,
+            Some(CapArg::Pointed) => Cap::Pointed,
+        };
+        Ok(Some(Taper {
+            start: self.width_start.unwrap_or(self.width),
+            end: self.width_end.unwrap_or(self.width),
+            cap_start: cap(self.cap_start),
+            cap_end: cap(self.cap_end),
+        }))
+    }
+
+    fn mask(&self, w: u32, h: u32, pts: &[Point], pixel_perfect: bool) -> Result<Mask> {
+        match self.taper()? {
+            Some(taper) => shape::taper_polyline(w, h, pts, taper),
+            None => {
+                shape::stroke_polyline(w, h, pts, stroke(self.width, self.dash)?, pixel_perfect)
+            }
+        }
+    }
 }
 
 pub fn pixel(p: &mut Project, a: DrawPixelArgs, warnings: &mut Vec<String>) -> Result<Value> {
@@ -56,6 +104,14 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
     draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let (w, h) = (p.width, p.height);
+        let spec = StrokeSpec {
+            width: a.width,
+            width_start: a.width_start,
+            width_end: a.width_end,
+            cap_start: a.cap_start,
+            cap_end: a.cap_end,
+            dash: a.dash.as_deref(),
+        };
         let (x1, y1, x2, y2) = match (&a.space, a.x1, a.y1, a.x2, a.y2) {
             (None, Some(x1), Some(y1), Some(x2), Some(y2)) => (x1, y1, x2, y2),
             (Some(space), None, None, None, None) => {
@@ -65,8 +121,7 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
                         "space line needs at least 2 points",
                     ));
                 }
-                let stroke = stroke(a.width, a.dash.as_deref())?;
-                let mask = shape::stroke_polyline(w, h, &pts, stroke, false)?;
+                let mask = spec.mask(w, h, &pts, false)?;
                 let changed = mask.paint(p.active_layer_mut(), color, paint_mode(a.blend));
                 return Ok(changed_data(p, changed));
             }
@@ -76,7 +131,7 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
                 ))
             }
         };
-        let changed = if a.width == 1 && a.dash.is_none() {
+        let changed = if a.width == 1 && a.dash.is_none() && spec.taper()?.is_none() {
             draw::draw_line(
                 p.active_layer_mut(),
                 w,
@@ -91,8 +146,7 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
         } else {
             draw::check_coord_range(&[x1, y1, x2, y2])?;
             let pts = [(x1 as f64, y1 as f64), (x2 as f64, y2 as f64)];
-            let mask =
-                shape::stroke_polyline(w, h, &pts, stroke(a.width, a.dash.as_deref())?, false)?;
+            let mask = spec.mask(w, h, &pts, false)?;
             mask.paint(p.active_layer_mut(), color, paint_mode(a.blend))
         };
         Ok(changed_data(p, changed))
@@ -224,7 +278,15 @@ pub fn curve(p: &mut Project, a: DrawCurveArgs, warnings: &mut Vec<String>) -> R
         let ctrl = shape::parse_points(&a.points)?;
         let path = shape::bezier_points(&ctrl)?;
         let (w, h) = (p.width, p.height);
-        let mask = shape::stroke_polyline(w, h, &path, stroke(a.width, a.dash.as_deref())?, true)?;
+        let spec = StrokeSpec {
+            width: a.width,
+            width_start: a.width_start,
+            width_end: a.width_end,
+            cap_start: a.cap_start,
+            cap_end: a.cap_end,
+            dash: a.dash.as_deref(),
+        };
+        let mask = spec.mask(w, h, &path, true)?;
         let changed = mask.paint(p.active_layer_mut(), color, paint_mode(a.blend));
         Ok(changed_data(p, changed))
     })

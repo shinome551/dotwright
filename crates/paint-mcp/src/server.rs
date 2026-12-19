@@ -302,7 +302,9 @@ impl PaintServer {
         self.mutate(|p, w| ops_draw::polygon(p, a, w))
     }
 
-    #[tool(description = "アクティブレイヤーに2次/3次ベジェ曲線を描画する(width / dash 対応)")]
+    #[tool(
+        description = "アクティブレイヤーに2次/3次ベジェ曲線を描画する(width / dash 対応)。width_start / width_end で先細りの帯(毛束・羽根・草・尻尾)、cap_start / cap_end で端の形(flat / round / pointed)を指定できる"
+    )]
     fn draw_curve(
         &self,
         Parameters(a): Parameters<DrawCurveArgs>,
