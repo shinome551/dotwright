@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::args::DrawScatterArgs;
 use crate::pixelmap::{split_rows, SKIP_CHAR};
-use crate::util::{changed_data, resolve_draw_color};
+use crate::util::{changed_data, paint_mode, resolve_draw_color};
 
 /// 1回で散らせる数の上限。
 const MAX_COUNT: usize = 100_000;
@@ -32,26 +32,8 @@ struct Stamp<'a> {
 
 /// 引数をすべて検証してから描くので、エラー時はレイヤーを変えない。
 pub fn scatter(p: &mut Project, a: DrawScatterArgs, warnings: &mut Vec<String>) -> Result<Value> {
-    let mut colors: BTreeMap<char, Vec<Color>> = BTreeMap::new();
-    for (c, spec) in a.legend.entries()? {
-        let list = spec
-            .iter()
-            .flat_map(|s| s.split(COLOR_SEPARATOR))
-            .map(|s| resolve_draw_color(p, s.trim(), warnings))
-            .collect::<Result<_>>()?;
-        colors.insert(*c, list);
-    }
-    // 色の組は文字をまたいで揃える(明るい葉には明るい影、のように)
-    let mut variants = 1;
-    for (c, n) in colors.iter().map(|(c, l)| (c, l.len())).filter(|x| x.1 > 1) {
-        if variants > 1 && variants != n {
-            return Err(PaintError::invalid_argument(format!(
-                "legend entries with several colors must list the same number of colors \
-                 ('{c}' has {n}, another has {variants})"
-            )));
-        }
-        variants = n;
-    }
+    let colors = legend_colors(p, &a, warnings)?;
+    let variants = color_variants(&colors)?;
     let stamps = a
         .stamp
         .iter()
@@ -96,11 +78,7 @@ pub fn scatter(p: &mut Project, a: DrawScatterArgs, warnings: &mut Vec<String>) 
         flip_x: a.flip_x,
         flip_y: a.flip_y,
         rotate: a.rotate,
-        mode: if a.blend {
-            PaintMode::Blend
-        } else {
-            PaintMode::Replace
-        },
+        mode: paint_mode(a.blend),
         width: w,
         height: h,
         allowed: &allowed,
@@ -150,6 +128,40 @@ pub fn scatter(p: &mut Project, a: DrawScatterArgs, warnings: &mut Vec<String>) 
     data["area_pixels"] = json!(area.len());
     data["seed"] = json!(a.seed);
     Ok(data)
+}
+
+/// 凡例の文字ごとの色の候補(null は候補なし)。
+fn legend_colors(
+    p: &Project,
+    a: &DrawScatterArgs,
+    warnings: &mut Vec<String>,
+) -> Result<BTreeMap<char, Vec<Color>>> {
+    let mut colors: BTreeMap<char, Vec<Color>> = BTreeMap::new();
+    for (c, spec) in a.legend.entries()? {
+        let list = spec
+            .iter()
+            .flat_map(|s| s.split(COLOR_SEPARATOR))
+            .map(|s| resolve_draw_color(p, s.trim(), warnings))
+            .collect::<Result<_>>()?;
+        colors.insert(*c, list);
+    }
+    Ok(colors)
+}
+
+/// 色の組の数。候補が複数ある文字どうしで数が違えばエラー。
+fn color_variants(colors: &BTreeMap<char, Vec<Color>>) -> Result<usize> {
+    // 色の組は文字をまたいで揃える(明るい葉には明るい影、のように)
+    let mut variants = 1;
+    for (c, n) in colors.iter().map(|(c, l)| (c, l.len())).filter(|x| x.1 > 1) {
+        if variants > 1 && variants != n {
+            return Err(PaintError::invalid_argument(format!(
+                "legend entries with several colors must list the same number of colors \
+                 ('{c}' has {n}, another has {variants})"
+            )));
+        }
+        variants = n;
+    }
+    Ok(variants)
 }
 
 fn count_changes(before: &[Color], after: &[Color]) -> u64 {

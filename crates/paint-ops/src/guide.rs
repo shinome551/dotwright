@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use paint_core::analyze::BackgroundSpec;
 use paint_core::guide::{self, Guide, Placement};
 use paint_core::render::{self, View};
 use paint_core::{PaintError, Project, Result};
@@ -10,13 +9,10 @@ use serde_json::{json, Value};
 
 use crate::args::{GuideAdjustArgs, GuideCompareArgs, GuideDiffMode, GuideSetArgs};
 use crate::observe::Image;
+use crate::util::background_spec;
 
 pub fn set(p: &mut Project, a: GuideSetArgs) -> Result<Value> {
-    let background = match a.background.as_deref() {
-        None => None,
-        Some("auto") => Some(BackgroundSpec::Auto),
-        Some(spec) => Some(BackgroundSpec::Color(p.resolve_color(spec)?)),
-    };
+    let background = background_spec(p, a.background.as_deref())?;
     let placement = Placement {
         x: a.x,
         y: a.y,

@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use paint_core::oplog::{self, AnalyzeOptions};
-use paint_core::{diff, render, Color, PaintError, Project};
+use paint_core::{diff, render, Color, PaintError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -67,38 +67,20 @@ fn with_cache<T>(
 }
 
 async fn list_projects(State(state): State<SharedState>) -> Json<Value> {
-    let hits = projects::scan(&state.root);
-    let list: Vec<Value> = hits
+    let list: Vec<Value> = projects::scan(&state.root)
         .iter()
         .map(|hit| {
-            let log_path = projects::log_file(&hit.path);
-            let (entry_count, log_mtime) = match std::fs::metadata(&log_path) {
-                Ok(meta) => {
-                    let count = std::fs::read_to_string(&log_path)
-                        .map(|t| t.lines().filter(|l| !l.trim().is_empty()).count())
-                        .unwrap_or(0);
-                    let mtime = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs());
-                    (Some(count), mtime)
-                }
-                Err(_) => (None, None),
-            };
-            let (width, height) = match Project::load(&hit.path) {
-                Ok(p) => (Some(p.width), Some(p.height)),
-                Err(_) => (None, None),
-            };
+            let summary = hit.summary();
+            let log = summary.log.as_ref();
             json!({
                 "id": hit.id,
                 "path": hit.rel,
                 "name": hit.path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                "width": width,
-                "height": height,
-                "has_log": entry_count.is_some(),
-                "entry_count": entry_count,
-                "log_mtime": log_mtime,
+                "width": summary.size.map(|s| s.0),
+                "height": summary.size.map(|s| s.1),
+                "has_log": log.is_some(),
+                "entry_count": log.map(|l| l.entry_count),
+                "log_mtime": log.and_then(|l| l.mtime),
             })
         })
         .collect();
@@ -199,7 +181,7 @@ async fn step_image(
     AxPath((id, n)): AxPath<(String, usize)>,
     Query(q): Query<ScaleQuery>,
 ) -> ApiResult<Response> {
-    let (bytes, ..) = with_cache(&state, &id, |cache| cache.png_at(n, q.scale))?;
+    let bytes = with_cache(&state, &id, |cache| cache.png_at(n, q.scale))?;
     Ok(png_response(bytes))
 }
 
@@ -260,13 +242,8 @@ async fn diff_image_png(
 ) -> ApiResult<Response> {
     let bytes = with_cache(&state, &id, |cache| {
         let (before, after, w, h) = diff_pixels(cache, &q)?;
-        let image = diff::diff_image(&before, &after);
-        let scale = match q.scale {
-            Some(s) => render::validate_scale(w, h, s)?,
-            None => render::default_preview_scale(w, h),
-        };
-        let scaled = render::scale_pixels(&image, w, h, scale);
-        render::encode_png(&scaled, w * scale, h * scale)
+        let (pixels, w, h, _) = diff::scaled_diff_image(&before, &after, w, h, q.scale)?;
+        render::encode_png(&pixels, w, h)
     })?;
     Ok(png_response(bytes))
 }

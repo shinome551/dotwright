@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
 
-use paint_core::draw::{self, PaintMode};
+use paint_core::draw;
 use paint_core::region::Rect;
 use paint_core::{palette, render, Color, PaintError, Project, Result};
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::args::{DrawGridArgs, GetGridArgs};
 use crate::mirror::{draw_mirrored, Mirror};
-use crate::util::{changed_data, optional_rect, resolve_draw_color};
+use crate::util::{changed_data, optional_rect, paint_mode, resolve_draw_color};
 
 /// 凡例に無いときに「描かない(下地を残す)」として扱う文字。
 pub const SKIP_CHAR: char = ' ';
@@ -167,11 +167,7 @@ fn draw_grid_body(p: &mut Project, a: &DrawGridArgs, warnings: &mut Vec<String>)
             }
         }
     }
-    let mode = if a.blend {
-        PaintMode::Blend
-    } else {
-        PaintMode::Replace
-    };
+    let mode = paint_mode(a.blend);
     let (w, h) = (p.width, p.height);
     let layer = p.active_layer_mut();
     let mut changed = 0u64;
@@ -192,8 +188,8 @@ fn draw_grid_body(p: &mut Project, a: &DrawGridArgs, warnings: &mut Vec<String>)
     Ok(data)
 }
 
-/// 領域(省略時はキャンバス全体)を文字グリッドと凡例で返す。
-pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
+/// 書き出す矩形(省略時はキャンバス全体)。キャンバスに収まり、セル数の上限以内であること。
+fn grid_rect(p: &Project, a: &GetGridArgs) -> Result<Rect> {
     let explicit = optional_rect(a.x, a.y, a.width, a.height)?;
     let rect = match (&a.region, explicit) {
         (Some(_), Some(_)) => {
@@ -227,37 +223,31 @@ pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
             rect.width, rect.height
         )));
     }
-    let (target, pixels) = match &a.layer {
-        Some(name) => (name.clone(), p.layer_by_name(name)?.pixels.clone()),
-        None => ("composite".to_string(), render::composite(p)),
-    };
-    let pixels = render::crop_pixels(&pixels, p.width, rect);
+    Ok(rect)
+}
 
-    // 出現数の多い順に文字を割り当てる(同数は色値順で決定的)
-    let mut counts: HashMap<Color, u64> = HashMap::new();
-    for c in &pixels {
-        let key = if c.is_transparent() {
-            Color::TRANSPARENT
-        } else {
-            *c
-        };
-        *counts.entry(key).or_insert(0) += 1;
+/// 凡例の上で同じ文字にまとめる色。透明は RGB 値によらず1つとみなす。
+fn legend_key(color: Color) -> Color {
+    if color.is_transparent() {
+        Color::TRANSPARENT
+    } else {
+        color
     }
-    let mut order: Vec<(Color, u64)> = counts.into_iter().collect();
-    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+}
 
+/// 色ごとの文字。`order` は (色, 画素数) を割り当てる順に並べたもの。
+fn assign_chars(
+    p: &Project,
+    legend: Option<&Legend>,
+    order: &[(Color, u64)],
+) -> Result<HashMap<Color, char>> {
     let mut char_of: HashMap<Color, char> = HashMap::new();
     let mut used: Vec<char> = Vec::new();
     // 呼び出し側の凡例にある色はその文字を使う
-    if let Some(legend) = &a.legend {
+    if let Some(legend) = legend {
         for (ch, spec) in legend.entries()? {
             let Some(spec) = spec else { continue };
-            let color = p.resolve_color(spec)?;
-            let key = if color.is_transparent() {
-                Color::TRANSPARENT
-            } else {
-                color
-            };
+            let key = legend_key(p.resolve_color(spec)?);
             if order.iter().any(|(c, _)| *c == key) && !char_of.contains_key(&key) {
                 char_of.insert(key, *ch);
                 used.push(*ch);
@@ -270,7 +260,7 @@ pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
     }
     used.push(SKIP_CHAR);
     let mut pool = AUTO_CHARS.chars();
-    for (color, _) in &order {
+    for (color, _) in order {
         if char_of.contains_key(color) {
             continue;
         }
@@ -290,22 +280,32 @@ pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
         char_of.insert(*color, ch);
         used.push(ch);
     }
+    Ok(char_of)
+}
+
+/// 領域(省略時はキャンバス全体)を文字グリッドと凡例で返す。
+pub fn get_grid(p: &Project, a: GetGridArgs) -> Result<Value> {
+    let rect = grid_rect(p, &a)?;
+    let (target, pixels) = match &a.layer {
+        Some(name) => (name.clone(), p.layer_by_name(name)?.pixels.clone()),
+        None => ("composite".to_string(), render::composite(p)),
+    };
+    let pixels = render::crop_pixels(&pixels, p.width, rect);
+
+    // 出現数の多い順に文字を割り当てる(同数は色値順で決定的)
+    let mut counts: HashMap<Color, u64> = HashMap::new();
+    for c in &pixels {
+        *counts.entry(legend_key(*c)).or_insert(0) += 1;
+    }
+    let mut order: Vec<(Color, u64)> = counts.into_iter().collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+
+    let char_of = assign_chars(p, a.legend.as_ref(), &order)?;
 
     let w = rect.width as usize;
     let rows: Vec<String> = pixels
         .chunks(w)
-        .map(|row| {
-            row.iter()
-                .map(|c| {
-                    let key = if c.is_transparent() {
-                        Color::TRANSPARENT
-                    } else {
-                        *c
-                    };
-                    char_of[&key]
-                })
-                .collect()
-        })
+        .map(|row| row.iter().map(|c| char_of[&legend_key(*c)]).collect())
         .collect();
     let mut legend = Map::new();
     let mut colors = Vec::new();

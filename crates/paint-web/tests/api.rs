@@ -23,7 +23,11 @@ impl Sim {
     fn create(dir: &Path, width: u32, height: u32) -> Sim {
         let file = dir.join("canvas.paint");
         let mut entry = LogEntry::new("cli", "new", json!({"width": width, "height": height}));
-        let (project, data) = paint_ops::project::create(&file, serde_json::from_value(json!({"width": width, "height": height})).unwrap()).unwrap();
+        let (project, data) = paint_ops::project::create(
+            &file,
+            serde_json::from_value(json!({"width": width, "height": height})).unwrap(),
+        )
+        .unwrap();
         entry.note_success(&data);
         oplog::append_best_effort(&file, &entry);
         Sim { file, project }
@@ -60,8 +64,7 @@ impl Sim {
                 args: a.as_object().cloned().unwrap_or_default(),
             })
             .collect();
-        let data =
-            paint_ops::batch::run(&mut self.project, &self.file, specs, &batch_id).unwrap();
+        let data = paint_ops::batch::run(&mut self.project, &self.file, specs, &batch_id).unwrap();
         self.project.record_history(before);
         self.project.save(&self.file).unwrap();
         let mut entry = LogEntry::new("cli", "batch", json!({"script": "test.json"}));
@@ -111,7 +114,12 @@ async fn get(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
 
 async fn get_json(app: &axum::Router, uri: &str) -> Value {
     let (status, body) = get(app, uri).await;
-    assert_eq!(status, StatusCode::OK, "GET {uri}: {}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "GET {uri}: {}",
+        String::from_utf8_lossy(&body)
+    );
     serde_json::from_slice(&body).unwrap()
 }
 
@@ -155,7 +163,11 @@ async fn api_end_to_end() {
     assert_eq!(steps[8]["kind"], "batch-parent");
 
     // ステップ画像(等倍)
-    let (status, body) = get(&app, &format!("/api/projects/{id}/steps/{last}/image.png?scale=1")).await;
+    let (status, body) = get(
+        &app,
+        &format!("/api/projects/{id}/steps/{last}/image.png?scale=1"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(decode_png(&body), (8, 8));
 
@@ -216,7 +228,10 @@ fn replay_matches_saved_project() {
         sim.no_history("define", def, |p| {
             paint_ops::definition::define(p, args).unwrap();
         });
-        sim.mutate("place", json!({"name": "dot", "x": 6, "y": 0, "params": {"c": "#111111"}}));
+        sim.mutate(
+            "place",
+            json!({"name": "dot", "x": 6, "y": 0, "params": {"c": "#111111"}}),
+        );
     }
     // ガイドはログに残らないが、ガイド側のランドマークを含む batch も再生を止めない
     let reference = dir.path().join("ref.png");
@@ -224,7 +239,10 @@ fn replay_matches_saved_project() {
     let args = serde_json::from_value(json!({"input": reference})).unwrap();
     paint_ops::guide::set(&mut sim.project, args).unwrap();
     sim.batch(vec![
-        ("landmark.add", json!({"name": "top", "x": 1, "y": 1, "on": "guide"})),
+        (
+            "landmark.add",
+            json!({"name": "top", "x": 1, "y": 1, "on": "guide"}),
+        ),
         ("draw.pixel", json!({"x": 3, "y": 3, "color": "#778899"})),
     ]);
     let last = last + 11;

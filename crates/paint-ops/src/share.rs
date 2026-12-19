@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use paint_core::analyze::{self, BackgroundMatch, BackgroundSpec};
+use paint_core::analyze::{self, BackgroundInfo, BackgroundMatch};
 use paint_core::canvas::Layer;
 use paint_core::draw::{check_coord_range, PaintMode};
 use paint_core::resample::{self, Resample};
@@ -11,7 +11,9 @@ use paint_core::{interchange, render, Color, PaintError, PaletteMode, Project, R
 use serde_json::{json, Value};
 
 use crate::args::{ImportPngArgs, PaletteExportArgs, PaletteImportArgs, ResampleArg, StampArgs};
-use crate::util::{changed_data, check_tolerance};
+use crate::util::{
+    background_spec, changed_data, check_tolerance, paint_mode, push_palette_warnings,
+};
 
 pub fn palette_import(p: &mut Project, a: PaletteImportArgs) -> Result<Value> {
     let entries = interchange::read_palette_file(Path::new(&a.from))?;
@@ -43,16 +45,7 @@ fn check_colors(p: &Project, pixels: &[Color], warnings: &mut Vec<String>) -> Re
             outside.push(w);
         }
     }
-    if let Some(first) = outside.first() {
-        warnings.push(if outside.len() == 1 {
-            first.clone()
-        } else {
-            format!(
-                "{} colors are not in the palette (e.g. {first})",
-                outside.len()
-            )
-        });
-    }
+    push_palette_warnings(&outside, warnings);
     Ok(())
 }
 
@@ -124,11 +117,7 @@ pub fn stamp(p: &mut Project, a: StampArgs, warnings: &mut Vec<String>) -> Resul
     };
     check_colors(p, &pixels, warnings)?;
     let (w, h) = (p.width, p.height);
-    let mode = if a.blend {
-        PaintMode::Blend
-    } else {
-        PaintMode::Replace
-    };
+    let mode = paint_mode(a.blend);
     let (changed, _) = paste(
         p.active_layer_mut(),
         w,
@@ -150,6 +139,70 @@ pub fn stamp(p: &mut Project, a: StampArgs, warnings: &mut Vec<String>) -> Resul
 /// 取り込む倍率の上限。
 const MAX_IMPORT_SCALE: f64 = 1000.0;
 
+/// `--background` の指定があれば、その色を透明にする。
+fn clear_import_background(
+    p: &Project,
+    a: &ImportPngArgs,
+    pixels: &mut [Color],
+    w: u32,
+    h: u32,
+) -> Result<Option<BackgroundInfo>> {
+    let Some(spec) = background_spec(p, a.background.as_deref())? else {
+        return Ok(None);
+    };
+    let matching = BackgroundMatch {
+        tolerance: check_tolerance(a.background_tolerance.unwrap_or(0.0))?,
+        everywhere: a.background_all,
+    };
+    analyze::clear_background(pixels, w, h, spec, matching).map(Some)
+}
+
+/// 取り込む倍率。`--fit` はキャンバスに収まるまで縮小だけを行う。
+fn import_scale(a: &ImportPngArgs, source: (u32, u32), canvas: (u32, u32)) -> Result<f64> {
+    Ok(match a.scale {
+        Some(s) if s.is_finite() && s > 0.0 && s <= MAX_IMPORT_SCALE => s,
+        Some(s) => {
+            return Err(PaintError::invalid_argument(format!(
+                "scale must be greater than 0 and at most {MAX_IMPORT_SCALE}, got {s}"
+            )))
+        }
+        None if a.fit => (canvas.0 as f64 / source.0 as f64)
+            .min(canvas.1 as f64 / source.1 as f64)
+            .min(1.0),
+        None => 1.0,
+    })
+}
+
+/// 取り込む画素をパレットに合わせる: `--quantize` なら減色し、それ以外はパレット制約を検査する。
+fn fit_to_palette(
+    p: &Project,
+    a: &ImportPngArgs,
+    pixels: Vec<Color>,
+    w: u32,
+    h: u32,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Color>> {
+    if a.quantize {
+        let mut tmp = Layer::new(0, "import", w, h);
+        tmp.pixels = pixels;
+        let palette = p.palette.clone();
+        paint_core::palette::quantize(&mut tmp, w, h, &palette, None)?;
+        return Ok(tmp.pixels);
+    }
+    if p.palette_mode == PaletteMode::Locked {
+        // 減色なしの取り込みは locked で大量のパレット外色を持ち込むため、明示を求める
+        check_colors(p, &pixels, warnings).map_err(|e| match e {
+            PaintError::PaletteViolation { color } => PaintError::PaletteViolation {
+                color: format!("{color} (use --quantize to map the image to the palette)"),
+            },
+            e => e,
+        })?;
+    } else {
+        check_colors(p, &pixels, warnings)?;
+    }
+    Ok(pixels)
+}
+
 /// PNG を新規レイヤーとして取り込む(最上層に追加してアクティブにする)。
 /// 背景の透明化 → 拡大縮小 → 減色の順に行う(背景色が線の縁に混ざらないように)。
 pub fn import_png(p: &mut Project, a: ImportPngArgs, warnings: &mut Vec<String>) -> Result<Value> {
@@ -169,39 +222,8 @@ pub fn import_png(p: &mut Project, a: ImportPngArgs, warnings: &mut Vec<String>)
     }
     let (source_w, source_h, mut pixels) = interchange::read_png(Path::new(&a.input))?;
     let (w, h) = (p.width, p.height);
-    let background = match a.background.as_deref() {
-        None => None,
-        Some(spec) => {
-            let spec = match spec {
-                "auto" => BackgroundSpec::Auto,
-                color => BackgroundSpec::Color(p.resolve_color(color)?),
-            };
-            let matching = BackgroundMatch {
-                tolerance: check_tolerance(a.background_tolerance.unwrap_or(0.0))?,
-                everywhere: a.background_all,
-            };
-            Some(analyze::clear_background(
-                &mut pixels,
-                source_w,
-                source_h,
-                spec,
-                matching,
-            )?)
-        }
-    };
-
-    let scale = match a.scale {
-        Some(s) if s.is_finite() && s > 0.0 && s <= MAX_IMPORT_SCALE => s,
-        Some(s) => {
-            return Err(PaintError::invalid_argument(format!(
-                "scale must be greater than 0 and at most {MAX_IMPORT_SCALE}, got {s}"
-            )))
-        }
-        None if a.fit => (w as f64 / source_w as f64)
-            .min(h as f64 / source_h as f64)
-            .min(1.0),
-        None => 1.0,
-    };
+    let background = clear_import_background(p, &a, &mut pixels, source_w, source_h)?;
+    let scale = import_scale(&a, (source_w, source_h), (w, h))?;
     let scaled = |size: u32| ((size as f64 * scale).round() as u32).max(1);
     let (placed_w, placed_h) = (scaled(source_w), scaled(source_h));
     let origin = |given: Option<i64>, canvas: u32, size: u32| {
@@ -231,23 +253,7 @@ pub fn import_png(p: &mut Project, a: ImportPngArgs, warnings: &mut Vec<String>)
         );
         (w, h, 0, 0)
     };
-    if a.quantize {
-        let mut tmp = Layer::new(0, "import", iw, ih);
-        tmp.pixels = pixels;
-        let palette = p.palette.clone();
-        paint_core::palette::quantize(&mut tmp, iw, ih, &palette, None)?;
-        pixels = tmp.pixels;
-    } else if p.palette_mode == PaletteMode::Locked {
-        // 減色なしの取り込みは locked で大量のパレット外色を持ち込むため、明示を求める
-        check_colors(p, &pixels, warnings).map_err(|e| match e {
-            PaintError::PaletteViolation { color } => PaintError::PaletteViolation {
-                color: format!("{color} (use --quantize to map the image to the palette)"),
-            },
-            e => e,
-        })?;
-    } else {
-        check_colors(p, &pixels, warnings)?;
-    }
+    let pixels = fit_to_palette(p, &a, pixels, iw, ih, warnings)?;
     p.add_layer(&a.layer, None)?;
     let (changed, _) = paste(
         p.active_layer_mut(),

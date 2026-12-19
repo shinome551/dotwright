@@ -6,6 +6,7 @@ use crate::color::Color;
 use crate::error::{PaintError, Result};
 use crate::palette::PaletteEntry;
 use crate::project::Project;
+use crate::render;
 
 fn read_text(path: &Path) -> Result<String> {
     match std::fs::read_to_string(path) {
@@ -160,11 +161,7 @@ pub fn write_palette_file(path: &Path, entries: &[PaletteEntry]) -> Result<()> {
             )))
         }
     };
-    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, text)?;
-    Ok(())
+    render::write_file(path, text.as_bytes())
 }
 
 /// パレットを取り込む。同名は色を更新、未登録は末尾へ追加。`replace` なら既存を捨てる。

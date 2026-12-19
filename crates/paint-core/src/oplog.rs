@@ -20,12 +20,18 @@ use crate::project::{pixel_codec, Project};
 /// シードエントリのコマンド名。リプレイの起点となる全状態スナップショットを持つ。
 pub const SEED_COMMAND: &str = "log.seed";
 
+/// `LogEntry::source` の値: 呼び出し経路。
+pub const SOURCE_CLI: &str = "cli";
+pub const SOURCE_MCP: &str = "mcp";
+/// batch スクリプト内の個別操作。
+pub const SOURCE_BATCH: &str = "batch";
+
 /// 操作1件分のログエントリ。JSONLの1行に対応する。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {
     /// RFC3339 UTC(ミリ秒精度)
     pub ts: String,
-    /// 呼び出し経路: "cli" / "mcp" / "batch"(batchスクリプト内の個別操作)
+    /// 呼び出し経路(`SOURCE_CLI` / `SOURCE_MCP` / `SOURCE_BATCH`)
     pub source: String,
     /// CLI形式のコマンド名(例: draw.pixel)。MCPツール名もこの形式へ正規化する。
     pub command: String,

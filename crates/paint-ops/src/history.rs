@@ -1,9 +1,29 @@
 //! 履歴操作(undo / redo / checkpoint)。
-//! いずれも履歴スタック自身を操作するため、フロントエンドは
-//! これらをundo履歴に乗せないラッパーの中で呼ぶこと。
+//! `recorded` 以外は履歴スタック自身を操作するため、フロントエンドは
+//! それらを `recorded` を通さずに(undo履歴に乗せずに)呼ぶこと。
 
 use paint_core::{Project, Result};
 use serde_json::{json, Value};
+
+/// 変更系操作 `f` を実行し、前後の差分を1エントリとして undo 履歴に積む。
+/// 応答には `undo_depth` と、あれば `warnings` を足す。
+/// 失敗時はプロジェクトが途中の状態で残りうるので、呼び出し側で破棄すること。
+pub fn recorded<F>(p: &mut Project, f: F) -> Result<Value>
+where
+    F: FnOnce(&mut Project, &mut Vec<String>) -> Result<Value>,
+{
+    let before = p.take_snapshot();
+    let mut warnings = Vec::new();
+    let mut data = f(p, &mut warnings)?;
+    p.record_history(before);
+    if let Value::Object(map) = &mut data {
+        map.insert("undo_depth".into(), json!(p.history.undo.len()));
+        if !warnings.is_empty() {
+            map.insert("warnings".into(), json!(warnings));
+        }
+    }
+    Ok(data)
+}
 
 pub fn undo_redo(p: &mut Project, steps: usize, is_undo: bool) -> Result<Value> {
     let applied = if is_undo {

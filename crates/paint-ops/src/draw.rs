@@ -2,12 +2,12 @@
 //!
 //! outline 以外は `--mirror-x` / `--mirror-y` で対称描画できる(mirror.rs)。
 
-use paint_core::draw::{self, PaintMode};
+use paint_core::draw;
 use paint_core::font::{self, Font, TextStyle};
 use paint_core::gradient::{Dither, Gradient, GradientAxis};
 use paint_core::region::Rect;
 use paint_core::shape::{self, Cap, FillRule, Mask, Point, Stroke, Taper};
-use paint_core::{PaintError, Project, Result};
+use paint_core::{Color, Layer, PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{
@@ -17,15 +17,9 @@ use crate::args::{
 };
 use crate::mirror::{draw_mirrored, Mirror};
 use crate::perspective::space_points;
-use crate::util::{changed_data, check_tolerance, resolve_draw_color};
-
-fn paint_mode(blend: bool) -> PaintMode {
-    if blend {
-        PaintMode::Blend
-    } else {
-        PaintMode::Replace
-    }
-}
+use crate::util::{
+    changed_data, check_tolerance, paint_mode, push_palette_warnings, resolve_draw_color,
+};
 
 fn stroke(width: u32, dash: Option<&str>) -> Result<Stroke> {
     Ok(Stroke {
@@ -296,6 +290,98 @@ pub fn curve(p: &mut Project, a: DrawCurveArgs, warnings: &mut Vec<String>) -> R
 /// 塗りを外側へ広げる幅の上限。
 const MAX_GROW: u32 = 64;
 
+/// flood fill で塗ってよい範囲。
+struct FillBounds<'a> {
+    width: u32,
+    height: u32,
+    limit: Rect,
+    /// 不透明な画素を壁とみなすレイヤー
+    walls: Vec<&'a Layer>,
+}
+
+impl FillBounds<'_> {
+    /// 画素の番号に対応する座標。
+    fn position(&self, i: usize) -> (i64, i64) {
+        let w = self.width as i64;
+        (i as i64 % w, i as i64 / w)
+    }
+
+    fn index(&self, x: i64, y: i64) -> usize {
+        (y * self.width as i64 + x) as usize
+    }
+
+    /// `limit` の右下の画素。
+    fn last(&self) -> (i64, i64) {
+        (
+            self.limit.x + self.limit.width as i64 - 1,
+            self.limit.y + self.limit.height as i64 - 1,
+        )
+    }
+
+    fn in_limit(&self, (x, y): (i64, i64)) -> bool {
+        let (x1, y1) = self.last();
+        x >= self.limit.x && y >= self.limit.y && x <= x1 && y <= y1
+    }
+
+    fn is_wall(&self, i: usize) -> bool {
+        self.walls.iter().any(|l| !l.pixels[i].is_transparent())
+    }
+
+    /// 開始点にできない理由。できるなら None。座標はキャンバス内であること。
+    fn blocked(&self, x: i64, y: i64) -> Option<&'static str> {
+        if !self.in_limit((x, y)) {
+            Some("outside the region")
+        } else if self.is_wall(self.index(x, y)) {
+            Some("on the boundary layer")
+        } else {
+            None
+        }
+    }
+
+    /// 開始点と同じ色(許容差以内)でつながる範囲。
+    fn flood(&self, pixels: &[Color], x: i64, y: i64, tolerance: f64) -> Result<Vec<bool>> {
+        let target = pixels[self.index(x, y)];
+        draw::flood_region(self.width, self.height, x, y, |i| {
+            let same = if tolerance == 0.0 {
+                pixels[i] == target
+            } else {
+                pixels[i].distance(target) <= tolerance
+            };
+            same && self.in_limit(self.position(i)) && !self.is_wall(i)
+        })
+    }
+
+    /// 漏れの手がかり: 範囲の画素数・外接矩形の応答データと、塗れる範囲の端に触れた辺。
+    fn describe(&self, region: &[bool]) -> (Value, Vec<&'static str>) {
+        let mut count = 0u64;
+        let (mut min, mut max) = ((i64::MAX, i64::MAX), (0, 0));
+        for (x, y) in (0..region.len())
+            .filter(|&i| region[i])
+            .map(|i| self.position(i))
+        {
+            count += 1;
+            min = (min.0.min(x), min.1.min(y));
+            max = (max.0.max(x), max.1.max(y));
+        }
+        let (x1, y1) = self.last();
+        let edges: Vec<&str> = [
+            ("left", min.0 == self.limit.x),
+            ("top", min.1 == self.limit.y),
+            ("right", max.0 == x1),
+            ("bottom", max.1 == y1),
+        ]
+        .into_iter()
+        .filter_map(|(name, touched)| touched.then_some(name))
+        .collect();
+        let filled = json!({
+            "pixels": count,
+            "bbox": { "x": min.0, "y": min.1, "width": max.0 - min.0 + 1, "height": max.1 - min.1 + 1 },
+            "touches_edge": edges,
+        });
+        (filled, edges)
+    }
+}
+
 /// flood fill。塗る範囲がレイヤーの内容で決まるため、対称描画は鏡像の開始点からも
 /// 範囲を求める(鏡像の開始点がキャンバス外・範囲外・壁の上ならその分は塗らない)。
 /// 範囲はすべて描く前の状態で決め、まとめて1回で塗る。
@@ -310,31 +396,19 @@ pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<
     }
     let (w, h) = (p.width, p.height);
     draw::check_point(w, h, a.x, a.y)?;
-    let limit = p
-        .resolve_region(a.region.as_deref())?
-        .unwrap_or(Rect::new(0, 0, w, h));
-    let (x1, y1) = (
-        limit.x + limit.width as i64 - 1,
-        limit.y + limit.height as i64 - 1,
-    );
-    let position = |i: usize| (i as i64 % w as i64, i as i64 / w as i64);
-    let in_limit = |x: i64, y: i64| x >= limit.x && y >= limit.y && x <= x1 && y <= y1;
-    let walls = a
-        .boundary_layer
-        .iter()
-        .map(|name| Ok(&p.layers[p.layer_index_by_name(name)?]))
-        .collect::<Result<Vec<_>>>()?;
-    let is_wall = |i: usize| walls.iter().any(|l| !l.pixels[i].is_transparent());
-    let blocked = |x: i64, y: i64| {
-        if !in_limit(x, y) {
-            Some("outside the region")
-        } else if is_wall((y * w as i64 + x) as usize) {
-            Some("on the boundary layer")
-        } else {
-            None
-        }
+    let bounds = FillBounds {
+        width: w,
+        height: h,
+        limit: p
+            .resolve_region(a.region.as_deref())?
+            .unwrap_or(Rect::new(0, 0, w, h)),
+        walls: a
+            .boundary_layer
+            .iter()
+            .map(|name| p.layer_by_name(name))
+            .collect::<Result<_>>()?,
     };
-    if let Some(reason) = blocked(a.x, a.y) {
+    if let Some(reason) = bounds.blocked(a.x, a.y) {
         return Err(PaintError::invalid_argument(format!(
             "fill start point ({}, {}) is {reason}",
             a.x, a.y
@@ -342,56 +416,25 @@ pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<
     }
 
     let pixels = &p.active_layer_ref().pixels;
-    let flood = |x: i64, y: i64| {
-        let target = pixels[(y * w as i64 + x) as usize];
-        draw::flood_region(w, h, x, y, |i| {
-            let (px, py) = position(i);
-            let same = if tolerance == 0.0 {
-                pixels[i] == target
-            } else {
-                pixels[i].distance(target) <= tolerance
-            };
-            same && in_limit(px, py) && !is_wall(i)
-        })
-    };
-    let mut region = flood(a.x, a.y)?;
+    let mut region = bounds.flood(pixels, a.x, a.y, tolerance)?;
     let mut skipped = Vec::new();
-    if let Some(m) = mirror {
-        for (mx, my) in m.images(a.x, a.y) {
-            if draw::check_point(w, h, mx, my).is_err() || blocked(mx, my).is_some() {
-                skipped.push(json!([mx, my]));
-                continue;
-            }
-            for (r, f) in region.iter_mut().zip(flood(mx, my)?) {
-                *r |= f;
-            }
+    for (mx, my) in mirror.map_or(Vec::new(), |m| m.images(a.x, a.y)) {
+        if draw::check_point(w, h, mx, my).is_err() || bounds.blocked(mx, my).is_some() {
+            skipped.push(json!([mx, my]));
+            continue;
+        }
+        for (r, f) in region
+            .iter_mut()
+            .zip(bounds.flood(pixels, mx, my, tolerance)?)
+        {
+            *r |= f;
         }
     }
 
-    // 漏れの手がかり: 広げる前の範囲の外接矩形と、塗れる範囲の端に触れた辺
-    let mut count = 0u64;
-    let (mut min, mut max) = ((i64::MAX, i64::MAX), (0, 0));
-    for (x, y) in (0..region.len()).filter(|&i| region[i]).map(position) {
-        count += 1;
-        min = (min.0.min(x), min.1.min(y));
-        max = (max.0.max(x), max.1.max(y));
-    }
-    let edges: Vec<&str> = [
-        ("left", min.0 == limit.x),
-        ("top", min.1 == limit.y),
-        ("right", max.0 == x1),
-        ("bottom", max.1 == y1),
-    ]
-    .into_iter()
-    .filter_map(|(name, touched)| touched.then_some(name))
-    .collect();
-    let filled = json!({
-        "pixels": count,
-        "bbox": { "x": min.0, "y": min.1, "width": max.0 - min.0 + 1, "height": max.1 - min.1 + 1 },
-        "touches_edge": edges,
-    });
+    // 応答には広げる前の範囲を載せる
+    let (filled, edges) = bounds.describe(&region);
     // 囲まれた領域を塗る意図が明らかなときだけ警告する(背景を塗る普通の fill は端に触れて当然)
-    if !edges.is_empty() && (!walls.is_empty() || a.region.is_some()) {
+    if !edges.is_empty() && (!bounds.walls.is_empty() || a.region.is_some()) {
         let what = if a.region.is_some() {
             "region"
         } else {
@@ -412,8 +455,7 @@ pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<
     }
 
     draw::grow_region(&mut region, w, h, a.grow, |i| {
-        let (x, y) = position(i);
-        in_limit(x, y) && (walls.is_empty() || is_wall(i))
+        bounds.in_limit(bounds.position(i)) && (bounds.walls.is_empty() || bounds.is_wall(i))
     });
     let mut changed = 0;
     let layer = p.active_layer_mut();
@@ -526,16 +568,7 @@ fn gradient_body(
             outside.push(w);
         }
     }
-    if let Some(first) = outside.first() {
-        warnings.push(if outside.len() == 1 {
-            first.clone()
-        } else {
-            format!(
-                "{} colors are not in the palette (e.g. {first})",
-                outside.len()
-            )
-        });
-    }
+    push_palette_warnings(&outside, warnings);
     let (w, h) = (p.width, p.height);
     let changed = g.paint(p.active_layer_mut(), w, h)?;
     Ok(changed_data(p, changed))

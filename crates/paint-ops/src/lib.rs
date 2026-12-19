@@ -1,7 +1,7 @@
 //! CLIとMCPが共有するコマンド実装層。
 //!
 //! 引数定義(clap + serde + schemars)と操作関数・JSON応答構築を単一定義に集約する。
-//! フロントエンド(paint-cli / paint-mcp)が担うのはロード/保存・履歴の積み方・
+//! フロントエンド(paint-cli / paint-mcp)が担うのはロード/保存・履歴に乗せるかの選択・
 //! 出力形式(stdout JSON / MCPツール応答)・操作ログの記録タイミングだけ。
 
 pub mod args;

@@ -100,44 +100,16 @@ impl PaintServer {
     }
 
     /// 変更系ツール: 操作前スナップショットとの差分をundoへ積み、成功時のみ保存する。
-    /// 失敗時(保存失敗含む)はメモリを破棄してディスクの最終保存状態へ戻す。
     fn mutate<F>(&self, f: F) -> Result<CallToolResult, ErrorData>
     where
         F: FnOnce(&mut Project, &mut Vec<String>) -> paint_core::Result<Value>,
     {
-        let mut guard = self.lock();
-        let project = match self.ensure(&mut guard) {
-            Ok(p) => p,
-            Err(e) => return Ok(err(e)),
-        };
-        // 既存 .paint がログを持たない場合、操作前の状態をリプレイ起点として記録する
-        oplog::ensure_seed_best_effort(&self.file, "mcp", project);
-        let before = project.take_snapshot();
-        let mut warnings = Vec::new();
-        let result = f(project, &mut warnings).and_then(|data| {
-            project.record_history(before);
-            project.save(&self.file)?;
-            Ok(data)
-        });
-        match result {
-            Ok(mut data) => {
-                if let Value::Object(map) = &mut data {
-                    map.insert("undo_depth".into(), json!(project.history.undo.len()));
-                    if !warnings.is_empty() {
-                        map.insert("warnings".into(), json!(warnings));
-                    }
-                }
-                Ok(ok(data))
-            }
-            Err(e) => {
-                *guard = None;
-                Ok(err(e))
-            }
-        }
+        self.mutate_no_history(|p| history::recorded(p, f))
     }
 
     /// undo / redo / checkpoint など履歴スタック自身を操作するツール:
-    /// undo履歴には乗せず、成功時のみ保存する。失敗時はメモリを破棄する。
+    /// undo履歴には乗せず、成功時のみ保存する。
+    /// 失敗時(保存失敗含む)はメモリを破棄してディスクの最終保存状態へ戻す。
     fn mutate_no_history<F>(&self, f: F) -> Result<CallToolResult, ErrorData>
     where
         F: FnOnce(&mut Project) -> paint_core::Result<Value>,
@@ -147,7 +119,8 @@ impl PaintServer {
             Ok(p) => p,
             Err(e) => return Ok(err(e)),
         };
-        oplog::ensure_seed_best_effort(&self.file, "mcp", project);
+        // 既存 .paint がログを持たない場合、操作前の状態をリプレイ起点として記録する
+        oplog::ensure_seed_best_effort(&self.file, oplog::SOURCE_MCP, project);
         let result = f(project).and_then(|data| {
             project.save(&self.file)?;
             Ok(data)
@@ -552,13 +525,14 @@ impl PaintServer {
             if !a.image.unwrap_or(true) {
                 return Ok(ok(data));
             }
-            let scale = match a.scale {
-                Some(s) => render::validate_scale(result.width, result.height, s)?,
-                None => render::default_preview_scale(result.width, result.height),
-            };
-            let image = diff::diff_image(&result.before, &result.after);
-            let scaled = render::scale_pixels(&image, result.width, result.height, scale);
-            let png = render::encode_png(&scaled, result.width * scale, result.height * scale)?;
+            let (pixels, w, h, scale) = diff::scaled_diff_image(
+                &result.before,
+                &result.after,
+                result.width,
+                result.height,
+                a.scale,
+            )?;
+            let png = render::encode_png(&pixels, w, h)?;
             data["scale"] = json!(scale);
             Ok(ok_with_png(data, png))
         })
@@ -952,7 +926,7 @@ impl ServerHandler for PaintServer {
             .clone()
             .map(Value::Object)
             .unwrap_or_else(|| json!({}));
-        let mut entry = LogEntry::new("mcp", command, args);
+        let mut entry = LogEntry::new(oplog::SOURCE_MCP, command, args);
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let result = Self::tool_router().call(tcc).await;
         match &result {

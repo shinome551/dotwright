@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 pub use paint_ops::args::*;
-pub use paint_ops::batch::BatchOpSpec;
 
 /// AIエージェント向けピクセルアート編集CLI。全コマンドがstdoutへJSONを1オブジェクト返す。
 #[derive(Parser)]

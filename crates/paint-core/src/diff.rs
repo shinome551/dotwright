@@ -107,6 +107,18 @@ pub fn diff_image(before: &[Color], after: &[Color]) -> Vec<Color> {
         .collect()
 }
 
+/// 差分可視化画像を確認用の倍率(省略時は preview と同じ既定)で拡大する。
+/// 返り値は (pixels, out_w, out_h, scale)。
+pub fn scaled_diff_image(
+    before: &[Color],
+    after: &[Color],
+    width: u32,
+    height: u32,
+    scale: Option<u32>,
+) -> Result<(Vec<Color>, u32, u32, u32)> {
+    render::enlarge(&diff_image(before, after), width, height, scale)
+}
+
 /// レイヤー1枚ぶんの変更。統計は不透明度・表示状態を掛けない生の画素の比較なので、
 /// 非表示レイヤーや上のレイヤーに隠れた変更も数える。
 #[derive(Debug, Clone, Serialize, PartialEq)]

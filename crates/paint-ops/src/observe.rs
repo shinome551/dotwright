@@ -5,6 +5,7 @@ use paint_core::{analyze, diff, draw, grid, motion, render, Color, PaintError, P
 use serde_json::{json, Value};
 
 use crate::args::{AnalyzeArgs, Axis, GetPixelArgs};
+use crate::util::background_spec;
 
 pub fn get_pixel(p: &Project, a: GetPixelArgs) -> Result<Value> {
     let (color, target) = match &a.layer {
@@ -32,11 +33,7 @@ pub fn get_pixel(p: &Project, a: GetPixelArgs) -> Result<Value> {
 }
 
 pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
-    let background = match a.background.as_deref() {
-        None => None,
-        Some("auto") => Some(analyze::BackgroundSpec::Auto),
-        Some(spec) => Some(analyze::BackgroundSpec::Color(p.resolve_color(spec)?)),
-    };
+    let background = background_spec(p, a.background.as_deref())?;
     let line_color = a
         .line_color
         .as_deref()
@@ -149,9 +146,8 @@ pub struct OnionSpec {
     pub no_loop: bool,
 }
 
-/// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
-pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32, u32, Value)> {
-    let background = spec.background.map(Color::parse).transpose()?;
+/// 同時に使えない指定の検査。
+fn check_preview_options(spec: &PreviewSpec) -> Result<()> {
     if spec.max_side.is_some() && (spec.scale.is_some() || spec.grid) {
         return Err(PaintError::invalid_argument(
             "max-side cannot be combined with scale or grid",
@@ -165,8 +161,12 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
     if spec.downscale == Some(0) {
         return Err(PaintError::invalid_argument("downscale must be >= 1"));
     }
-    let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
-    let onion = match &spec.onion {
+    Ok(())
+}
+
+/// 重ねる前後のフレームと濃さ。`onion` の指定が無ければ None。
+fn resolve_onion(p: &Project, spec: &OnionSpec) -> Result<Option<(motion::Neighbors, u8)>> {
+    Ok(match spec {
         OnionSpec {
             range: Some(range),
             opacity,
@@ -185,7 +185,15 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
                 "onion-opacity and no-loop require onion",
             ))
         }
-    };
+    })
+}
+
+/// preview の画素列と応答データ(出力先は呼び出し側が付ける)を作る。
+pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32, u32, Value)> {
+    let background = spec.background.map(Color::parse).transpose()?;
+    check_preview_options(&spec)?;
+    let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
+    let onion = resolve_onion(p, &spec.onion)?;
     let current = onion.is_some().then(|| canvas.clone());
     if spec.guide {
         let guide = p.guide_ref()?;

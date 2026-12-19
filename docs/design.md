@@ -18,7 +18,7 @@
 
 ### 1.1 クレート構成
 
-Cargoワークスペースとして構成し、エンジンとCLIを分離する。CLIとMCPサーバは共有コマンド実装層 `paint-ops`(引数定義・操作関数・応答構築)を経由して `paint-core` を利用し、フロントエンド側にはロード/保存・履歴の積み方・出力形式だけが残る。
+Cargoワークスペースとして構成し、エンジンとCLIを分離する。CLIとMCPサーバは共有コマンド実装層 `paint-ops`(引数定義・操作関数・応答構築)を経由して `paint-core` を利用し、フロントエンド側にはロード/保存・履歴に乗せるかの選択・出力形式だけが残る。
 
 ```
 paint-tool/
@@ -37,7 +37,9 @@ paint-tool/
 │ │   ├ history.rs      # 差分履歴(undo/redo)+checkpointスナップショット
 │ │   │                 #   └ history/ に差分計算(delta)と適用(apply)を分割
 │ │   ├ render.rs       # 合成・拡大・PNG出力
+│ │   │                 #   └ render/ に全フレームの出力(animation)を分割
 │ │   └ project.rs      # .paintファイルI/O
+│ │                     #   └ project/ に整合検査(validate)・旧版移行(migrate)・圧縮(pixel_codec)を分割
 │ ├ paint-ops/          # CLI/MCP共有のコマンド実装層
 │ │ └ src/
 │ │   ├ args.rs         # 引数定義(clap + serde + schemars を単一定義で共有)

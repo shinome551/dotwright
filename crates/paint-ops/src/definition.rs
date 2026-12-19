@@ -7,12 +7,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use paint_core::definition::{unknown, DefinedOp, Definition, Scope};
-use paint_core::draw::PaintMode;
 use paint_core::{Color, PaintError, Project, Result};
 use serde_json::{json, Map, Value};
 
 use crate::args::{DefineArgs, DefinitionsArgs, NameArgs, PlaceArgs};
-use crate::util::changed_data;
+use crate::util::{changed_data, paint_mode, parse_args};
 
 /// 配置の入れ子(再帰)の深さの上限。
 const MAX_DEPTH: usize = 64;
@@ -227,9 +226,7 @@ impl Run<'_> {
         self.spend(area)?;
         let args = scope.args(&op.args)?;
         if op.command == "place" {
-            let args = serde_json::from_value(Value::Object(args))
-                .map_err(|e| PaintError::invalid_argument(format!("invalid args: {e}")))?;
-            self.place(canvas, &args, depth + 1, flipped)?;
+            self.place(canvas, &parse_args(args)?, depth + 1, flipped)?;
             return Ok(());
         }
         if flipped && args.get("space").is_some_and(|v| !v.is_null()) {
@@ -277,11 +274,7 @@ fn paste(p: &mut Project, canvas: &Project, a: &PlaceArgs) -> u64 {
     } else {
         src
     };
-    let mode = if a.blend {
-        PaintMode::Blend
-    } else {
-        PaintMode::Replace
-    };
+    let mode = paint_mode(a.blend);
     let (cw, ch) = (p.width, p.height);
     crate::share::paste(p.active_layer_mut(), cw, ch, pixels, w, h, a.x, a.y, mode).0
 }

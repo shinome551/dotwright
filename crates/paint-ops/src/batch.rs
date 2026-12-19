@@ -13,6 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::util::parse_args;
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BatchOpSpec {
@@ -29,61 +31,57 @@ pub fn exec_op(
     args: Map<String, Value>,
     warnings: &mut Vec<String>,
 ) -> Result<Value> {
-    fn de<T: serde::de::DeserializeOwned>(args: Map<String, Value>) -> Result<T> {
-        serde_json::from_value(Value::Object(args))
-            .map_err(|e| PaintError::invalid_argument(format!("invalid args: {e}")))
-    }
     match command {
-        "draw.pixel" => crate::draw::pixel(p, de(args)?, warnings),
-        "draw.line" => crate::draw::line(p, de(args)?, warnings),
-        "draw.rect" => crate::draw::rect(p, de(args)?, warnings),
-        "draw.ellipse" => crate::draw::ellipse(p, de(args)?, warnings),
-        "draw.polygon" => crate::draw::polygon(p, de(args)?, warnings),
-        "draw.curve" => crate::draw::curve(p, de(args)?, warnings),
-        "draw.text" => crate::draw::text(p, de(args)?, warnings),
-        "draw.gradient" => crate::draw::gradient(p, de(args)?, warnings),
-        "draw.grid" => crate::pixelmap::draw_grid(p, de(args)?, warnings),
-        "draw.scatter" => crate::scatter::scatter(p, de(args)?, warnings),
-        "outline" => crate::draw::outline(p, de(args)?, warnings),
-        "fill" => crate::draw::fill(p, de(args)?, warnings),
-        "region.copy" => crate::region::copy_or_move(p, de(args)?, false),
-        "region.move" => crate::region::copy_or_move(p, de(args)?, true),
-        "region.mirror" => crate::region::mirror(p, de(args)?),
-        "region.recolor" => crate::region::recolor(p, de(args)?, warnings),
-        "region.rotate" => crate::region::rotate(p, de(args)?),
-        "region.scale" => crate::region::scale(p, de(args)?),
-        "region.warp" => crate::region::warp(p, de(args)?),
-        "region.define" => crate::region::define(p, de(args)?),
-        "region.undefine" => crate::region::undefine(p, de(args)?),
+        "draw.pixel" => crate::draw::pixel(p, parse_args(args)?, warnings),
+        "draw.line" => crate::draw::line(p, parse_args(args)?, warnings),
+        "draw.rect" => crate::draw::rect(p, parse_args(args)?, warnings),
+        "draw.ellipse" => crate::draw::ellipse(p, parse_args(args)?, warnings),
+        "draw.polygon" => crate::draw::polygon(p, parse_args(args)?, warnings),
+        "draw.curve" => crate::draw::curve(p, parse_args(args)?, warnings),
+        "draw.text" => crate::draw::text(p, parse_args(args)?, warnings),
+        "draw.gradient" => crate::draw::gradient(p, parse_args(args)?, warnings),
+        "draw.grid" => crate::pixelmap::draw_grid(p, parse_args(args)?, warnings),
+        "draw.scatter" => crate::scatter::scatter(p, parse_args(args)?, warnings),
+        "outline" => crate::draw::outline(p, parse_args(args)?, warnings),
+        "fill" => crate::draw::fill(p, parse_args(args)?, warnings),
+        "region.copy" => crate::region::copy_or_move(p, parse_args(args)?, false),
+        "region.move" => crate::region::copy_or_move(p, parse_args(args)?, true),
+        "region.mirror" => crate::region::mirror(p, parse_args(args)?),
+        "region.recolor" => crate::region::recolor(p, parse_args(args)?, warnings),
+        "region.rotate" => crate::region::rotate(p, parse_args(args)?),
+        "region.scale" => crate::region::scale(p, parse_args(args)?),
+        "region.warp" => crate::region::warp(p, parse_args(args)?),
+        "region.define" => crate::region::define(p, parse_args(args)?),
+        "region.undefine" => crate::region::undefine(p, parse_args(args)?),
         // perspective・landmark・define は region と同じく undo 履歴の対象外だが、batch 内では途中失敗時に他の操作と一緒に戻る
-        "perspective.set" => crate::perspective::set(p, de(args)?),
+        "perspective.set" => crate::perspective::set(p, parse_args(args)?),
         "perspective.clear" => crate::perspective::clear(p),
-        "landmark.add" => crate::landmark::add(p, de(args)?),
-        "landmark.remove" => crate::landmark::remove(p, de(args)?),
-        "define" => crate::definition::define(p, de(args)?),
-        "undefine" => crate::definition::undefine(p, de(args)?),
-        "place" => crate::definition::place(p, de(args)?, warnings),
-        "quantize" => crate::palette::quantize(p, de(args)?),
-        "layer.add" => crate::layer::add(p, de(args)?),
-        "layer.select" => crate::layer::select(p, de(args)?),
-        "layer.show" => crate::layer::set_visible(p, de(args)?, true),
-        "layer.hide" => crate::layer::set_visible(p, de(args)?, false),
-        "layer.opacity" => crate::layer::set_opacity(p, de(args)?),
-        "layer.describe" => crate::layer::describe(p, de(args)?),
-        "layer.remove" => crate::layer::remove(p, de(args)?),
-        "layer.merge" => crate::layer::merge(p, de(args)?),
-        "palette.add" => crate::palette::add(p, de(args)?),
-        "palette.remove" => crate::palette::remove(p, de(args)?),
-        "palette.import" => crate::share::palette_import(p, de(args)?),
+        "landmark.add" => crate::landmark::add(p, parse_args(args)?),
+        "landmark.remove" => crate::landmark::remove(p, parse_args(args)?),
+        "define" => crate::definition::define(p, parse_args(args)?),
+        "undefine" => crate::definition::undefine(p, parse_args(args)?),
+        "place" => crate::definition::place(p, parse_args(args)?, warnings),
+        "quantize" => crate::palette::quantize(p, parse_args(args)?),
+        "layer.add" => crate::layer::add(p, parse_args(args)?),
+        "layer.select" => crate::layer::select(p, parse_args(args)?),
+        "layer.show" => crate::layer::set_visible(p, parse_args(args)?, true),
+        "layer.hide" => crate::layer::set_visible(p, parse_args(args)?, false),
+        "layer.opacity" => crate::layer::set_opacity(p, parse_args(args)?),
+        "layer.describe" => crate::layer::describe(p, parse_args(args)?),
+        "layer.remove" => crate::layer::remove(p, parse_args(args)?),
+        "layer.merge" => crate::layer::merge(p, parse_args(args)?),
+        "palette.add" => crate::palette::add(p, parse_args(args)?),
+        "palette.remove" => crate::palette::remove(p, parse_args(args)?),
+        "palette.import" => crate::share::palette_import(p, parse_args(args)?),
         // 単発の palette mode は undo 履歴外だが、batch 内では途中失敗時に他の操作と一緒に戻る
-        "palette.mode" => crate::palette::mode(p, de(args)?),
-        "stamp" => crate::share::stamp(p, de(args)?, warnings),
-        "import.png" => crate::share::import_png(p, de(args)?, warnings),
-        "frame.add" => crate::frame::add(p, de(args)?),
-        "frame.select" => crate::frame::select(p, de(args)?),
-        "frame.remove" => crate::frame::remove(p, de(args)?),
-        "frame.move" => crate::frame::reorder(p, de(args)?),
-        "frame.duration" => crate::frame::duration(p, de(args)?),
+        "palette.mode" => crate::palette::mode(p, parse_args(args)?),
+        "stamp" => crate::share::stamp(p, parse_args(args)?, warnings),
+        "import.png" => crate::share::import_png(p, parse_args(args)?, warnings),
+        "frame.add" => crate::frame::add(p, parse_args(args)?),
+        "frame.select" => crate::frame::select(p, parse_args(args)?),
+        "frame.remove" => crate::frame::remove(p, parse_args(args)?),
+        "frame.move" => crate::frame::reorder(p, parse_args(args)?),
+        "frame.duration" => crate::frame::duration(p, parse_args(args)?),
         _ => Err(PaintError::invalid_argument(format!(
             "unknown or not allowed batch command: {command} \
              (only draw / fill / outline / stamp / define / undefine / place / import.png / region / layer / palette.add / palette.remove / palette.import / palette.mode / perspective.set / perspective.clear / landmark.add / landmark.remove / frame / quantize)"
@@ -111,7 +109,11 @@ pub fn run_logged(
     }
     let mut results = Vec::with_capacity(ops.len());
     for (index, op) in ops.into_iter().enumerate() {
-        let mut entry = LogEntry::new("batch", op.command.clone(), Value::Object(op.args.clone()));
+        let mut entry = LogEntry::new(
+            oplog::SOURCE_BATCH,
+            op.command.clone(),
+            Value::Object(op.args.clone()),
+        );
         entry.batch_id = Some(batch_id.to_string());
         let mut warnings = Vec::new();
         match exec_op(p, &op.command, op.args, &mut warnings) {

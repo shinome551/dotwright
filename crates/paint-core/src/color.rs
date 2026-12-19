@@ -115,6 +115,15 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+/// 画素列を RGBA 順のバイト列にする。
+pub(crate) fn rgba_bytes(pixels: &[Color]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(pixels.len() * 4);
+    for c in pixels {
+        raw.extend_from_slice(&[c.r, c.g, c.b, c.a]);
+    }
+    raw
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
