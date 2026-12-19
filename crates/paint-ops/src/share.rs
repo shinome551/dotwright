@@ -3,13 +3,15 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use paint_core::analyze::{self, BackgroundMatch, BackgroundSpec};
 use paint_core::canvas::Layer;
 use paint_core::draw::{check_coord_range, PaintMode};
+use paint_core::resample::{self, Resample};
 use paint_core::{interchange, render, Color, PaintError, PaletteMode, Project, Result};
 use serde_json::{json, Value};
 
-use crate::args::{ImportPngArgs, PaletteExportArgs, PaletteImportArgs, StampArgs};
-use crate::util::changed_data;
+use crate::args::{ImportPngArgs, PaletteExportArgs, PaletteImportArgs, ResampleArg, StampArgs};
+use crate::util::{changed_data, check_tolerance};
 
 pub fn palette_import(p: &mut Project, a: PaletteImportArgs) -> Result<Value> {
     let entries = interchange::read_palette_file(Path::new(&a.from))?;
@@ -145,13 +147,90 @@ pub fn stamp(p: &mut Project, a: StampArgs, warnings: &mut Vec<String>) -> Resul
     Ok(data)
 }
 
+/// 取り込む倍率の上限。
+const MAX_IMPORT_SCALE: f64 = 1000.0;
+
 /// PNG を新規レイヤーとして取り込む(最上層に追加してアクティブにする)。
+/// 背景の透明化 → 拡大縮小 → 減色の順に行う(背景色が線の縁に混ざらないように)。
 pub fn import_png(p: &mut Project, a: ImportPngArgs, warnings: &mut Vec<String>) -> Result<Value> {
-    check_coord_range(&[a.x, a.y])?;
+    check_coord_range(&[a.x.unwrap_or(0), a.y.unwrap_or(0)])?;
+    if a.fit && a.scale.is_some() {
+        return Err(PaintError::invalid_argument(
+            "fit cannot be combined with scale",
+        ));
+    }
+    if a.background.is_none() && (a.background_all || a.background_tolerance.is_some()) {
+        return Err(PaintError::invalid_argument(
+            "background-all / background-tolerance require background",
+        ));
+    }
     if p.layers.iter().any(|l| l.name == a.layer) {
         return Err(PaintError::DuplicateName { name: a.layer });
     }
-    let (iw, ih, mut pixels) = interchange::read_png(Path::new(&a.input))?;
+    let (source_w, source_h, mut pixels) = interchange::read_png(Path::new(&a.input))?;
+    let (w, h) = (p.width, p.height);
+    let background = match a.background.as_deref() {
+        None => None,
+        Some(spec) => {
+            let spec = match spec {
+                "auto" => BackgroundSpec::Auto,
+                color => BackgroundSpec::Color(p.resolve_color(color)?),
+            };
+            let matching = BackgroundMatch {
+                tolerance: check_tolerance(a.background_tolerance.unwrap_or(0.0))?,
+                everywhere: a.background_all,
+            };
+            Some(analyze::clear_background(
+                &mut pixels,
+                source_w,
+                source_h,
+                spec,
+                matching,
+            )?)
+        }
+    };
+
+    let scale = match a.scale {
+        Some(s) if s.is_finite() && s > 0.0 && s <= MAX_IMPORT_SCALE => s,
+        Some(s) => {
+            return Err(PaintError::invalid_argument(format!(
+                "scale must be greater than 0 and at most {MAX_IMPORT_SCALE}, got {s}"
+            )))
+        }
+        None if a.fit => (w as f64 / source_w as f64)
+            .min(h as f64 / source_h as f64)
+            .min(1.0),
+        None => 1.0,
+    };
+    let scaled = |size: u32| ((size as f64 * scale).round() as u32).max(1);
+    let (placed_w, placed_h) = (scaled(source_w), scaled(source_h));
+    let origin = |given: Option<i64>, canvas: u32, size: u32| {
+        given.unwrap_or(if a.fit {
+            (canvas as i64 - size as i64).div_euclid(2)
+        } else {
+            0
+        })
+    };
+    let (x, y) = (origin(a.x, w, placed_w), origin(a.y, h, placed_h));
+    // 拡大縮小するときはキャンバスに載る分だけを直接求める
+    let (iw, ih, to_x, to_y) = if (placed_w, placed_h) == (source_w, source_h) {
+        (source_w, source_h, x, y)
+    } else {
+        let mode = match a.resample {
+            ResampleArg::Average => Resample::Average,
+            ResampleArg::Nearest => Resample::Nearest,
+        };
+        pixels = resample::place(
+            &pixels,
+            source_w,
+            source_h,
+            (placed_w, placed_h),
+            (x, y),
+            (w, h),
+            mode,
+        );
+        (w, h, 0, 0)
+    };
     if a.quantize {
         let mut tmp = Layer::new(0, "import", iw, ih);
         tmp.pixels = pixels;
@@ -169,24 +248,29 @@ pub fn import_png(p: &mut Project, a: ImportPngArgs, warnings: &mut Vec<String>)
     } else {
         check_colors(p, &pixels, warnings)?;
     }
-    let (w, h) = (p.width, p.height);
     p.add_layer(&a.layer, None)?;
-    let (changed, clipped) = paste(
+    let (changed, _) = paste(
         p.active_layer_mut(),
         w,
         h,
         &pixels,
         iw,
         ih,
-        a.x,
-        a.y,
+        to_x,
+        to_y,
         PaintMode::Replace,
     );
     let mut data = changed_data(p, changed);
     data["input"] = json!(a.input);
-    data["width"] = json!(iw);
-    data["height"] = json!(ih);
-    data["clipped"] = json!(clipped);
+    data["width"] = json!(source_w);
+    data["height"] = json!(source_h);
+    data["scale"] = json!(scale);
+    data["placed"] = json!({ "x": x, "y": y, "width": placed_w, "height": placed_h });
+    data["clipped"] =
+        json!(x < 0 || y < 0 || x + placed_w as i64 > w as i64 || y + placed_h as i64 > h as i64);
+    if let Some(background) = background {
+        data["background"] = json!(background);
+    }
     data["quantized"] = json!(a.quantize);
     Ok(data)
 }

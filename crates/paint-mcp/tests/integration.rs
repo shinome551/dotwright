@@ -811,6 +811,25 @@ async fn palette_and_stamp_over_mcp() {
     )
     .await;
     assert_eq!(data["changed_pixels"], 1);
+    // 線画(1px の絵)を背景を抜いて取り込み、別レイヤーから壁として使う
+    let data = call_ok(
+        &client,
+        "import_png",
+        json!({ "input": png_path.to_str().unwrap(), "layer": "line", "scale": 0.5,
+                "resample": "nearest", "background": "#000000", "background_all": true,
+                "background_tolerance": 10 }),
+    )
+    .await;
+    assert_eq!(data["placed"]["width"], 2);
+    call_ok(&client, "layer_add", json!({ "name": "color" })).await;
+    let data = call_ok(
+        &client,
+        "fill",
+        json!({ "x": 3, "y": 3, "color": "#00ff00", "boundary_layer": ["line"],
+                "tolerance": 5, "grow": 1, "region": "2,2,2,2" }),
+    )
+    .await;
+    assert_eq!(data["filled"]["pixels"], 4);
     assert_eq!(
         call_err(
             &client,

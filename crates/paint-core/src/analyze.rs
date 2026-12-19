@@ -376,12 +376,36 @@ fn detect_corner_background(pixels: &[Color], width: u32, height: u32) -> Option
         .copied()
 }
 
+/// 背景を透明にする範囲。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BackgroundMatch {
+    /// 背景色とみなす色の距離(0 は完全一致)
+    pub tolerance: f64,
+    /// 外周に接していない部分(輪郭の内側)も透明にする
+    pub everywhere: bool,
+}
+
 /// 外周に接する `bg` 色の4連結領域を透明にし、置換したピクセル数を返す。
-/// 主題の内側にある同色ピクセル(白背景に白目など)は残す。
-fn clear_border_background(pixels: &mut [Color], width: u32, height: u32, bg: Color) -> u64 {
+/// 主題の内側にある同色ピクセル(白背景に白目など)は残す(`everywhere` なら残さない)。
+fn clear_border_background(
+    pixels: &mut [Color],
+    width: u32,
+    height: u32,
+    bg: Color,
+    matching: BackgroundMatch,
+) -> u64 {
     let (w, h) = (width as usize, height as usize);
     if w == 0 || h == 0 || bg.is_transparent() {
         return 0;
+    }
+    let is_bg = |c: Color| !c.is_transparent() && c.distance(bg) <= matching.tolerance;
+    if matching.everywhere {
+        let mut cleared = 0;
+        for c in pixels.iter_mut().filter(|c| is_bg(**c)) {
+            *c = Color::TRANSPARENT;
+            cleared += 1;
+        }
+        return cleared;
     }
     let mut stack: Vec<usize> = (0..w)
         .flat_map(|x| [x, (h - 1) * w + x])
@@ -389,7 +413,7 @@ fn clear_border_background(pixels: &mut [Color], width: u32, height: u32, bg: Co
         .collect();
     let mut cleared = 0u64;
     while let Some(i) = stack.pop() {
-        if pixels[i] != bg {
+        if !is_bg(pixels[i]) {
             continue;
         }
         pixels[i] = Color::TRANSPARENT;
@@ -417,6 +441,7 @@ pub fn clear_background(
     width: u32,
     height: u32,
     spec: BackgroundSpec,
+    matching: BackgroundMatch,
 ) -> Result<BackgroundInfo> {
     let (color, source) = match spec {
         BackgroundSpec::Color(c) => (c, "explicit"),
@@ -433,7 +458,7 @@ pub fn clear_background(
     Ok(BackgroundInfo {
         color,
         source,
-        excluded_pixels: clear_border_background(pixels, width, height, color),
+        excluded_pixels: clear_border_background(pixels, width, height, color, matching),
     })
 }
 
@@ -475,7 +500,15 @@ pub fn analyze_with(project: &Project, opts: &AnalyzeOptions) -> Result<AnalyzeD
     };
     let background = opts
         .background
-        .map(|spec| clear_background(&mut pixels, project.width, project.height, spec))
+        .map(|spec| {
+            clear_background(
+                &mut pixels,
+                project.width,
+                project.height,
+                spec,
+                BackgroundMatch::default(),
+            )
+        })
         .transpose()?;
     // region 内に切り抜き。bbox 計算用の幅と絶対座標へのオフセットも region 基準にする。
     let (pixels, bbox_width, off_x, off_y) = match &named {

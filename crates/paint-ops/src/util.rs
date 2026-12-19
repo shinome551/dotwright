@@ -17,6 +17,17 @@ pub(crate) fn resolve_draw_color(
     Ok(color)
 }
 
+/// 色の距離の許容差(`Color::distance` の値域)を検証する。
+pub(crate) fn check_tolerance(tolerance: f64) -> Result<f64> {
+    if (0.0..=510.0).contains(&tolerance) {
+        Ok(tolerance)
+    } else {
+        Err(PaintError::invalid_argument(format!(
+            "tolerance must be within 0..=510, got {tolerance}"
+        )))
+    }
+}
+
 /// 変更系描画コマンドの共通応答データ。
 pub(crate) fn changed_data(project: &Project, changed: u64) -> Value {
     json!({

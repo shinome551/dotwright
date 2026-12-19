@@ -5,6 +5,7 @@
 use paint_core::draw::{self, PaintMode};
 use paint_core::font::{self, Font, TextStyle};
 use paint_core::gradient::{Dither, Gradient, GradientAxis};
+use paint_core::region::Rect;
 use paint_core::shape::{self, Cap, FillRule, Mask, Point, Stroke, Taper};
 use paint_core::{PaintError, Project, Result};
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ use crate::args::{
 };
 use crate::mirror::{draw_mirrored, Mirror};
 use crate::perspective::space_points;
-use crate::util::{changed_data, resolve_draw_color};
+use crate::util::{changed_data, check_tolerance, resolve_draw_color};
 
 fn paint_mode(blend: bool) -> PaintMode {
     if blend {
@@ -292,31 +293,138 @@ pub fn curve(p: &mut Project, a: DrawCurveArgs, warnings: &mut Vec<String>) -> R
     })
 }
 
-/// flood fill。塗る範囲がレイヤーの内容で決まるため、対称描画は鏡像の開始点から
-/// もう一度 fill する(鏡像の開始点がキャンバス外ならその分は塗らない)。
+/// 塗りを外側へ広げる幅の上限。
+const MAX_GROW: u32 = 64;
+
+/// flood fill。塗る範囲がレイヤーの内容で決まるため、対称描画は鏡像の開始点からも
+/// 範囲を求める(鏡像の開始点がキャンバス外・範囲外・壁の上ならその分は塗らない)。
+/// 範囲はすべて描く前の状態で決め、まとめて1回で塗る。
 pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
     let color = resolve_draw_color(p, &a.color, warnings)?;
+    let tolerance = check_tolerance(a.tolerance)?;
+    if a.grow > MAX_GROW {
+        return Err(PaintError::invalid_argument(format!(
+            "grow must be <= {MAX_GROW}"
+        )));
+    }
     let (w, h) = (p.width, p.height);
-    let mut changed = draw::flood_fill(p.active_layer_mut(), w, h, a.x, a.y, color)?;
-    let mut data = changed_data(p, changed);
+    draw::check_point(w, h, a.x, a.y)?;
+    let limit = p
+        .resolve_region(a.region.as_deref())?
+        .unwrap_or(Rect::new(0, 0, w, h));
+    let (x1, y1) = (
+        limit.x + limit.width as i64 - 1,
+        limit.y + limit.height as i64 - 1,
+    );
+    let position = |i: usize| (i as i64 % w as i64, i as i64 / w as i64);
+    let in_limit = |x: i64, y: i64| x >= limit.x && y >= limit.y && x <= x1 && y <= y1;
+    let walls = a
+        .boundary_layer
+        .iter()
+        .map(|name| Ok(&p.layers[p.layer_index_by_name(name)?]))
+        .collect::<Result<Vec<_>>>()?;
+    let is_wall = |i: usize| walls.iter().any(|l| !l.pixels[i].is_transparent());
+    let blocked = |x: i64, y: i64| {
+        if !in_limit(x, y) {
+            Some("outside the region")
+        } else if is_wall((y * w as i64 + x) as usize) {
+            Some("on the boundary layer")
+        } else {
+            None
+        }
+    };
+    if let Some(reason) = blocked(a.x, a.y) {
+        return Err(PaintError::invalid_argument(format!(
+            "fill start point ({}, {}) is {reason}",
+            a.x, a.y
+        )));
+    }
+
+    let pixels = &p.active_layer_ref().pixels;
+    let flood = |x: i64, y: i64| {
+        let target = pixels[(y * w as i64 + x) as usize];
+        draw::flood_region(w, h, x, y, |i| {
+            let (px, py) = position(i);
+            let same = if tolerance == 0.0 {
+                pixels[i] == target
+            } else {
+                pixels[i].distance(target) <= tolerance
+            };
+            same && in_limit(px, py) && !is_wall(i)
+        })
+    };
+    let mut region = flood(a.x, a.y)?;
+    let mut skipped = Vec::new();
     if let Some(m) = mirror {
-        let mut skipped = Vec::new();
         for (mx, my) in m.images(a.x, a.y) {
-            if draw::check_point(w, h, mx, my).is_err() {
+            if draw::check_point(w, h, mx, my).is_err() || blocked(mx, my).is_some() {
                 skipped.push(json!([mx, my]));
                 continue;
             }
-            changed += draw::flood_fill(p.active_layer_mut(), w, h, mx, my, color)?;
+            for (r, f) in region.iter_mut().zip(flood(mx, my)?) {
+                *r |= f;
+            }
         }
-        data["changed_pixels"] = json!(changed);
+    }
+
+    // 漏れの手がかり: 広げる前の範囲の外接矩形と、塗れる範囲の端に触れた辺
+    let mut count = 0u64;
+    let (mut min, mut max) = ((i64::MAX, i64::MAX), (0, 0));
+    for (x, y) in (0..region.len()).filter(|&i| region[i]).map(position) {
+        count += 1;
+        min = (min.0.min(x), min.1.min(y));
+        max = (max.0.max(x), max.1.max(y));
+    }
+    let edges: Vec<&str> = [
+        ("left", min.0 == limit.x),
+        ("top", min.1 == limit.y),
+        ("right", max.0 == x1),
+        ("bottom", max.1 == y1),
+    ]
+    .into_iter()
+    .filter_map(|(name, touched)| touched.then_some(name))
+    .collect();
+    let filled = json!({
+        "pixels": count,
+        "bbox": { "x": min.0, "y": min.1, "width": max.0 - min.0 + 1, "height": max.1 - min.1 + 1 },
+        "touches_edge": edges,
+    });
+    // 囲まれた領域を塗る意図が明らかなときだけ警告する(背景を塗る普通の fill は端に触れて当然)
+    if !edges.is_empty() && (!walls.is_empty() || a.region.is_some()) {
+        let what = if a.region.is_some() {
+            "region"
+        } else {
+            "canvas"
+        };
+        warnings.push(format!(
+            "fill reached the {} edge of the {what}: if the area should be enclosed, \
+             the outline has a gap",
+            edges.join(" / ")
+        ));
+    }
+    if !skipped.is_empty() {
+        warnings.push(format!(
+            "mirrored fill start points outside the canvas / region or on the boundary \
+             were skipped: {}",
+            Value::Array(skipped)
+        ));
+    }
+
+    draw::grow_region(&mut region, w, h, a.grow, |i| {
+        let (x, y) = position(i);
+        in_limit(x, y) && (walls.is_empty() || is_wall(i))
+    });
+    let mut changed = 0;
+    let layer = p.active_layer_mut();
+    for (pixel, _) in layer.pixels.iter_mut().zip(&region).filter(|(_, r)| **r) {
+        changed += (*pixel != color) as u64;
+        *pixel = color;
+    }
+    let mut data = changed_data(p, changed);
+    data["filled"] = filled;
+    if let Some(m) = mirror {
         data["mirror"] = m.to_json();
-        if !skipped.is_empty() {
-            warnings.push(format!(
-                "mirrored fill start points outside the canvas were skipped: {}",
-                Value::Array(skipped)
-            ));
-        }
     }
     Ok(data)
 }

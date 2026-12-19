@@ -7,12 +7,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::analyze::{self, BBox, BackgroundInfo, BackgroundSpec};
+use crate::analyze::{self, BBox, BackgroundInfo, BackgroundMatch, BackgroundSpec};
 use crate::color::Color;
 use crate::error::{PaintError, Result};
 use crate::interchange;
 use crate::project::{pixel_codec, Project};
 use crate::render;
+use crate::resample::{self, Resample, Span};
 
 /// 埋め込む画像の長辺の上限(キャンバスの長辺がこれより大きければそちら)。
 /// 画像は操作のたびにプロジェクトごと読み書きされるため、超える分は整数分の1へ縮小して持つ。
@@ -71,7 +72,9 @@ impl Guide {
     ) -> Result<(Guide, Option<BackgroundInfo>)> {
         let (sw, sh, mut pixels) = interchange::read_png(path)?;
         let background = background
-            .map(|spec| analyze::clear_background(&mut pixels, sw, sh, spec))
+            .map(|spec| {
+                analyze::clear_background(&mut pixels, sw, sh, spec, BackgroundMatch::default())
+            })
             .transpose()?;
         let scale =
             check_scale(placement.scale.unwrap_or_else(|| {
@@ -131,61 +134,21 @@ impl Guide {
     pub fn sample(&self, canvas_w: u32, canvas_h: u32) -> Vec<Color> {
         let step = 1.0 / (self.scale * self.reduction as f64);
         // 端数のブロックは覆っている幅だけを画像の範囲とする
-        let spans = |canvas: u32, origin: i64, source: u32| -> Vec<Vec<(usize, f64)>> {
+        let spans = |canvas: u32, origin: i64, source: u32| -> Vec<Span> {
             let size = source as f64 / self.reduction as f64;
             (0..canvas)
-                .map(|c| axis_span((c as f64 - origin as f64) * step, step, size))
+                .map(|c| {
+                    let start = (c as f64 - origin as f64) * step;
+                    resample::axis_span(start, step, size, Resample::Average)
+                })
                 .collect()
         };
         let cols = spans(canvas_w, self.x, self.source_width);
         let rows = spans(canvas_h, self.y, self.source_height);
         // 縮小時は1ピクセルが step×step の範囲を覆う。画像の端では覆う割合だけ不透明になる
         let area = if step > 1.0 { step * step } else { 1.0 };
-        let mut out = Vec::with_capacity((canvas_w * canvas_h) as usize);
-        for row in &rows {
-            for col in &cols {
-                let (mut r, mut g, mut b, mut a) = (0.0, 0.0, 0.0, 0.0);
-                for &(sy, wy) in row {
-                    for &(sx, wx) in col {
-                        let c = self.pixels[sy * self.width as usize + sx];
-                        let w = wx * wy * c.a as f64;
-                        r += c.r as f64 * w;
-                        g += c.g as f64 * w;
-                        b += c.b as f64 * w;
-                        a += w;
-                    }
-                }
-                let alpha = (a / area).round() as u8;
-                out.push(if alpha == 0 {
-                    Color::TRANSPARENT
-                } else {
-                    let ch = |v: f64| (v / a).round() as u8;
-                    Color::rgba(ch(r), ch(g), ch(b), alpha)
-                });
-            }
-        }
-        out
+        resample::sample(&self.pixels, self.width, &cols, &rows, area)
     }
-}
-
-/// 1軸ぶんの対応範囲: 画像座標 [start, start+step) に重なる画素と重なりの長さ。
-fn axis_span(start: f64, step: f64, size: f64) -> Vec<(usize, f64)> {
-    if step <= 1.0 {
-        let center = (start + step / 2.0).floor();
-        return if center >= 0.0 && center < size {
-            vec![(center as usize, 1.0)]
-        } else {
-            Vec::new()
-        };
-    }
-    let end = (start + step).min(size);
-    let start = start.max(0.0);
-    if start >= end {
-        return Vec::new();
-    }
-    (start.floor() as usize..end.ceil() as usize)
-        .map(|i| (i, end.min(i as f64 + 1.0) - start.max(i as f64)))
-        .collect()
 }
 
 impl Project {

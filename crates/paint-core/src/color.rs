@@ -32,6 +32,15 @@ impl Color {
         self.a == 0
     }
 
+    /// 色の距離: RGBA 各成分の差の二乗和の平方根(0〜510)。完全透明どうしは 0。
+    pub fn distance(&self, other: Color) -> f64 {
+        if self.a == 0 && other.a == 0 {
+            return 0.0;
+        }
+        let d = |a: u8, b: u8| (a as f64 - b as f64).powi(2);
+        (d(self.r, other.r) + d(self.g, other.g) + d(self.b, other.b) + d(self.a, other.a)).sqrt()
+    }
+
     /// ITU-R BT.601 の輝度。
     pub fn luma(&self) -> u8 {
         ((self.r as u32 * 299 + self.g as u32 * 587 + self.b as u32 * 114) / 1000) as u8

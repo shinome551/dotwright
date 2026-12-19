@@ -162,52 +162,49 @@ pub fn draw_rect(
     Ok(changed)
 }
 
-/// スキャンライン flood fill(4連結)。開始点が範囲外なら OUT_OF_BOUNDS。
-/// 開始点と同色の連結領域を置換する。
-pub fn flood_fill(
-    layer: &mut Layer,
+/// 開始点から4連結でたどれる、`inside` を満たすピクセルのマスク(スキャンライン方式)。
+/// 開始点が範囲外なら OUT_OF_BOUNDS。
+pub fn flood_region(
     width: u32,
     height: u32,
     x: i64,
     y: i64,
-    color: Color,
-) -> Result<u64> {
+    inside: impl Fn(usize) -> bool,
+) -> Result<Vec<bool>> {
     check_point(width, height, x, y)?;
-    let target = layer.pixels[idx(width, x, y)];
-    if target == color {
-        return Ok(0);
-    }
-    let w = width as i64;
-    let h = height as i64;
-    let mut changed = 0u64;
+    let (w, h) = (width as i64, height as i64);
+    let mut region = vec![false; width as usize * height as usize];
     let mut stack = vec![(x, y)];
     while let Some((sx, sy)) = stack.pop() {
-        if layer.pixels[idx(width, sx, sy)] != target {
+        let open = |region: &[bool], px: i64, py: i64| {
+            let i = idx(width, px, py);
+            !region[i] && inside(i)
+        };
+        if !open(&region, sx, sy) {
             continue;
         }
-        // 現在行で target が続く範囲(スパン)を求めて一括置換
+        // 現在行で続く範囲(スパン)を求めて一括で加える
         let mut left = sx;
-        while left > 0 && layer.pixels[idx(width, left - 1, sy)] == target {
+        while left > 0 && open(&region, left - 1, sy) {
             left -= 1;
         }
         let mut right = sx;
-        while right + 1 < w && layer.pixels[idx(width, right + 1, sy)] == target {
+        while right + 1 < w && open(&region, right + 1, sy) {
             right += 1;
         }
         for px in left..=right {
-            layer.pixels[idx(width, px, sy)] = color;
-            changed += 1;
+            region[idx(width, px, sy)] = true;
         }
-        // 上下の行からスパンに接する target 連続区間の先頭を積む
+        // 上下の行からスパンに接する連続区間の先頭を積む
         for ny in [sy - 1, sy + 1] {
             if ny < 0 || ny >= h {
                 continue;
             }
             let mut px = left;
             while px <= right {
-                if layer.pixels[idx(width, px, ny)] == target {
+                if open(&region, px, ny) {
                     stack.push((px, ny));
-                    while px <= right && layer.pixels[idx(width, px, ny)] == target {
+                    while px <= right && open(&region, px, ny) {
                         px += 1;
                     }
                 } else {
@@ -216,7 +213,35 @@ pub fn flood_fill(
             }
         }
     }
-    Ok(changed)
+    Ok(region)
+}
+
+/// 領域を `steps` ピクセル(斜めを含む)広げる。`allowed` を満たすピクセルだけをたどる。
+pub fn grow_region(
+    region: &mut [bool],
+    width: u32,
+    height: u32,
+    steps: u32,
+    allowed: impl Fn(usize) -> bool,
+) {
+    let (w, h) = (width as i64, height as i64);
+    let mut front: Vec<usize> = (0..region.len()).filter(|&i| region[i]).collect();
+    for _ in 0..steps {
+        let mut next = Vec::new();
+        for &i in &front {
+            let (x, y) = (i as i64 % w, i as i64 / w);
+            for ny in (y - 1).max(0)..=(y + 1).min(h - 1) {
+                for nx in (x - 1).max(0)..=(x + 1).min(w - 1) {
+                    let n = idx(width, nx, ny);
+                    if !region[n] && allowed(n) {
+                        region[n] = true;
+                        next.push(n);
+                    }
+                }
+            }
+        }
+        front = next;
+    }
 }
 
 #[cfg(test)]
@@ -420,6 +445,18 @@ mod tests {
         let mut l = layer(4, 4);
         let e = draw_rect(&mut l, 4, 4, 0, 0, 0, 2, R, true, PaintMode::Replace).unwrap_err();
         assert_eq!(e.code(), "INVALID_ARGUMENT");
+    }
+
+    /// 開始点と同色の領域を塗り、変わった数を返す。
+    fn flood_fill(l: &mut Layer, w: u32, h: u32, x: i64, y: i64, c: Color) -> Result<u64> {
+        let target = get_pixel(l, w, h, x, y)?;
+        let region = flood_region(w, h, x, y, |i| l.pixels[i] == target)?;
+        let mut changed = 0;
+        for (p, _) in l.pixels.iter_mut().zip(&region).filter(|(_, r)| **r) {
+            changed += (*p != c) as u64;
+            *p = c;
+        }
+        Ok(changed)
     }
 
     #[test]

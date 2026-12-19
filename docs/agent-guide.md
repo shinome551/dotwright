@@ -86,6 +86,8 @@ paint draw curve --points "20,4 8,20 14,44" --color hair --width-start 12 --widt
 paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
 paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
 paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
+paint fill --x 50 --y 37 --color skin --boundary-layer line [--boundary-layer line2] [--grow 1] [--tolerance 60] [--region head]
+    # 別レイヤーの線画を壁にして、囲まれた領域をアクティブレイヤーに塗る
 paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
 paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
 paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
@@ -104,6 +106,15 @@ paint draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"
   軸をまたいで本体と鏡写しが重なるピクセルは本体の色が優先され、`--blend` も1回だけ掛かる。`fill` は鏡像の開始点からもう一度
   塗る(開始点がキャンバス外なら `warnings`)。undo は1回で両側とも戻り、応答の `mirror` に解決した軸が入る。
   batch / MCP では `"mirror_x": true`(中央)/ `31.5` / `"center"` を受け付ける。
+- `fill` の拡張:
+  - `--boundary-layer`(複数可)は、そのレイヤーで色がある画素を壁にする。半透明の画素も壁で、レイヤーが非表示でも使える。
+    壁の上から塗り始めるとエラー。
+  - `--grow N` は塗った範囲を斜めも含めて N ピクセル(0〜64)広げ、半透明の縁やぼけた縁に残る隙間を埋める。
+    `--boundary-layer` があるときは壁の下だけへ広がり、線を越えない。線の両側を別の色で塗るなら、線の太さの半分までにする。
+    `--boundary-layer` がないときは隣の画素を上書きするので、同じレイヤーの線も N ピクセル細る。
+  - `--tolerance` は開始点の色に近い色まで塗る。値は RGBA の差の二乗和の平方根(白と `#e0e0e0` で約54、白と黒で約442)。
+  - 応答の `filled` に、広げる前の範囲の画素数・`bbox`・端に触れた辺 `touches_edge` が入る。`--boundary-layer` か `--region` を
+    指定して端に触れたときは、輪郭に隙間がある疑いとして `warnings` にも出る。囲みのはずなら `undo` して隙間を塞ぐ。
 - 座標の整数値はピクセル中心を指す。`polygon` / `curve` の頂点は小数も可。
 - `line --width N`(N>=2)は幅 N の帯を塗る。端点は角で、始点・終点ピクセルまで。偶数幅は中心線の上/左へ寄る。
   `--dash on,off` はピクセル単位の破線(`line` / `curve` 共通)。
@@ -456,7 +467,8 @@ paint guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --e
 
 ```sh
 paint stamp --from art/parts/badge.paint [--layer badge] [--frame 0] --x 0 --y 0 [--blend]
-paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize]
+paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize] [--scale 0.5 | --fit] [--resample average|nearest] \
+    [--background <色|auto>] [--background-all] [--background-tolerance 250]
 ```
 
 - `stamp` は他の `.paint` の合成結果(`--layer` 指定時はそのレイヤー。非表示でも可)をアクティブレイヤーへ貼る。
@@ -464,6 +476,17 @@ paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize]
   完全透明のピクセルは貼らない(貼り先を消さない)。`--blend` で半透明を合成。はみ出しはクリップ。
 - `import png` は PNG を新規レイヤー(最上層・アクティブ)として取り込む。RGB / インデックス / グレー / 16bit も可。
   `--quantize` でパレット最近傍色へ減色する。palette `locked` では `--quantize` なしの取り込みは `PALETTE_VIOLATION`。
+  - 大きさ: `--scale` は倍率(小数可)。`--fit` はキャンバスより大きい画像を縦横比を保って収め、中央に置く(小さい画像は等倍)。
+    縮小の補間は `average`(既定。細い線が途切れにくいが、中間色と半透明が生まれる)か `nearest`(元の色だけを使う)。拡大は常に nearest。
+  - 背景: `--background` は `guide set` と同じく、外周に接するその色の連結領域を透明にする。`--background-all` で輪郭の内側も透明にする。
+    `--background-tolerance` は背景色に近い色も含める(距離は `fill` の `--tolerance` と同じ)。透明にしてから縮小するので、白は線に混ざらない。
+  - 応答の `placed` に実際の配置と大きさ、`background.excluded_pixels` に透明にした画素数(元画像で数える)が入る。
+- 白地に黒い線の絵を取り込んで着色する手順:
+  ```sh
+  paint import png --input line.png --layer line --fit --background auto --background-all --background-tolerance 250
+  paint layer add --name color --index 0     # 線画の下に色レイヤーを敷く
+  paint fill --x 50 --y 37 --color skin --boundary-layer line --grow 1
+  ```
 - どちらも palette の制約(limited=警告 / locked=エラー)を貼り込む色に適用する。
 
 ### palette
