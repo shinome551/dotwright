@@ -781,7 +781,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "paint-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "paint-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64",
  "chrono",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "paint-mcp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64",
  "clap",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "paint-ops"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "paint-core",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "paint-web"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "base64",
