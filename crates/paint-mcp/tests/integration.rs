@@ -12,7 +12,7 @@ use tokio::process::Command;
 type Client = RunningService<RoleClient, ()>;
 
 async fn spawn_server(file: &std::path::Path) -> Client {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_paint-mcp"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotwright-mcp"));
     cmd.arg("--file").arg(file);
     ().serve(TokioChildProcess::new(cmd).expect("spawn server"))
         .await

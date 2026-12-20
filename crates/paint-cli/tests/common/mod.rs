@@ -8,7 +8,7 @@ use assert_cmd::prelude::*;
 use serde_json::Value;
 
 pub fn paint(file: &Path, args: &[&str]) -> (bool, Value) {
-    let output = Command::cargo_bin("paint")
+    let output = Command::cargo_bin("dotwright")
         .unwrap()
         // 開発者の環境でログを止めていてもログ記録のテストが成り立つようにする
         .env_remove("PAINT_NO_LOG")

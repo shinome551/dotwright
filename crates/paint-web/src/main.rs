@@ -1,9 +1,9 @@
 use clap::Parser;
 use paint_web::{api, state};
 
-/// ペイントツール操作ログの可視化サーバ
+/// Dotwright 操作ログの可視化サーバ
 #[derive(Parser)]
-#[command(name = "paint-web", version)]
+#[command(name = "dotwright-web", version)]
 struct Args {
     /// .paint ファイルを探索するルートディレクトリ
     #[arg(long, default_value = ".")]
@@ -25,6 +25,6 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
-    println!("paint-web: http://{addr}/  (root: {})", root.display());
+    println!("dotwright-web: http://{addr}/  (root: {})", root.display());
     axum::serve(listener, app).await.expect("server error");
 }

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "dotwright-mcp"
+path = "src/main.rs"
+
 [dependencies]
 paint-core = { path = "../paint-core" }
 paint-ops = { path = "../paint-ops" }

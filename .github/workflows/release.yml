@@ -63,7 +63,7 @@ jobs:
             smoke: true
     runs-on: ${{ matrix.os }}
     env:
-      NAME: sprite-paint-tool-${{ needs.version.outputs.label }}-${{ matrix.target }}
+      NAME: dotwright-${{ needs.version.outputs.label }}-${{ matrix.target }}
       EXT: ${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
       - uses: actions/checkout@v7
@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "dist/$NAME"
-          for bin in paint paint-mcp paint-web; do
+          for bin in dotwright dotwright-mcp dotwright-web; do
             cp "target/${{ matrix.target }}/release/$bin$EXT" "dist/$NAME/"
           done
           cp README.md "dist/$NAME/"

@@ -141,7 +141,7 @@ async fn api_end_to_end() {
     // フロントページ
     let (status, body) = get(&app, "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&body).contains("paint-web"));
+    assert!(String::from_utf8_lossy(&body).contains("dotwright-web"));
 
     // プロジェクト一覧
     let data = get_json(&app, "/api/projects").await;

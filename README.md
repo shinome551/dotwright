@@ -1,7 +1,11 @@
-# paint-tool
+# Dotwright
 
 AIエージェント向けのピクセルアート編集CLI。全コマンドが stdout に JSON を1オブジェクト返すため、
 LLMエージェントがパース・自己検証しながらドット絵を作成できる。
+
+> **0.10.0 以前から更新する場合**: 名前を Dotwright に改め、バイナリ `paint` / `paint-mcp` / `paint-web` は
+> `dotwright` / `dotwright-mcp` / `dotwright-web` になった。旧名のバイナリは同梱しないので、スクリプトと MCP 設定のパスを
+> 書き換える。`.paint` ファイルと操作ログの形式、サブコマンド、MCP のツール名、環境変数 `PAINT_NO_LOG` は変わらない。
 
 ## 特徴
 
@@ -10,40 +14,40 @@ LLMエージェントがパース・自己検証しながらドット絵を作�
 - **レイヤー・パレット・undo/redo・checkpoint** を完備
 - **アニメーション**: フレームごとに独立したレイヤースタック。スプライトシートPNG・APNG / GIF出力
 - **観察API**: `analyze`(bbox・透明率・色分布・色面クラスタ・周波数帯域比・線の質)/ `diff`(checkpoint比較・レイヤー別内訳・差分可視化PNG)/ `preview`(拡大PNG。反転・グレースケール・ぼかし・縮小でも見られる)/ `guide`(参照画像の重ね合わせと差分測定)
-- **MCPサーバ**: `paint-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
+- **MCPサーバ**: `dotwright-mcp`(stdio)。CLIと同じコマンド体系をMCPツールとして公開し、preview/diffはbase64画像で返却
 - **操作ログ**: 全操作(CLI / MCP / batch内)を `<project>.log.jsonl` へ自動記録(session_id・リプレイ起点シード付き)。`log analyze` で高レベルAPI候補となる頻出操作列を集計。`--no-log` / `PAINT_NO_LOG=1` で無効化
 - **出力の要約**: `--summary`(batch は効かなかった操作と警告だけ、info はパレット省略)、`analyze --fields`、`info --no-palette`
-- **Web UI**: `paint-web` がログをリプレイして各ステップの中間画像・差分・統計をブラウザで可視化
+- **Web UI**: `dotwright-web` がログをリプレイして各ステップの中間画像・差分・統計をブラウザで可視化
 
 ## インストール
 
 ### ビルド済みバイナリ(Rust 環境不要)
 
-[Releases](https://github.com/shinome551/sprite-paint-tool/releases) から環境に合うアーカイブを取得して展開する。
-`paint`(CLI)・`paint-mcp`(MCPサーバ)・`paint-web`(ログビューア)と、README・`docs/agent-guide.md` が入っている。
+[Releases](https://github.com/shinome551/dotwright/releases) から環境に合うアーカイブを取得して展開する。
+`dotwright`(CLI)・`dotwright-mcp`(MCPサーバ)・`dotwright-web`(ログビューア)と、README・`docs/agent-guide.md` が入っている。
 
 | 環境 | アーカイブ |
 |---|---|
-| Linux x86_64(静的リンク) | `sprite-paint-tool-<版>-x86_64-unknown-linux-musl.tar.gz` |
-| macOS Apple Silicon | `sprite-paint-tool-<版>-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `sprite-paint-tool-<版>-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `sprite-paint-tool-<版>-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64(静的リンク) | `dotwright-<版>-x86_64-unknown-linux-musl.tar.gz` |
+| macOS Apple Silicon | `dotwright-<版>-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `dotwright-<版>-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `dotwright-<版>-x86_64-pc-windows-msvc.zip` |
 
 ```sh
 # 例: Linux x86_64 で最新リリースを取得する(gh が無ければ Releases ページから直接ダウンロード)
-gh release download --repo shinome551/sprite-paint-tool --pattern "*x86_64-unknown-linux-musl.tar.gz"
-tar xzf sprite-paint-tool-*-x86_64-unknown-linux-musl.tar.gz
-./sprite-paint-tool-*-x86_64-unknown-linux-musl/paint --help
+gh release download --repo shinome551/dotwright --pattern "*x86_64-unknown-linux-musl.tar.gz"
+tar xzf dotwright-*-x86_64-unknown-linux-musl.tar.gz
+./dotwright-*-x86_64-unknown-linux-musl/dotwright --help
 ```
 
 `SHA256SUMS` で改ざんや破損を確認できる(`sha256sum -c SHA256SUMS --ignore-missing`)。
-macOS で「開発元を確認できない」と表示された場合は `xattr -d com.apple.quarantine paint paint-mcp paint-web` で隔離属性を外す。
+macOS で「開発元を確認できない」と表示された場合は `xattr -d com.apple.quarantine dotwright dotwright-mcp dotwright-web` で隔離属性を外す。
 
 ### ソースからビルド
 
 ```sh
 git clone <this-repo>
-cd paint-tool
+cd dotwright
 cargo install --path crates/paint-cli
 # または開発中はビルドのみ
 cargo build --release   # → target/release/paint
@@ -53,24 +57,24 @@ cargo build --release   # → target/release/paint
 
 ```sh
 # 32x32 のキャンバスを作成(既定ファイル ./canvas.paint)
-paint new --width 32 --height 32
+dotwright new --width 32 --height 32
 
 # パレット登録と描画
-paint palette add --name skin --color "#f0c8a0"
-paint draw rect --x 8 --y 8 --width 16 --height 16 --color skin --fill
-paint draw line --x1 8 --y1 8 --x2 23 --y2 23 --color "#000000"
-paint fill --x 0 --y 0 --color "#87ceeb"
+dotwright palette add --name skin --color "#f0c8a0"
+dotwright draw rect --x 8 --y 8 --width 16 --height 16 --color skin --fill
+dotwright draw line --x1 8 --y1 8 --x2 23 --y2 23 --color "#000000"
+dotwright fill --x 0 --y 0 --color "#87ceeb"
 
 # 変更前の状態を保存 → 編集 → 差分確認 → 気に入らなければ undo
-paint checkpoint save --name before-shading
-paint draw rect --x 8 --y 20 --width 16 --height 4 --color "#c89878" --fill
-paint diff --from before-shading --output diff.png
-paint undo
+dotwright checkpoint save --name before-shading
+dotwright draw rect --x 8 --y 20 --width 16 --height 4 --color "#c89878" --fill
+dotwright diff --from before-shading --output diff.png
+dotwright undo
 
 # 確認・出力
-paint analyze
-paint preview --output preview.png     # 長辺256px以上に自動拡大
-paint export --output final.png --scale 8
+dotwright analyze
+dotwright preview --output preview.png     # 長辺256px以上に自動拡大
+dotwright export --output final.png --scale 8
 ```
 
 すべてのコマンドは `--file <path>` で対象ファイルを指定できる(既定 `./canvas.paint`)。
@@ -100,17 +104,17 @@ paint export --output final.png --scale 8
 
 ## MCPサーバ
 
-`paint-mcp` は同じエンジンをMCP(Model Context Protocol)ツールとして公開するstdioサーバ。
+`dotwright-mcp` は同じエンジンをMCP(Model Context Protocol)ツールとして公開するstdioサーバ。
 対象ファイルは起動引数で固定し、状態はメモリ保持しつつ変更系操作ごとに保存する。
 
 ```sh
-cargo build --release   # → target/release/paint-mcp
+cargo build --release   # → target/release/dotwright-mcp
 ```
 
 MCPクライアント設定例(Claude Code):
 
 ```sh
-claude mcp add paint -- /path/to/paint-mcp --file /path/to/canvas.paint
+claude mcp add dotwright -- /path/to/dotwright-mcp --file /path/to/canvas.paint
 ```
 
 - ツール名はCLIコマンドに対応(`draw_pixel`, `region_move`, `checkpoint_save`, `batch` など)
@@ -119,7 +123,7 @@ claude mcp add paint -- /path/to/paint-mcp --file /path/to/canvas.paint
 
 ## Web UI(操作ログビューア)
 
-`paint-web` は操作ログを可視化するローカルWebサーバ。ログを `log.seed` / `new` を起点に
+`dotwright-web` は操作ログを可視化するローカルWebサーバ。ログを `log.seed` / `new` を起点に
 リプレイして各ステップ直後のキャンバスを再構成する(`.paint` の現在状態には触れない)。
 
 ```sh
@@ -132,7 +136,7 @@ cargo run -p paint-web -- --root . --port 8735
 - **差分**: 任意の2ステップ間の diff 画像(追加=緑 / 削除=赤 / 変色=黄)と統計。`from=-1` で初期状態と比較
 - `--root` 以下の複数 `.paint` を横断して閲覧できる
 - ログ導入以前から存在するプロジェクトは、次の変更操作時に現在状態がシードとして自動記録される
-  (または `paint log seed` で手動追記)。シード以前のステップは画像なしで一覧のみ表示
+  (または `dotwright log seed` で手動追記)。シード以前のステップは画像なしで一覧のみ表示
 
 ## 開発
 
@@ -149,6 +153,6 @@ cargo clippy --workspace --all-targets
 
 - `crates/paint-core` — エンジン(データモデル・描画・履歴・分析・入出力)
 - `crates/paint-ops` — CLI/MCP共有のコマンド実装層(引数定義・操作関数・JSON応答構築・batch)
-- `crates/paint-cli` — clapベースCLI(バイナリ名 `paint`)
-- `crates/paint-mcp` — MCPサーバ(rmcp / stdio、バイナリ名 `paint-mcp`)
-- `crates/paint-web` — 操作ログ可視化Webサーバ(axum、バイナリ名 `paint-web`)
+- `crates/paint-cli` — clapベースCLI(バイナリ名 `dotwright`)
+- `crates/paint-mcp` — MCPサーバ(rmcp / stdio、バイナリ名 `dotwright-mcp`)
+- `crates/paint-web` — 操作ログ可視化Webサーバ(axum、バイナリ名 `dotwright-web`)

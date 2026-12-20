@@ -1,6 +1,6 @@
-# paint エージェント向け利用ガイド
+# Dotwright エージェント向け利用ガイド
 
-`paint` はピクセルアートをコマンドラインから編集するツール。全コマンドが stdout に JSON を
+Dotwright(コマンド名 `dotwright`)はピクセルアートをコマンドラインから編集するツール。全コマンドが stdout に JSON を
 1オブジェクト返す(成功時 exit 0、失敗時 exit 1)。このガイドはエージェントがそのまま
 プロンプトに取り込める形で、コマンドリファレンスと典型ワークフローをまとめる。
 
@@ -45,8 +45,8 @@
 ### canvas
 
 ```sh
-paint new --width 32 --height 32 [--background <color>] [--palette art/palettes/pawa.gpl] [--force]
-paint info [--no-palette]    # --no-palette でパレット一覧を省く(件数は palette_size)
+dotwright new --width 32 --height 32 [--background <color>] [--palette art/palettes/pawa.gpl] [--force]
+dotwright info [--no-palette]    # --no-palette でパレット一覧を省く(件数は palette_size)
 ```
 
 - `new`: `background` レイヤー1枚で作成。既存ファイルは `--force` なしではエラー。最大 4096x4096。
@@ -57,15 +57,15 @@ paint info [--no-palette]    # --no-palette でパレット一覧を省く(件�
 ### layer
 
 ```sh
-paint layer add --name body [--index <n>]     # 透明レイヤー追加(既定は最上層)+アクティブ化
-paint layer select --name body                # アクティブ切替
-paint layer list
-paint layer show --name body / paint layer hide --name body
-paint layer opacity --name shadow --opacity 128   # 不透明度 0-255(合成・export 時にアルファへ乗算)
-paint layer describe --name body --tag character_body --description "主人公の胴体"
-paint layer remove --name body                # 最後の1枚は削除不可
-paint layer merge --name body --into background   # 上を下へ合成して上を削除
-paint layer add --name scene --depth-buffer   # 深度付きレイヤー(下の「深度」)
+dotwright layer add --name body [--index <n>]     # 透明レイヤー追加(既定は最上層)+アクティブ化
+dotwright layer select --name body                # アクティブ切替
+dotwright layer list
+dotwright layer show --name body / dotwright layer hide --name body
+dotwright layer opacity --name shadow --opacity 128   # 不透明度 0-255(合成・export 時にアルファへ乗算)
+dotwright layer describe --name body --tag character_body --description "主人公の胴体"
+dotwright layer remove --name body                # 最後の1枚は削除不可
+dotwright layer merge --name body --into background   # 上を下へ合成して上を削除
+dotwright layer add --name scene --depth-buffer   # 深度付きレイヤー(下の「深度」)
 ```
 
 - `describe` は VLM 向けメタデータ。空文字 `--tag ""` でクリア。`info` / `analyze` / `layer list` に出る。
@@ -75,26 +75,26 @@ paint layer add --name scene --depth-buffer   # 深度付きレイヤー(下の�
 ### draw / fill(アクティブレイヤー対象)
 
 ```sh
-paint draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
-paint draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,1] [--blend]
-paint draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
-paint draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
-paint draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
+dotwright draw pixel --x 3 --y 4 --color "#ff0000" [--blend]
+dotwright draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--dash 2,1] [--blend]
+dotwright draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
+dotwright draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
+dotwright draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
     # 線と多角形は、--space "横,高さ,奥行き ..." でパース付きでも描ける(下の「パース補助」)
-paint draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
-paint draw curve --points "20,4 8,20 14,44" --color hair --width-start 12 --width-end 0   # 先細りの帯(毛束・羽根・草・尻尾)。line も同じ
+dotwright draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
+dotwright draw curve --points "20,4 8,20 14,44" --color hair --width-start 12 --width-end 0   # 先細りの帯(毛束・羽根・草・尻尾)。line も同じ
     # [--cap-start flat|round|pointed] [--cap-end flat|round|pointed] で端の形を選ぶ
-paint draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
-paint draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
-paint fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
-paint fill --x 50 --y 37 --color skin --boundary-layer line [--boundary-layer line2] [--grow 1] [--tolerance 60] [--region head]
+dotwright draw text --x 5 --y 4 --text "x2" --color white [--font 5x7|3x5] [--scale 2] [--spacing 1]
+dotwright draw gradient --x 0 --y 0 --width 32 --height 16 --from sky --to sea [--axis v|h] [--dither none|bayer4]
+dotwright fill --x 0 --y 0 --color sky      # 開始点と同色の4連結領域を置換
+dotwright fill --x 50 --y 37 --color skin --boundary-layer line [--boundary-layer line2] [--grow 1] [--tolerance 60] [--region head]
     # 別レイヤーの線画を壁にして、囲まれた領域をアクティブレイヤーに塗る
-paint outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
-paint draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
-paint draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
-paint draw scatter --stamp '##\n.#' --stamp '#' --legend '{"#": "leaf|leaf_dark", ".": null}' --density 0.3 \
+dotwright outline --color outline [--layer glyph] [--corners]   # 不透明部の外周を1px縁取る
+dotwright draw ellipse --x 20 --y 24 --width 6 --height 4 --color eye --fill --mirror-x   # 左右対称に両目を描く
+dotwright draw grid --x 24 --y 25 --map $'.##.\n#..#' --legend '{".": null, "#": "outline"}' [--blend] [--mirror-x]  # 文字グリッドで一括描画
+dotwright draw scatter --stamp '##\n.#' --stamp '#' --legend '{"#": "leaf|leaf_dark", ".": null}' --density 0.3 \
     [--region tree] [--mask-layer foliage] [--spacing 3] [--flip-x] [--flip-y] [--rotate] [--seed 1] [--blend]   # 葉・草・星などを散らす
-paint draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"#": "brick|brick_dark", ".": "mortar"}' \
+dotwright draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"#": "brick|brick_dark", ".": "mortar"}' \
     --grid 8,4 [--origin 0,0] [--row-shift 4] [--mask-layer wall]   # 格子状に敷き詰める(レンガ・瓦・タイル・チェック柄)
 ```
 
@@ -168,14 +168,14 @@ paint draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend '{"
 ### region(アクティブレイヤー対象)
 
 ```sh
-paint region copy --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0
-paint region move --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0   # 移動元は透明化
-paint region mirror --axis h [--x --y --width --height]    # h=左右反転 v=上下反転。領域省略=全体
-paint region recolor --from-color "#ff0000" --to-color "#aa0000" [--x --y --width --height]
-paint region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/180/270
-paint region scale --x 0 --y 0 --width 8 --height 8 \
+dotwright region copy --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0
+dotwright region move --x 0 --y 0 --width 8 --height 8 --to-x 16 --to-y 0   # 移動元は透明化
+dotwright region mirror --axis h [--x --y --width --height]    # h=左右反転 v=上下反転。領域省略=全体
+dotwright region recolor --from-color "#ff0000" --to-color "#aa0000" [--x --y --width --height]
+dotwright region rotate --degrees 90 [--x --y --width --height]   # 時計回り 90/180/270
+dotwright region scale --x 0 --y 0 --width 8 --height 8 \
     --to-x 16 --to-y 0 --to-width 4 --to-height 4   # nearest neighbor拡縮。移動元は保持
-paint region warp --x 40 --y 22 --radius 12 --dx 3 --dy -2 [--falloff smooth|linear]   # 円の中の絵をつまんで動かす
+dotwright region warp --x 40 --y 22 --radius 12 --dx 3 --dy -2 [--falloff smooth|linear]   # 円の中の絵をつまんで動かす
 ```
 
 - region系は移動元・移動先とも**矩形全体がキャンバス内**でなければ `OUT_OF_BOUNDS`(部分クリップしない)。
@@ -199,19 +199,19 @@ paint region warp --x 40 --y 22 --radius 12 --dx 3 --dy -2 [--falloff smooth|lin
 意味的領域(頭・体など)を名前付きbboxとして登録し、以後は座標の代わりに名前で参照する。
 
 ```sh
-paint region define --name head --x 8 --y 2 --width 12 --height 10   # 同名は上書き
-paint region list
-paint region undefine --name head
+dotwright region define --name head --x 8 --y 2 --width 12 --height 10   # 同名は上書き
+dotwright region list
+dotwright region undefine --name head
 ```
 
 登録後は region系操作と観察系コマンドの `--region <name>` で参照できる:
 
 ```sh
-paint region recolor --region head --from-color "#ff0000" --to-color "#cc3333"
-paint region move --region head --to-x 10 --to-y 2
-paint analyze --region head          # 統計をregion内に限定
-paint diff --from cp --region head   # region内の変更だけ数える
-paint preview --output head.png --region head [--grid]   # regionを切り抜き
+dotwright region recolor --region head --from-color "#ff0000" --to-color "#cc3333"
+dotwright region move --region head --to-x 10 --to-y 2
+dotwright analyze --region head          # 統計をregion内に限定
+dotwright diff --from cp --region head   # region内の変更だけ数える
+dotwright preview --output head.png --region head [--grid]   # regionを切り抜き
 ```
 
 - 登録しなくても `--region 8,2,12,10`(`x,y,width,height`)のように座標をその場で渡せる。
@@ -225,10 +225,10 @@ paint preview --output head.png --region head [--grid]   # regionを切り抜き
 ### 観察・取得
 
 ```sh
-paint get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
-paint get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}'] [--hex]
+dotwright get pixel --x 3 --y 4 [--layer body]    # layer省略時は可視レイヤーの合成結果
+dotwright get grid [--region head | --x 20 --y 20 --width 16 --height 12] [--layer body] [--legend '{"o": "outline"}'] [--hex]
     # 領域を文字グリッドで返す(省略時はキャンバス全体。最大16384セル)
-paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
+dotwright analyze [--layer body] [--region head] [--top-colors 16] [--fields non_transparent_bbox,symmetry]
     # --fields: 応答を指定フィールドだけに絞る(カンマ区切り・繰り返し可。未知の名前は有効な名前付きで INVALID_ARGUMENT)
     # --background auto|<color>: 画像の外周に接するその色の連結領域を透明扱いにして集計する
     #   (auto は四隅のうち3つ以上が同じ不透明色ならその色。揃わなければ INVALID_ARGUMENT)
@@ -236,10 +236,10 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --bands: 周波数帯域比 frequency_bands も計算する(--fields frequency_bands でも可)
     # --lines: 線の質 lines も調べる。--line-color <color> でその色の線だけに絞る(--lines は省略可)
     # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
-paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
-paint export --output final.png [--scale 8]           # 既定scale=1
-paint compact --output share.paint [--drop palette,definitions] [--flatten] [--force]   # 配布用の小さい .paint(下記)
-paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin] [--onion]
+dotwright diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
+dotwright export --output final.png [--scale 8]           # 既定scale=1
+dotwright compact --output share.paint [--drop palette,definitions] [--flatten] [--force]   # 配布用の小さい .paint(下記)
+dotwright preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin] [--onion]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
     # --region: 指定した矩形に切り抜き(--gridのラベルは絶対座標のまま)
@@ -256,7 +256,7 @@ paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale
     # --background "#282c34": 透明部をその色で埋める(UI の背景色上での見え方の確認。--grid と併用可)
     # --max-side 640: 長辺を 640px 以下に収める。大判(背景など)は整数分の1へ平均縮小(応答の downscale)、
     #   小さい素材は収まる最大の整数倍で拡大。--scale / --grid とは併用不可。export には影響しない
-paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output sheet.png \
+dotwright montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output sheet.png \
     [--scale 4] [--with-1x] [--columns 8] [--padding 8] [--background "#282c34"]
 ```
 
@@ -383,13 +383,13 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
 画素ごとに比べるので、奥行きのある建物と車の前後も、面を切り分けずに正しく出る。
 
 ```sh
-paint layer add --name scene --depth-buffer
-paint draw polygon --points "48,36 112,68 112,44 48,12" --fill --color wall --depth "48,36,4 112,68,12 48,12,4"
-paint draw polygon --points "60,30 66,33 66,24 60,21" --fill --color window --depth "48,36,4 112,68,12 48,12,4"   # 壁と同じ値
-paint draw ellipse --x 48 --y 30 --width 17 --height 17 --fill --color leaf --depth 9     # 木・人などは一定値でよい
-paint preview --depth --output depth.png      # 深度の表示。手前ほど明るく、描かれていない画素は透明
-paint layer depth-reset --name scene [--region 0,0,32,32]   # 深度だけを戻す(色は残る)
-paint layer depth-remove --name scene         # 描き終えたら通常のレイヤーにして仕上げる
+dotwright layer add --name scene --depth-buffer
+dotwright draw polygon --points "48,36 112,68 112,44 48,12" --fill --color wall --depth "48,36,4 112,68,12 48,12,4"
+dotwright draw polygon --points "60,30 66,33 66,24 60,21" --fill --color window --depth "48,36,4 112,68,12 48,12,4"   # 壁と同じ値
+dotwright draw ellipse --x 48 --y 30 --width 17 --height 17 --fill --color leaf --depth 9     # 木・人などは一定値でよい
+dotwright preview --depth --output depth.png      # 深度の表示。手前ほど明るく、描かれていない画素は透明
+dotwright layer depth-reset --name scene [--region 0,0,32,32]   # 深度だけを戻す(色は残る)
+dotwright layer depth-remove --name scene         # 描き終えたら通常のレイヤーにして仕上げる
 ```
 
 - 深度は**大きいほど手前**。保存済みの深度以上の画素だけが書かれ、同じ深度なら後から描いた方が勝つ。
@@ -419,10 +419,10 @@ paint layer depth-remove --name scene         # 描き終えたら通常のレ�
 操作列に名前とパラメータを付けて登録し、値を変えながら何度でも描く。目・窓・リボンなどの部品、模様、フラクタルに使う。
 
 ```sh
-paint define --input tri.json                  # 登録(同じ名前は置き換え)
-paint place --name tri --x 0 --y 0 [--params '{"n": 6}'] [--flip-x] [--flip-y] [--blend]
-paint definitions [--name tri]                 # 一覧。--name で全内容を define に渡せる形で返す
-paint undefine --name tri
+dotwright define --input tri.json                  # 登録(同じ名前は置き換え)
+dotwright place --name tri --x 0 --y 0 [--params '{"n": 6}'] [--flip-x] [--flip-y] [--blend]
+dotwright definitions [--name tri]                 # 一覧。--name で全内容を define に渡せる形で返す
+dotwright undefine --name tri
 ```
 
 `tri.json`(シェルピンスキーの三角形。深さは `n` だけで変わる):
@@ -463,14 +463,14 @@ paint undefine --name tri
 消失点を登録しておき、奥行きのある座標で壁・窓・道路を描く。画面の座標だけを計算することもできる。
 
 ```sh
-paint perspective set --horizon 40 --vp 64 --origin 20,90 [--distance 60]   # 一点透視(正面から見た街路)
-paint perspective set --horizon 40 --vp -30 --vp2 220 --origin 60,100       # 二点透視(建物を角から見た構図)
-paint perspective info
-paint perspective clear
-paint draw polygon --space "0,0,0 0,40,0 0,40,30 0,0,30" --color brick --fill   # 奥へ伸びる壁を直接描く
-paint draw line --space "0,40,0 0,40,30" --color black [--width 2]               # 3点以上は折れ線
-paint perspective project --points "0,0,0 0,40,0 0,40,30 0,0,30"   # 空間 → 画面(描かずに計算だけ)
-paint perspective locate --points "35,70" [--x 0 | --y 0 | --z 10] # 画面 → 空間(省略時は地面の上)
+dotwright perspective set --horizon 40 --vp 64 --origin 20,90 [--distance 60]   # 一点透視(正面から見た街路)
+dotwright perspective set --horizon 40 --vp -30 --vp2 220 --origin 60,100       # 二点透視(建物を角から見た構図)
+dotwright perspective info
+dotwright perspective clear
+dotwright draw polygon --space "0,0,0 0,40,0 0,40,30 0,0,30" --color brick --fill   # 奥へ伸びる壁を直接描く
+dotwright draw line --space "0,40,0 0,40,30" --color black [--width 2]               # 3点以上は折れ線
+dotwright perspective project --points "0,0,0 0,40,0 0,40,30 0,0,30"   # 空間 → 画面(描かずに計算だけ)
+dotwright perspective locate --points "35,70" [--x 0 | --y 0 | --z 10] # 画面 → 空間(省略時は地面の上)
 ```
 
 - 空間の座標は `横,高さ,奥行き`。`--origin` の点(地面の上)が `0,0,0` で、そこでの1画素が長さの単位。高さは上が正、奥行きは奥が正。
@@ -493,12 +493,12 @@ paint perspective locate --points "35,70" [--x 0 | --y 0 | --z 10] # 画面 → 
 見本の画像を下絵として `.paint` に埋め込み、重ねて見る・差を測る。
 
 ```sh
-paint guide set --input ref.png [--x 0 --y 0] [--scale 0.25] [--opacity 128] [--background auto]
-paint guide adjust [--x 2] [--y -1] [--scale 0.3] [--opacity 96]   # 指定した項目だけ変える
-paint guide info
-paint guide clear
-paint preview --output over.png --guide [--region 8,2,12,10] [--grid]
-paint guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --exclude-layer background] \
+dotwright guide set --input ref.png [--x 0 --y 0] [--scale 0.25] [--opacity 128] [--background auto]
+dotwright guide adjust [--x 2] [--y -1] [--scale 0.3] [--opacity 96]   # 指定した項目だけ変える
+dotwright guide info
+dotwright guide clear
+dotwright preview --output over.png --guide [--region 8,2,12,10] [--grid]
+dotwright guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --exclude-layer background] \
     [--output gd.png] [--scale <n>]
 ```
 
@@ -517,13 +517,13 @@ paint guide diff [--mode silhouette|heatmap] [--region head] [--layer body | --e
 頭頂・顎・目などの目印を見本と絵の両方に置き、比率がどれだけずれているかを数値で得る。点は自分で置く(自動検出はしない)。
 
 ```sh
-paint landmark add --name top --x 52 --y 14 --on guide                    # 見本の上の点(キャンバス座標)
-paint landmark add --name top --x 410 --y 96 --on guide --source-coords   # 同じく、元画像の画素座標で指定
-paint landmark add --name top --x 50 --y 12                               # 絵の上の点(--on canvas が既定)
-paint landmark list
-paint landmark remove --name top [--on canvas|guide]                      # --on の省略時は両側
-paint measure --pair y:top:chin --ratio "eye=y:top:eye/y:top:chin" --ratio "shoulder=x:sh_l:sh_r/y:top:chin"
-paint preview --output marks.png --guide --landmarks [--landmark-line top:chin]
+dotwright landmark add --name top --x 52 --y 14 --on guide                    # 見本の上の点(キャンバス座標)
+dotwright landmark add --name top --x 410 --y 96 --on guide --source-coords   # 同じく、元画像の画素座標で指定
+dotwright landmark add --name top --x 50 --y 12                               # 絵の上の点(--on canvas が既定)
+dotwright landmark list
+dotwright landmark remove --name top [--on canvas|guide]                      # --on の省略時は両側
+dotwright measure --pair y:top:chin --ratio "eye=y:top:eye/y:top:chin" --ratio "shoulder=x:sh_l:sh_r/y:top:chin"
+dotwright preview --output marks.png --guide --landmarks [--landmark-line top:chin]
 ```
 
 - 座標は整数がピクセルの中心で、小数も使える。見本の上の位置は `preview --guide --grid` で読むとキャンバス座標になる。
@@ -552,8 +552,8 @@ paint preview --output marks.png --guide --landmarks [--landmark-line top:chin]
 ### 部品の流用(stamp / import png)
 
 ```sh
-paint stamp --from art/parts/badge.paint [--layer badge] [--frame 0] --x 0 --y 0 [--blend]
-paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize] [--scale 0.5 | --fit] [--resample average|nearest] \
+dotwright stamp --from art/parts/badge.paint [--layer badge] [--frame 0] --x 0 --y 0 [--blend]
+dotwright import png --input ref.png --layer ref [--x 0 --y 0] [--quantize] [--scale 0.5 | --fit] [--resample average|nearest] \
     [--background <色|auto>] [--background-all] [--background-tolerance 250]
 ```
 
@@ -569,22 +569,22 @@ paint import png --input ref.png --layer ref [--x 0 --y 0] [--quantize] [--scale
   - 応答の `placed` に実際の配置と大きさ、`background.excluded_pixels` に透明にした画素数(元画像で数える)が入る。
 - 白地に黒い線の絵を取り込んで着色する手順:
   ```sh
-  paint import png --input line.png --layer line --fit --background auto --background-all --background-tolerance 250
-  paint layer add --name color --index 0     # 線画の下に色レイヤーを敷く
-  paint fill --x 50 --y 37 --color skin --boundary-layer line --grow 1
+  dotwright import png --input line.png --layer line --fit --background auto --background-all --background-tolerance 250
+  dotwright layer add --name color --index 0     # 線画の下に色レイヤーを敷く
+  dotwright fill --x 50 --y 37 --color skin --boundary-layer line --grow 1
   ```
 - どちらも palette の制約(limited=警告 / locked=エラー)を貼り込む色に適用する。
 
 ### palette
 
 ```sh
-paint palette add --name skin --color "#f0c8a0"
-paint palette remove --name skin
-paint palette list
-paint palette mode [--set free|limited|locked]   # 省略時は現在値を表示
-paint quantize [--region head] [--x --y --width --height]   # パレット最近傍色へ減色
-paint palette import --from art/palettes/pawa.gpl [--replace]   # .gpl / .hex / 他の .paint
-paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
+dotwright palette add --name skin --color "#f0c8a0"
+dotwright palette remove --name skin
+dotwright palette list
+dotwright palette mode [--set free|limited|locked]   # 省略時は現在値を表示
+dotwright quantize [--region head] [--x --y --width --height]   # パレット最近傍色へ減色
+dotwright palette import --from art/palettes/pawa.gpl [--replace]   # .gpl / .hex / 他の .paint
+dotwright palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 ```
 
 - `palette import` は同名の色を更新し、未登録を末尾へ追加する(`--replace` で既存を捨てる)。undo 可能。
@@ -607,9 +607,9 @@ paint palette export --output art/palettes/pawa.gpl            # .gpl / .hex
 ### batch(複数操作の一括実行)
 
 ```sh
-paint batch ops.json
-paint batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [--background <color>] [--force] ops.json
-paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)。MCP では batch の summary: true
+dotwright batch ops.json
+dotwright batch --create --width 32 --height 32 [--palette art/palettes/pawa.gpl] [--background <color>] [--force] ops.json
+dotwright --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)。MCP では batch の summary: true
 ```
 
 `ops.json` は操作の配列。`command` はサブコマンド名をドット区切り、`args` はCLIオプションと同名
@@ -643,11 +643,11 @@ paint --summary batch ops.json    # 結果を要約(no_effect / warnings だけ)
 ### history
 
 ```sh
-paint undo [--steps 3]      # 履歴が足りなければ可能な分だけ戻し steps_applied を返す
-paint redo [--steps 3]
-paint checkpoint save --name before-shading     # 同名は上書き。undo履歴の上限(50)とは別枠
-paint checkpoint restore --name before-shading  # restore自体もundo可能
-paint checkpoint list
+dotwright undo [--steps 3]      # 履歴が足りなければ可能な分だけ戻し steps_applied を返す
+dotwright redo [--steps 3]
+dotwright checkpoint save --name before-shading     # 同名は上書き。undo履歴の上限(50)とは別枠
+dotwright checkpoint restore --name before-shading  # restore自体もundo可能
+dotwright checkpoint list
 ```
 
 ### frame / sheet / animate(アニメーション)
@@ -657,22 +657,22 @@ paint checkpoint list
 export など)は常に**アクティブフレーム**が対象。
 
 ```sh
-paint frame add                          # 末尾に追加してアクティブ化(レイヤー構造を引き継ぎ全面透明)
-paint frame add --copy-from 0            # ピクセル込みの複製(duration も引き継ぐ)
-paint frame add --index 1 --duration-ms 150  # 挿入位置・表示時間の指定
-paint frame select --index 0             # アクティブフレーム切替
-paint frame list                         # index・duration_ms・active・layer_count
-paint frame remove --index 2             # 最後の1枚は削除不可
-paint frame move --index 0 --to 2        # 並べ替え
-paint frame duration --ms 80             # アクティブフレームの表示時間(1〜65535ms)
+dotwright frame add                          # 末尾に追加してアクティブ化(レイヤー構造を引き継ぎ全面透明)
+dotwright frame add --copy-from 0            # ピクセル込みの複製(duration も引き継ぐ)
+dotwright frame add --index 1 --duration-ms 150  # 挿入位置・表示時間の指定
+dotwright frame select --index 0             # アクティブフレーム切替
+dotwright frame list                         # index・duration_ms・active・layer_count
+dotwright frame remove --index 2             # 最後の1枚は削除不可
+dotwright frame move --index 0 --to 2        # 並べ替え
+dotwright frame duration --ms 80             # アクティブフレームの表示時間(1〜65535ms)
 ```
 
 ```sh
-paint sheet export --output sheet.png                # 全フレーム横一列のスプライトシート
-paint sheet export --output sheet.png --columns 4    # 4列で折り返し(端数セルは透明)
-paint animate export --output anim.png               # APNG出力(duration_ms反映、既定は無限ループ)
-paint animate export --output anim.png --scale 8 --loops 3
-paint animate export --output anim.gif               # 拡張子 .gif ならGIF(--format apng|gif で明示も可)
+dotwright sheet export --output sheet.png                # 全フレーム横一列のスプライトシート
+dotwright sheet export --output sheet.png --columns 4    # 4列で折り返し(端数セルは透明)
+dotwright animate export --output anim.png               # APNG出力(duration_ms反映、既定は無限ループ)
+dotwright animate export --output anim.png --scale 8 --loops 3
+dotwright animate export --output anim.gif               # 拡張子 .gif ならGIF(--format apng|gif で明示も可)
 ```
 
 - フレーム操作は通常のundo履歴に乗る(`frame add` → `undo` で追加が取り消される)。`frame select` だけは履歴外
@@ -684,8 +684,8 @@ paint animate export --output anim.gif               # 拡張子 .gif ならGIF(
 #### 動きの確認(frame diff / preview --onion)
 
 ```sh
-paint frame diff [--region 8,2,12,10] [--layer bird | --exclude-layer sky] [--no-loop]   # 隣り合うコマの差の一覧
-paint preview --output onion.png --onion [2] [--onion-opacity 128] [--no-loop]           # アクティブフレームの前後を重ねる
+dotwright frame diff [--region 8,2,12,10] [--layer bird | --exclude-layer sky] [--no-loop]   # 隣り合うコマの差の一覧
+dotwright preview --output onion.png --onion [2] [--onion-opacity 128] [--no-loop]           # アクティブフレームの前後を重ねる
 ```
 
 - `frame diff` は隣り合うコマの差と、**最終→先頭のループ継ぎ目**(`"loop": true`)を `pairs` に並べる。
@@ -716,13 +716,13 @@ paint preview --output onion.png --onion [2] [--onion-opacity 128] [--no-loop]  
 
 全コマンド(観察系・失敗した操作・MCPツール呼び出し含む)は自動で
 `<プロジェクトファイル>.log.jsonl` へ1行1操作のJSONLとして追記される。設定は不要。
-`--no-log`(CLI / `paint-mcp` 共通)か環境変数 `PAINT_NO_LOG=1` で記録しない(`0` / `false` / 空は無効化しない)。
+`--no-log`(CLI / `dotwright-mcp` 共通)か環境変数 `PAINT_NO_LOG=1` で記録しない(`0` / `false` / 空は無効化しない)。
 無効中に変更系操作をすると、既存のログは `<file>.log.jsonl.1` へ退避される(記録されない変更の後で古いログが
 実状態の履歴として再生されるのを防ぐ)。ログを再開すると、その時点の状態をリプレイ起点として新しく記録し直す。
 
 ```sh
-paint log analyze                                # コマンド頻度と頻出操作シーケンスを集計
-paint log analyze --max-length 6 --top 20 --min-count 3
+dotwright log analyze                                # コマンド頻度と頻出操作シーケンスを集計
+dotwright log analyze --max-length 6 --top 20 --min-count 3
 ```
 
 - `commands`: コマンド別の件数・エラー数・合計 `changed_pixels`(出現数降順)
@@ -735,12 +735,12 @@ paint log analyze --max-length 6 --top 20 --min-count 3
 ### 1. 新規作成 → 下絵 → 確認
 
 ```sh
-paint new --width 32 --height 32 --background transparent
-paint palette add --name outline --color "#1a1a2e"
-paint layer add --name body
-paint draw rect --x 10 --y 8 --width 12 --height 16 --color outline
-paint preview --output wip.png     # VLMで目視確認
-paint analyze                      # bbox・色分布で数値確認
+dotwright new --width 32 --height 32 --background transparent
+dotwright palette add --name outline --color "#1a1a2e"
+dotwright layer add --name body
+dotwright draw rect --x 10 --y 8 --width 12 --height 16 --color outline
+dotwright preview --output wip.png     # VLMで目視確認
+dotwright analyze                      # bbox・色分布で数値確認
 ```
 
 ### 2. checkpoint → 編集 → diff → 評価 → undo/採用
@@ -748,46 +748,46 @@ paint analyze                      # bbox・色分布で数値確認
 試行錯誤の基本ループ。編集前に checkpoint を打ち、diff で「意図した場所だけ変わったか」を検証する。
 
 ```sh
-paint checkpoint save --name before-shading
-paint draw line --x1 12 --y1 20 --x2 20 --y2 20 --color "#8a6a4a"
-paint diff --from before-shading --output diff.png
+dotwright checkpoint save --name before-shading
+dotwright draw line --x1 12 --y1 20 --x2 20 --y2 20 --color "#8a6a4a"
+dotwright diff --from before-shading --output diff.png
 # → changed_pixels が想定と一致し bbox が編集領域内なら採用(そのまま次へ)
 # → 想定外の変更(bboxが広すぎる等)なら:
-paint undo
+dotwright undo
 # または checkpoint まで一気に巻き戻し:
-paint checkpoint restore --name before-shading
+dotwright checkpoint restore --name before-shading
 ```
 
 別案を比べるときは、案ごとに checkpoint を保存して戻ると分岐になる:
 
 ```sh
-paint checkpoint save --name plan-a              # 案Aを保存
-paint checkpoint restore --name before-shading   # 分岐点へ戻って案Bを描く
-paint checkpoint save --name plan-b
-paint diff --from plan-a --to plan-b --output ab.png
-paint checkpoint restore --name plan-a           # 採用する案へ
+dotwright checkpoint save --name plan-a              # 案Aを保存
+dotwright checkpoint restore --name before-shading   # 分岐点へ戻って案Bを描く
+dotwright checkpoint save --name plan-b
+dotwright diff --from plan-a --to plan-b --output ab.png
+dotwright checkpoint restore --name plan-a           # 採用する案へ
 ```
 
 ### 3. 誤描画の修正
 
 ```sh
 # 特定色だけ塗り替え(輪郭は残る)
-paint region recolor --from-color "#ff0000" --to-color "#cc3333"
+dotwright region recolor --from-color "#ff0000" --to-color "#cc3333"
 # はみ出しを消す(透明で上書き)
-paint draw rect --x 0 --y 28 --width 32 --height 4 --color transparent --fill
+dotwright draw rect --x 0 --y 28 --width 32 --height 4 --color transparent --fill
 # 位置ずれはまとめて移動
-paint region move --x 4 --y 4 --width 12 --height 12 --to-x 6 --to-y 4
+dotwright region move --x 4 --y 4 --width 12 --height 12 --to-x 6 --to-y 4
 ```
 
 ### 4. レイヤーを使った安全な編集
 
 ```sh
-paint layer add --name effects           # 追加分を別レイヤーに描く
-paint draw pixel --x 5 --y 5 --color "#ffff00"
-paint preview --output check.png         # 合成結果を確認
+dotwright layer add --name effects           # 追加分を別レイヤーに描く
+dotwright draw pixel --x 5 --y 5 --color "#ffff00"
+dotwright preview --output check.png         # 合成結果を確認
 # 気に入らなければレイヤーごと破棄 / 良ければ統合
-paint layer remove --name effects
-paint layer merge --name effects --into body
+dotwright layer remove --name effects
+dotwright layer merge --name effects --into body
 ```
 
 ## 運用のヒント
@@ -808,12 +808,12 @@ paint layer merge --name effects --into body
 
 ## MCPサーバ経由の利用
 
-CLIと同じ機能を `paint-mcp`(stdioトランスポート)のMCPツールとして利用できる。
+CLIと同じ機能を `dotwright-mcp`(stdioトランスポート)のMCPツールとして利用できる。
 サーバは起動引数 `--file` で対象プロジェクトを1つ固定する(既定 `./canvas.paint`)。
 
 ```sh
 # Claude Code への登録例
-claude mcp add paint -- /path/to/paint-mcp --file ./canvas.paint
+claude mcp add dotwright -- /path/to/dotwright-mcp --file ./canvas.paint
 ```
 
 ### CLIとの対応

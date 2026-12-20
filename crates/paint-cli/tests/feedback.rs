@@ -41,7 +41,7 @@ fn log_file(file: &Path) -> PathBuf {
 
 /// 環境変数を指定して実行し、成功を確認して data を返す。
 fn ok_env(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Value {
-    let output = Command::cargo_bin("paint")
+    let output = Command::cargo_bin("dotwright")
         .unwrap()
         .env_remove("PAINT_NO_LOG")
         .envs(env.iter().copied())
@@ -69,7 +69,7 @@ fn closed_stdout_does_not_panic() {
         &["new", "--width", "4", "--height", "4", "--palette", s(&hex)],
     );
     for _ in 0..3 {
-        let mut child = Command::cargo_bin("paint")
+        let mut child = Command::cargo_bin("dotwright")
             .unwrap()
             .arg("--file")
             .arg(&file)
