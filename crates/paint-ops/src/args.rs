@@ -43,6 +43,46 @@ pub struct NewArgs {
     pub palette: Option<String>,
 }
 
+/// compact で落とす編集情報。
+#[derive(Clone, Copy, PartialEq, ValueEnum, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DropItem {
+    /// パレット(パレット外の色の制限も解除する)
+    Palette,
+    /// 名前付きregion
+    Regions,
+    /// 操作列の定義(define)
+    Definitions,
+    /// 絵の側のランドマーク
+    Landmarks,
+    /// パース(消失点と地平線)
+    Perspective,
+    /// 非表示レイヤー
+    HiddenLayers,
+    /// 深度付きレイヤーの深度(通常のレイヤーになる)
+    Depth,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompactArgs {
+    /// 出力先の .paint(編集中のファイル自身は指定できない)
+    #[arg(long)]
+    pub output: String,
+    /// 履歴・checkpoint・ガイドに加えて落とす物(コンマ区切りで複数可。省略時はすべて残す)
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub drop: Vec<DropItem>,
+    /// フレームごとに、見えている絵を1枚のレイヤーに統合する(非表示レイヤーと深度は落ちる)
+    #[arg(long)]
+    #[serde(default)]
+    pub flatten: bool,
+    /// 出力先に既存ファイルがあっても上書きする(古い操作ログは .1 へ退避)
+    #[arg(long)]
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// レイヤー・パレット・region・checkpointなど、名前1つだけを取る操作の引数。
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -109,6 +109,7 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
         Command::Analyze(args) => read_only(file, |p| observe::analyze(p, args)),
         Command::Diff(args) => read_only(file, |p| images::diff(p, args)),
         Command::Export(args) => read_only(file, |p| images::export(p, args)),
+        Command::Compact(args) => read_only(file, |p| paint_ops::compact::compact(p, file, args)),
         Command::Preview(args) => read_only(file, |p| images::preview(p, args)),
         Command::Montage(args) => montage::run(args),
         Command::Palette { cmd } => match cmd {

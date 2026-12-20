@@ -83,7 +83,7 @@ paint export --output final.png --scale 8
 | layer | `layer add / select / list / show / hide / opacity / describe / remove / merge / depth-reset / depth-remove`(`--depth-buffer` で、描く順番によらず手前の画素が残るレイヤー) |
 | draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / warp / define / list / undefine` |
-| 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |
+| 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `compact`(履歴などを落とした配布用の `.paint`), `preview`, `montage`(複数素材の一覧画像) |
 | define | `define / undefine / definitions / place`(操作列に名前とパラメータを付けて登録し、値を変えて配置する。計算式・条件・再帰) |
 | perspective | `perspective set / info / clear / project / locate`(消失点の登録と、奥行きのある座標⇔画面座標の計算。描画は `draw polygon / line --space`) |
 | guide | `guide set / adjust / info / clear / diff`(参照画像の埋め込み、形と色の差分測定。重ね合わせは `preview --guide`) |

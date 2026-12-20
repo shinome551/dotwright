@@ -238,6 +238,7 @@ paint analyze [--layer body] [--region head] [--top-colors 16] [--fields non_tra
     # --guide: 絵の代わりに参照ガイドを分析する(--layer / --exclude-layer とは併用不可)
 paint diff --from <checkpoint> [--to <checkpoint>] [--region head] [--output diff.png] [--scale <n>]
 paint export --output final.png [--scale 8]           # 既定scale=1
+paint compact --output share.paint [--drop palette,definitions] [--flatten] [--force]   # 配布用の小さい .paint(下記)
 paint preview --output preview.png [--region head | --region 8,2,12,10] [--scale <n>] [--grid] [--guide] [--landmarks] [--landmark-line top:chin] [--onion]
     # 既定scale=長辺256px以上になる最小整数倍率
     # --grid: ピクセル境界線+座標ラベルを焼き込む(既定scaleは最低8)
@@ -263,6 +264,14 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   `--files` は `*` / `?` を含むパターン可で、パターンごとに名前順・パターンの指定順に並ぶ(一致なしは `INVALID_ARGUMENT`)。
   セルは最大の幅・高さに揃え、各画像はセル左上に置く。`--with-1x` で拡大行の下に等倍の行を添える。
   `--file` のプロジェクトは読まず、操作ログにも記録しない。
+
+- `compact` は、完成した `.paint` を渡すための小さいコピーを書き出す。元のファイルは変わらず、見えている絵・フレーム数・表示時間も同じ。
+  - 履歴・チェックポイント・参照ガイドは常に落ちる。ほかは残り、`--drop` に挙げた物だけ落ちる:
+    `palette` / `regions` / `definitions` / `landmarks` / `perspective` / `hidden-layers` / `depth`(コンマ区切り)。
+  - 非表示レイヤーも既定で残るので、下描きを渡したくないときは `--drop hidden-layers` を付ける。残っていれば `warnings` に名前が出る。
+  - `--flatten` はフレームごとに1枚のレイヤー(`flattened`)へ統合する。最も小さくなるが、レイヤー単位の編集はできなくなる。
+  - 出力先に既存のファイルがあれば `--force` が必要。編集中のファイル自身には書き出せない。
+  - 応答の `input_bytes` / `output_bytes` が元と書き出し後のサイズ、`dropped` が落とした件数。batch では使えない。
 
 `get grid` の data は `rows`(1行1文字列)、`legend`(文字→色。そのまま `draw grid --legend` に渡せる)、
 `colors`(文字ごとの色・`palette_name`・出現数)と、対象の `x` / `y` / `width` / `height`。透明は `.`、
