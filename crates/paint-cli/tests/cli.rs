@@ -6,7 +6,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 fn paint(file: &Path, args: &[&str]) -> (bool, Value) {
-    let output = Command::cargo_bin("paint")
+    let output = Command::cargo_bin("dotwright")
         .unwrap()
         .arg("--file")
         .arg(file)

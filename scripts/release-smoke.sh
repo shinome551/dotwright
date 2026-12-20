@@ -5,20 +5,20 @@ set -euo pipefail
 
 bin_dir=$1
 ext=${2:-}
-paint="$bin_dir/paint$ext"
+dotwright="$bin_dir/dotwright$ext"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-"$paint" --version
-"$paint" --help > /dev/null
-"$bin_dir/paint-mcp$ext" --version
-"$bin_dir/paint-web$ext" --version
+"$dotwright" --version
+"$dotwright" --help > /dev/null
+"$bin_dir/dotwright-mcp$ext" --version
+"$bin_dir/dotwright-web$ext" --version
 
 file="$work/smoke.paint"
-"$paint" --file "$file" new --width 8 --height 8 > /dev/null
-"$paint" --file "$file" draw rect --x 1 --y 1 --width 6 --height 6 --color '#ff0000' --fill > /dev/null
-"$paint" --file "$file" export --output "$work/smoke.png" > /dev/null
-info=$("$paint" --file "$file" analyze)
+"$dotwright" --file "$file" new --width 8 --height 8 > /dev/null
+"$dotwright" --file "$file" draw rect --x 1 --y 1 --width 6 --height 6 --color '#ff0000' --fill > /dev/null
+"$dotwright" --file "$file" export --output "$work/smoke.png" > /dev/null
+info=$("$dotwright" --file "$file" analyze)
 case "$info" in
   *'"non_transparent_bbox":{"height":6,"width":6,"x":1,"y":1}'*) ;;
   *) echo "unexpected analyze output: $info" >&2; exit 1 ;;

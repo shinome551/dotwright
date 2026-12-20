@@ -8,7 +8,7 @@ pub use paint_ops::args::*;
 
 /// AIエージェント向けピクセルアート編集CLI。全コマンドがstdoutへJSONを1オブジェクト返す。
 #[derive(Parser)]
-#[command(name = "paint", version, disable_help_subcommand = true)]
+#[command(name = "dotwright", version, disable_help_subcommand = true)]
 pub struct Cli {
     /// プロジェクトファイルのパス
     #[arg(long, global = true, default_value = "./canvas.paint")]

@@ -1,4 +1,4 @@
-# AIエージェント向けペイントツール 詳細設計書
+# Dotwright 詳細設計書
 
 `docs/spec.md` を基に、以下の設計判断を確定した上で詳細化したもの。
 `docs/adviser/extend.md`(追加機能仕様)の内容は §8 の方針で取り込み済み。
@@ -21,7 +21,7 @@
 Cargoワークスペースとして構成し、エンジンとCLIを分離する。CLIとMCPサーバは共有コマンド実装層 `paint-ops`(引数定義・操作関数・応答構築)を経由して `paint-core` を利用し、フロントエンド側にはロード/保存・履歴に乗せるかの選択・出力形式だけが残る。
 
 ```
-paint-tool/
+dotwright/
 ├ Cargo.toml            # workspace定義
 ├ crates/
 │ ├ paint-core/         # エンジン(状態・描画・履歴・入出力)
@@ -278,7 +278,7 @@ enum PixelDelta {
 
 ### 3.1 共通仕様
 
-* バイナリ名: `paint`
+* バイナリ名: `dotwright`
 * グローバルオプション: `--file <path>`(既定 `./canvas.paint`)
 * 全コマンドはstdoutにJSONを1オブジェクト出力。成功時exit 0、失敗時exit 1。
 
@@ -302,42 +302,42 @@ enum PixelDelta {
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint new` | `--width --height [--background <color>]` | プロジェクトファイル新規作成。`background` レイヤー1枚を持つ。既存ファイルがある場合はエラー(`--force`で上書き) |
-| `paint info` | – | サイズ・レイヤー一覧(メタデータ含む)・パレット・履歴数などをJSONで返す(spec §9.2の観察機能) |
+| `dotwright new` | `--width --height [--background <color>]` | プロジェクトファイル新規作成。`background` レイヤー1枚を持つ。既存ファイルがある場合はエラー(`--force`で上書き) |
+| `dotwright info` | – | サイズ・レイヤー一覧(メタデータ含む)・パレット・履歴数などをJSONで返す(spec §9.2の観察機能) |
 
 #### layer
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint layer depth-reset` | `--name [--region <r>]` | 深度を未描画に戻す(色は残す) |
-| `paint layer depth-remove` | `--name` | 深度を捨てて通常のレイヤーにする |
-| `paint layer add` | `--name [--index <n>] [--depth-buffer]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
-| `paint layer select` | `--name` | アクティブレイヤー切替 |
-| `paint layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description) |
-| `paint layer show / hide` | `--name` | 表示切替 |
-| `paint layer describe` | `--name [--tag <tag>] [--description <text>]` | 意味タグ・説明の登録/更新(空文字指定でクリア) |
-| `paint layer remove` | `--name` | 削除。最後の1枚は削除不可 |
-| `paint layer merge` | `--name <上> --into <下>` | 上を下へalpha over合成し、上を削除 |
+| `dotwright layer depth-reset` | `--name [--region <r>]` | 深度を未描画に戻す(色は残す) |
+| `dotwright layer depth-remove` | `--name` | 深度を捨てて通常のレイヤーにする |
+| `dotwright layer add` | `--name [--index <n>] [--depth-buffer]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
+| `dotwright layer select` | `--name` | アクティブレイヤー切替 |
+| `dotwright layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description) |
+| `dotwright layer show / hide` | `--name` | 表示切替 |
+| `dotwright layer describe` | `--name [--tag <tag>] [--description <text>]` | 意味タグ・説明の登録/更新(空文字指定でクリア) |
+| `dotwright layer remove` | `--name` | 削除。最後の1枚は削除不可 |
+| `dotwright layer merge` | `--name <上> --into <下>` | 上を下へalpha over合成し、上を削除 |
 
 #### draw(対象は常にアクティブレイヤー)
 
 | コマンド | 引数 |
 |---|---|
-| `paint draw pixel` | `--x --y --color` |
-| `paint draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham)。`--space` で登録したパースの空間の点も可 |
-| `paint draw scatter` | `--stamp --legend --count/--density/--grid [--region --mask-layer --spacing --origin --row-shift --flip-x --flip-y --rotate --seed]`(シード固定の散布。`--grid` は格子配置で、型の選択は升目の番号とシードだけで決まる。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
-| `paint draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
-| `paint fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
+| `dotwright draw pixel` | `--x --y --color` |
+| `dotwright draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham)。`--space` で登録したパースの空間の点も可 |
+| `dotwright draw scatter` | `--stamp --legend --count/--density/--grid [--region --mask-layer --spacing --origin --row-shift --flip-x --flip-y --rotate --seed]`(シード固定の散布。`--grid` は格子配置で、型の選択は升目の番号とシードだけで決まる。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
+| `dotwright draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
+| `dotwright fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
 
 #### region(対象はアクティブレイヤー)
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint region copy` | `--x --y --width --height --to-x --to-y` | 矩形を同一レイヤー内で複製(重なりは事前バッファ経由で安全に処理) |
-| `paint region move` | `--x --y --width --height --to-x --to-y` | 矩形を移動。移動元は透明化、移動先は上書き |
-| `paint region mirror` | `--axis h\|v [--x --y --width --height]` | 領域省略時はレイヤー全体を反転 |
-| `paint region recolor` | `--from-color --to-color [--x --y --width --height]` | 領域内(省略時はレイヤー全体)で `from-color` に完全一致するピクセルを `to-color` へ置換 |
-| `paint region scale` | `--x --y --width --height --to-x --to-y --to-width --to-height` | 矩形をnearest neighborで任意サイズに拡縮し `(to-x, to-y)` 起点に配置。移動元は保持(copy型)。宛先矩形が収まらない場合は `OUT_OF_BOUNDS` |
+| `dotwright region copy` | `--x --y --width --height --to-x --to-y` | 矩形を同一レイヤー内で複製(重なりは事前バッファ経由で安全に処理) |
+| `dotwright region move` | `--x --y --width --height --to-x --to-y` | 矩形を移動。移動元は透明化、移動先は上書き |
+| `dotwright region mirror` | `--axis h\|v [--x --y --width --height]` | 領域省略時はレイヤー全体を反転 |
+| `dotwright region recolor` | `--from-color --to-color [--x --y --width --height]` | 領域内(省略時はレイヤー全体)で `from-color` に完全一致するピクセルを `to-color` へ置換 |
+| `dotwright region scale` | `--x --y --width --height --to-x --to-y --to-width --to-height` | 矩形をnearest neighborで任意サイズに拡縮し `(to-x, to-y)` 起点に配置。移動元は保持(copy型)。宛先矩形が収まらない場合は `OUT_OF_BOUNDS` |
 
 境界ポリシー: region系コマンドは移動元・移動先とも矩形全体がキャンバス内に収まらない場合 `OUT_OF_BOUNDS` エラー(部分クリップしない。エージェントに座標間違いを明示するため)。
 
@@ -345,43 +345,43 @@ enum PixelDelta {
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
-| `paint analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
-| `paint diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
-| `paint perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ。`draw line / polygon --space` の結果を決めるので、式を変えるとログのリプレイ結果が変わる。操作ログの seed に含め、リプレイでも適用する |
-| `paint perspective project / locate` | `--points [--x \| --y \| --z]` | 空間の座標⇔画面の座標。式は `paint-core/src/perspective.rs` の冒頭に記載。batch では使えない(結果を後続の操作へ渡せないため) |
-| `paint define / undefine / definitions` | `--input <json>` / `--name` / `[--name]` | 操作列の定義(名前・大きさ・パラメータ・操作列)。`Project.definitions` に持つ履歴外メタデータ。操作ログには読み込んだ内容を記録し、リプレイでも適用する |
-| `paint place` | `--name --x --y [--params <json>] [--flip-x] [--flip-y] [--blend]` | 定義を透明な別キャンバスに描いてからアクティブレイヤーへ貼る。参照は残さない。式の文法は `paint-core/src/definition.rs` の冒頭に記載し、変えるとリプレイ結果が変わる |
-| `paint guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
-| `paint landmark add / list / remove` | `--name <n> --x <x> --y <y> [--on canvas\|guide] [--source-coords]` | ランドマークの登録。絵の側は `Project.landmarks`(キャンバス座標)、見本側は `Guide.landmarks`(元画像の画素座標。配置に追随)に持つ履歴外メタデータ |
-| `paint measure` | `--pair <組> --ratio <式>`(複数可) | ランドマーク間の距離と比率、絵と見本のずれ |
-| `paint frame diff` | `[--region <r>] [--layer \| --exclude-layer] [--no-loop]` | 隣り合うフレームとループ継ぎ目の差(変化画素数・割合・平均色差・bbox)と最大の箇所 |
-| `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
-| `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
-| `paint compact` | `--output <path> [--drop <項目,…>] [--flatten] [--force]` | 履歴・checkpoint・ガイドを落とした `.paint` を別ファイルへ書き出す(形式は同じ。元ファイルは変更しない)。`--drop` は `palette` / `regions` / `definitions` / `landmarks` / `perspective` / `hidden-layers` / `depth`、`--flatten` はフレームごとに1枚へ統合 |
-| `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide] [--onion [<n>]] [--flip [h\|v]] [--grayscale] [--blur <sigma>] [--downscale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
+| `dotwright get pixel` | `--x --y [--layer <name>]` | 指定位置の色を返す。layer省略時は合成結果 |
+| `dotwright analyze` | `[--layer <name>] [--top-colors <n>]` | 構造化状態分析(§3.4)。layer省略時は可視レイヤー合成結果を対象 |
+| `dotwright diff` | `--from <checkpoint> [--to <checkpoint>] [--region <r>] [--output <path>] [--scale <n>]` | チェックポイントと現在(または別のチェックポイント)の合成結果を比較(§3.5) |
+| `dotwright perspective set / info / clear` | `--horizon --vp --origin [--vp2] [--distance]` | 一点・二点透視の登録。`Project.perspective` に持つ履歴外メタデータ。`draw line / polygon --space` の結果を決めるので、式を変えるとログのリプレイ結果が変わる。操作ログの seed に含め、リプレイでも適用する |
+| `dotwright perspective project / locate` | `--points [--x \| --y \| --z]` | 空間の座標⇔画面の座標。式は `paint-core/src/perspective.rs` の冒頭に記載。batch では使えない(結果を後続の操作へ渡せないため) |
+| `dotwright define / undefine / definitions` | `--input <json>` / `--name` / `[--name]` | 操作列の定義(名前・大きさ・パラメータ・操作列)。`Project.definitions` に持つ履歴外メタデータ。操作ログには読み込んだ内容を記録し、リプレイでも適用する |
+| `dotwright place` | `--name --x --y [--params <json>] [--flip-x] [--flip-y] [--blend]` | 定義を透明な別キャンバスに描いてからアクティブレイヤーへ貼る。参照は残さない。式の文法は `paint-core/src/definition.rs` の冒頭に記載し、変えるとリプレイ結果が変わる |
+| `dotwright guide set / adjust / info / clear` | `--input <png> [--x --y --scale --opacity --background]` | 参照ガイド画像の埋め込みと配置。`Project.guide` に持つ履歴外メタデータ(checkpoint・export・操作ログの seed には含めない) |
+| `dotwright landmark add / list / remove` | `--name <n> --x <x> --y <y> [--on canvas\|guide] [--source-coords]` | ランドマークの登録。絵の側は `Project.landmarks`(キャンバス座標)、見本側は `Guide.landmarks`(元画像の画素座標。配置に追随)に持つ履歴外メタデータ |
+| `dotwright measure` | `--pair <組> --ratio <式>`(複数可) | ランドマーク間の距離と比率、絵と見本のずれ |
+| `dotwright frame diff` | `[--region <r>] [--layer \| --exclude-layer] [--no-loop]` | 隣り合うフレームとループ継ぎ目の差(変化画素数・割合・平均色差・bbox)と最大の箇所 |
+| `dotwright guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
+| `dotwright export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
+| `dotwright compact` | `--output <path> [--drop <項目,…>] [--flatten] [--force]` | 履歴・checkpoint・ガイドを落とした `.paint` を別ファイルへ書き出す(形式は同じ。元ファイルは変更しない)。`--drop` は `palette` / `regions` / `definitions` / `landmarks` / `perspective` / `hidden-layers` / `depth`、`--flatten` はフレームごとに1枚へ統合 |
+| `dotwright preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide] [--onion [<n>]] [--flip [h\|v]] [--grayscale] [--blur <sigma>] [--downscale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
 
 #### palette
 
 | コマンド | 引数 |
 |---|---|
-| `paint palette add` | `--name --color` |
-| `paint palette remove` | `--name` |
-| `paint palette list` | – |
-| `paint quantize` | `[--region <name>] [--x --y --width --height]` | 領域内(省略時はアクティブレイヤー全体)の不透明ピクセルをパレット最近傍色(RGBユークリッド距離、同距離は登録順先勝ち)へ置換する減色。完全透明(a=0)は保持。パレットが空なら `INVALID_ARGUMENT` |
+| `dotwright palette add` | `--name --color` |
+| `dotwright palette remove` | `--name` |
+| `dotwright palette list` | – |
+| `dotwright quantize` | `[--region <name>] [--x --y --width --height]` | 領域内(省略時はアクティブレイヤー全体)の不透明ピクセルをパレット最近傍色(RGBユークリッド距離、同距離は登録順先勝ち)へ置換する減色。完全透明(a=0)は保持。パレットが空なら `INVALID_ARGUMENT` |
 
 #### frame / sheet / animate
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint frame add` | `[--index <n>] [--copy-from <n>] [--duration-ms <ms>]` | フレーム追加(既定は末尾)+アクティブ化。既定はアクティブフレームのレイヤー構造(名前・表示状態・メタデータ)を引き継ぎ全面透明。`--copy-from` でピクセル込み複製。duration は複製元を引き継ぐ |
-| `paint frame select` | `--index <n>` | アクティブフレーム切替。以後の描画・観察はこのフレームが対象 |
-| `paint frame list` | – | index / duration_ms / active / layer_count の一覧 |
-| `paint frame remove` | `--index <n>` | 削除。最後の1枚は削除不可。アクティブを消したら直前へ切替 |
-| `paint frame move` | `--index <n> --to <n>` | 並べ替え(履歴上は FramesDelta::Replace) |
-| `paint frame duration` | `--ms <n> [--index <n>]` | 表示時間変更(1〜65535ms。APNGのfcTL delayがu16分数のため) |
-| `paint sheet export` | `--output <path> [--columns <n>] [--scale <n>]` | 全フレームの合成結果を行優先で並べたスプライトシートPNG。既定は横一列。`columns` はフレーム数へ切り詰め、端数セルは透明 |
-| `paint animate export` | `--output <path> [--scale <n>] [--loops <n>]` | APNG出力。フレームごとの duration_ms を反映。`loops` 省略時は0=無限ループ |
+| `dotwright frame add` | `[--index <n>] [--copy-from <n>] [--duration-ms <ms>]` | フレーム追加(既定は末尾)+アクティブ化。既定はアクティブフレームのレイヤー構造(名前・表示状態・メタデータ)を引き継ぎ全面透明。`--copy-from` でピクセル込み複製。duration は複製元を引き継ぐ |
+| `dotwright frame select` | `--index <n>` | アクティブフレーム切替。以後の描画・観察はこのフレームが対象 |
+| `dotwright frame list` | – | index / duration_ms / active / layer_count の一覧 |
+| `dotwright frame remove` | `--index <n>` | 削除。最後の1枚は削除不可。アクティブを消したら直前へ切替 |
+| `dotwright frame move` | `--index <n> --to <n>` | 並べ替え(履歴上は FramesDelta::Replace) |
+| `dotwright frame duration` | `--ms <n> [--index <n>]` | 表示時間変更(1〜65535ms。APNGのfcTL delayがu16分数のため) |
+| `dotwright sheet export` | `--output <path> [--columns <n>] [--scale <n>]` | 全フレームの合成結果を行優先で並べたスプライトシートPNG。既定は横一列。`columns` はフレーム数へ切り詰め、端数セルは透明 |
+| `dotwright animate export` | `--output <path> [--scale <n>] [--loops <n>]` | APNG出力。フレームごとの duration_ms を反映。`loops` 省略時は0=無限ループ |
 
 フレーム操作は通常のundo履歴に乗る。checkpoint は全フレームを保存・復元し、diff は「双方のアクティブフレーム」の合成結果を比較する。
 
@@ -389,10 +389,10 @@ enum PixelDelta {
 
 | コマンド | 引数 |
 |---|---|
-| `paint undo` / `paint redo` | `[--steps <n>]`(既定1) |
-| `paint checkpoint save` | `--name` |
-| `paint checkpoint restore` | `--name` |
-| `paint checkpoint list` | – |
+| `dotwright undo` / `dotwright redo` | `[--steps <n>]`(既定1) |
+| `dotwright checkpoint save` | `--name` |
+| `dotwright checkpoint restore` | `--name` |
+| `dotwright checkpoint list` | – |
 
 ### 3.3 変更系コマンドの応答データ
 
@@ -515,11 +515,11 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 ### Phase 2: 効率化
 
-1. **batch実行**: `paint batch <script.json>`。§3.2のコマンドをJSON配列で一括実行。ファイル読み込み・保存を1回に集約し、tool call数とI/Oを削減する。
+1. **batch実行**: `dotwright batch <script.json>`。§3.2のコマンドをJSON配列で一括実行。ファイル読み込み・保存を1回に集約し、tool call数とI/Oを削減する。
    * 全操作成功時のみ保存(途中失敗時は何も書き込まずロールバック)。
    * undo履歴にはバッチ全体を1エントリとして積む。
    * 応答は操作単位の結果配列+失敗時は失敗インデックスとエラー内容。
-2. **palette制約モード**: `paint palette mode --set free|limited|locked`。プロジェクトファイルに `palette_mode` フィールド追加(省略時 `free`、format_version 1のまま)。
+2. **palette制約モード**: `dotwright palette mode --set free|limited|locked`。プロジェクトファイルに `palette_mode` フィールド追加(省略時 `free`、format_version 1のまま)。
    * `free`: チェックなし(既定)。
    * `limited`: パレット外の色使用を許可するが、応答に `warnings` を付す。
    * `locked`: パレット外の色指定をエラー(`PALETTE_VIOLATION` を追加)。
@@ -527,7 +527,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
 
 ### Phase 3以降
 
-4. **MCPサーバ**(実装済み): `paint-mcp` クレート。公式SDK rmcp + stdioトランスポート。起動引数 `--file`(既定 `./canvas.paint`)で対象プロジェクトを固定する。
+4. **MCPサーバ**(実装済み): `dotwright-mcp` クレート。公式SDK rmcp + stdioトランスポート。起動引数 `--file`(既定 `./canvas.paint`)で対象プロジェクトを固定する。
    * CLIと同じコマンド体系をツールとして公開(`draw_pixel` / `region_move` / `checkpoint_save` などドットをアンダースコアにした名前)。パラメータはschemarsでJSONスキーマ化し、未知フィールドは拒否。
    * Projectはメモリ保持し、変更系操作の成功ごとに保存(extend.md §10)。操作失敗時(保存失敗含む)はメモリを破棄し、次の操作でディスクの最終保存状態から再読込する = CLIの「失敗時は保存しない」と同じ意味論。
    * preview / diff はファイルを介さずbase64 PNG(image content)+統計(structured content)で返却。export はファイル出力のまま。
@@ -542,7 +542,7 @@ VLMが画像だけでは取得しにくい情報を構造化して返す。
     * 1行 = 1操作: `ts`(RFC3339 UTC)/ `source`(`cli` | `mcp` | `batch`)/ `command`(CLI形式。MCPツール名は最初の `_` を `.` に置換して正規化)/ `args`(未指定のOption引数は省く)/ `ok` / `error_code` / `error` / `changed_pixels` / `batch_id`。観察系・失敗した操作も記録する。
     * batch はスクリプト全体のエントリ(source: cli / mcp)に加えて内部の各操作を `source: "batch"` + 共通の `batch_id` で記録する。途中失敗時、成功として記録済みの先行操作はロールバックされている(親エントリの `ok` で判別)。
     * ログ書き込みの失敗は操作を失敗させない(stderr警告のみ)。壊れた行は読み込み時にスキップし件数を報告する。
-    * `paint log analyze [--max-length <n>] [--top <n>] [--min-count <n>]`: コマンド別頻度(件数・エラー数・合計changed_pixels)、source別件数、頻出する連続コマンド列(2〜max-length長のn-gram、closed patternのみ)を集計する。log系コマンド自身は記録しない。MCPツールとしては公開しない(分析はエージェントの制作ループ外のため)。
+    * `dotwright log analyze [--max-length <n>] [--top <n>] [--min-count <n>]`: コマンド別頻度(件数・エラー数・合計changed_pixels)、source別件数、頻出する連続コマンド列(2〜max-length長のn-gram、closed patternのみ)を集計する。log系コマンド自身は記録しない。MCPツールとしては公開しない(分析はエージェントの制作ループ外のため)。
 
 ---
 

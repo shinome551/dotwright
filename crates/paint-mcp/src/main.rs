@@ -14,7 +14,7 @@ use rmcp::ServiceExt;
 use server::PaintServer;
 
 #[derive(Parser)]
-#[command(name = "paint-mcp", version)]
+#[command(name = "dotwright-mcp", version)]
 struct Cli {
     /// 操作対象のプロジェクトファイル(存在しない場合は 'new' ツールで作成する)
     #[arg(long, default_value = "./canvas.paint")]
