@@ -1,16 +1,37 @@
 //! レイヤー操作(add / select / show / hide / opacity / describe / remove / merge / list)。
 
 use paint_core::analyze::layer_infos;
+use paint_core::depth::DepthBuffer;
 use paint_core::{PaintError, Project, Result};
 use serde_json::{json, Value};
 
-use crate::args::{LayerAddArgs, LayerDescribeArgs, LayerMergeArgs, LayerOpacityArgs, NameArgs};
+use crate::args::{
+    LayerAddArgs, LayerDepthResetArgs, LayerDescribeArgs, LayerMergeArgs, LayerOpacityArgs,
+    NameArgs,
+};
 
 pub fn add(p: &mut Project, a: LayerAddArgs) -> Result<Value> {
     let layer = p.add_layer(&a.name, a.index)?;
     let (id, name) = (layer.id, layer.name.clone());
     let index = p.layer_index_by_name(&name)?;
-    Ok(json!({ "layer": name, "id": id, "index": index, "active": true }))
+    let mut data = json!({ "layer": name, "id": id, "index": index, "active": true });
+    if a.depth_buffer {
+        let len = p.layers[index].pixels.len();
+        p.layers[index].depth = Some(DepthBuffer::new(len));
+        data["depth_buffer"] = json!(true);
+    }
+    Ok(data)
+}
+
+pub fn depth_reset(p: &mut Project, a: LayerDepthResetArgs) -> Result<Value> {
+    let rect = p.resolve_region(a.region.as_deref())?;
+    let changed = p.reset_layer_depth(&a.name, rect)?;
+    Ok(json!({ "layer": a.name, "depth_changed_pixels": changed }))
+}
+
+pub fn depth_remove(p: &mut Project, a: NameArgs) -> Result<Value> {
+    p.remove_layer_depth(&a.name)?;
+    Ok(json!({ "layer": a.name, "depth_buffer": false }))
 }
 
 pub fn select(p: &mut Project, a: NameArgs) -> Result<Value> {

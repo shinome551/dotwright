@@ -19,8 +19,8 @@ mod delta;
 mod tests;
 
 pub use delta::{
-    FieldChange, FrameChange, FramesDelta, HistoryEntry, LayerAttrs, LayerChange, LayersDelta,
-    PixelDelta, PixelEdit,
+    DepthDelta, FieldChange, FrameChange, FramesDelta, HistoryEntry, LayerAttrs, LayerChange,
+    LayersDelta, PixelDelta, PixelEdit,
 };
 
 pub const DEFAULT_HISTORY_LIMIT: usize = 50;

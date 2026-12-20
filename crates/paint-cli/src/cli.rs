@@ -154,6 +154,8 @@ impl Command {
                     LayerCmd::Hide(_) => "hide",
                     LayerCmd::Opacity(_) => "opacity",
                     LayerCmd::Describe(_) => "describe",
+                    LayerCmd::DepthReset(_) => "depth_reset",
+                    LayerCmd::DepthRemove(_) => "depth_remove",
                     LayerCmd::Remove(_) => "remove",
                     LayerCmd::Merge(_) => "merge",
                 }
@@ -302,7 +304,9 @@ impl Command {
                 LayerCmd::Select(a)
                 | LayerCmd::Show(a)
                 | LayerCmd::Hide(a)
+                | LayerCmd::DepthRemove(a)
                 | LayerCmd::Remove(a) => v(a),
+                LayerCmd::DepthReset(a) => v(a),
                 LayerCmd::Opacity(a) => v(a),
                 LayerCmd::Describe(a) => v(a),
                 LayerCmd::Merge(a) => v(a),
@@ -424,6 +428,10 @@ pub enum LayerCmd {
     Opacity(LayerOpacityArgs),
     /// 意味タグ・説明を登録/更新する(空文字でクリア)
     Describe(LayerDescribeArgs),
+    /// 深度付きレイヤーの深度を「何も描かれていない」状態に戻す(色は残る)
+    DepthReset(LayerDepthResetArgs),
+    /// 深度を捨てて通常のレイヤーにする(色は残る)
+    DepthRemove(NameArgs),
     /// レイヤーを削除する(最後の1枚は削除不可)
     Remove(NameArgs),
     /// レイヤーを下のレイヤーへ合成して削除する
@@ -697,6 +705,9 @@ pub struct PreviewArgs {
     /// --onion で先頭と末尾のフレームをつながない(繰り返さない動き用)
     #[arg(long)]
     pub no_loop: bool,
+    /// 深度付きレイヤー(--layer、省略時はアクティブ)の深度を明るさで表示する(手前ほど明るい)
+    #[arg(long)]
+    pub depth: bool,
 }
 
 #[derive(Args, serde::Serialize)]

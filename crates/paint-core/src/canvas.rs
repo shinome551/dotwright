@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::color::Color;
+use crate::depth::{DepthBuffer, EMPTY};
 use crate::error::{PaintError, Result};
 use crate::project::{pixel_codec, Project};
+use crate::region::Rect;
 
 pub type LayerId = u32;
 
@@ -19,6 +21,12 @@ pub struct Layer {
     /// width * height 固定長、行優先(y=0 の行から x 昇順)。
     #[serde(with = "pixel_codec")]
     pub pixels: Vec<Color>,
+    /// 深度。深度付きレイヤーだけが持つ。旧版は読み飛ばすので、旧版で保存し直すと失われる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<DepthBuffer>,
+    /// 定義の配置用の一時レイヤーだけが持つ、半透明の画素を描いた深度。保存しない。
+    #[serde(skip)]
+    pub soft_depth: Option<Vec<f32>>,
 }
 
 impl Layer {
@@ -42,6 +50,41 @@ impl Layer {
             semantic_tag: None,
             description: None,
             pixels: vec![color; (width * height) as usize],
+            depth: None,
+            soft_depth: None,
+        }
+    }
+}
+
+fn no_depth_buffer(name: &str) -> PaintError {
+    PaintError::invalid_argument(format!(
+        "layer '{name}' has no depth buffer (create one with layer add --depth-buffer)"
+    ))
+}
+
+impl Layer {
+    /// 色と深度が食い違う操作 `what` を、深度付きレイヤーでは拒む。
+    pub fn require_no_depth(&self, what: &str) -> Result<()> {
+        if self.depth.is_none() {
+            return Ok(());
+        }
+        Err(PaintError::invalid_argument(format!(
+            "layer '{}' has a depth buffer, so {what} is not available \
+             (finish drawing with depth, then use layer depth-remove to edit it as a normal layer)",
+            self.name
+        )))
+    }
+
+    /// 深度の指定がレイヤーに合うか: 深度付きレイヤーでは必須、通常のレイヤーでは使えない。
+    pub fn check_depth(&self, given: bool) -> Result<()> {
+        match (self.depth.is_some(), given) {
+            (false, true) => Err(no_depth_buffer(&self.name)),
+            (true, false) => Err(PaintError::invalid_argument(format!(
+                "layer '{}' has a depth buffer, so depth is required (a number, or three points \
+                 \"x,y,depth x,y,depth x,y,depth\"; layer depth-remove makes it a normal layer)",
+                self.name
+            ))),
+            _ => Ok(()),
         }
     }
 }
@@ -105,6 +148,38 @@ impl Project {
         Ok(())
     }
 
+    /// 深度を「何も描かれていない」状態に戻す。色は残す。`rect` 省略時はレイヤー全体。
+    /// 戻した画素数を返す。
+    pub fn reset_layer_depth(&mut self, name: &str, rect: Option<Rect>) -> Result<u64> {
+        let i = self.layer_index_by_name(name)?;
+        let (w, h) = (self.width, self.height);
+        let rect = rect.unwrap_or(Rect::new(0, 0, w, h));
+        crate::region::check_rect(w, h, rect, "region")?;
+        let depth = self.layers[i]
+            .depth
+            .as_mut()
+            .ok_or_else(|| no_depth_buffer(name))?;
+        let mut changed = 0;
+        for y in rect.y..rect.y + rect.height as i64 {
+            for x in rect.x..rect.x + rect.width as i64 {
+                let d = &mut depth.0[crate::draw::idx(w, x, y)];
+                changed += (*d != EMPTY) as u64;
+                *d = EMPTY;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// 深度を捨てて通常のレイヤーにする。色は残す。
+    pub fn remove_layer_depth(&mut self, name: &str) -> Result<()> {
+        let i = self.layer_index_by_name(name)?;
+        self.layers[i]
+            .depth
+            .take()
+            .map(|_| ())
+            .ok_or_else(|| no_depth_buffer(name))
+    }
+
     /// レイヤー削除。最後の1枚は削除不可。
     /// アクティブレイヤーを消した場合は直下(なければ最下層)へ切替える。
     pub fn remove_layer(&mut self, name: &str) -> Result<()> {
@@ -136,6 +211,7 @@ impl Project {
                 "layer '{name}' must be above '{into}' to merge down"
             )));
         }
+        self.layers[dst].require_no_depth("layer merge into it")?;
         let opacity = self.layers[src].opacity;
         let src_pixels = std::mem::take(&mut self.layers[src].pixels);
         for (i, s) in src_pixels.into_iter().enumerate() {

@@ -68,6 +68,8 @@ pub fn exec_op(
         "layer.hide" => crate::layer::set_visible(p, parse_args(args)?, false),
         "layer.opacity" => crate::layer::set_opacity(p, parse_args(args)?),
         "layer.describe" => crate::layer::describe(p, parse_args(args)?),
+        "layer.depth_reset" => crate::layer::depth_reset(p, parse_args(args)?),
+        "layer.depth_remove" => crate::layer::depth_remove(p, parse_args(args)?),
         "layer.remove" => crate::layer::remove(p, parse_args(args)?),
         "layer.merge" => crate::layer::merge(p, parse_args(args)?),
         "palette.add" => crate::palette::add(p, parse_args(args)?),

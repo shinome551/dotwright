@@ -159,7 +159,9 @@ impl PaintServer {
         self.read(|p| Ok(ok(paint_ops::project::info(p, &self.file, &a))))
     }
 
-    #[tool(description = "透明レイヤーを追加してアクティブにする(既定は最上層)")]
+    #[tool(
+        description = "透明レイヤーを追加してアクティブにする(既定は最上層)。depth_buffer=true で深度付きレイヤーにすると、描画に depth が必須になり、描く順番によらず手前の画素が残る(クォータービューの街など、重なりの多い場面向き)"
+    )]
     fn layer_add(
         &self,
         Parameters(a): Parameters<LayerAddArgs>,
@@ -206,6 +208,26 @@ impl PaintServer {
         Parameters(a): Parameters<LayerDescribeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.mutate(|p, _| layer::describe(p, a))
+    }
+
+    #[tool(
+        description = "深度付きレイヤーの深度を「何も描かれていない」状態に戻す(色は残る)。region で範囲を絞れる"
+    )]
+    fn layer_depth_reset(
+        &self,
+        Parameters(a): Parameters<LayerDepthResetArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| layer::depth_reset(p, a))
+    }
+
+    #[tool(
+        description = "深度を捨てて通常のレイヤーにする(色は残る)。region_move や outline などの仕上げに使う"
+    )]
+    fn layer_depth_remove(
+        &self,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| layer::depth_remove(p, a))
     }
 
     #[tool(description = "レイヤーを削除する(最後の1枚は削除不可)")]
@@ -576,6 +598,7 @@ impl PaintServer {
                     opacity: a.onion_opacity,
                     no_loop: a.no_loop,
                 },
+                depth: a.depth,
             };
             let (pixels, w, h, data) = observe::preview_image(p, spec)?;
             let png = render::encode_png(&pixels, w, h)?;

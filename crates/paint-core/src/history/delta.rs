@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::canvas::{Layer, LayerId};
 use crate::color::Color;
+use crate::depth::DepthBuffer;
 use crate::frame::{Frame, FrameId};
 use crate::palette::PaletteEntry;
 use crate::project::Project;
@@ -74,6 +75,16 @@ pub enum PixelDelta {
     },
 }
 
+/// レイヤー1枚分の深度の差分。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum DepthDelta {
+    /// 値の変更。画素と同じ形式で持つ(4バイトの並びを色に読み替える)。
+    Cells(PixelDelta),
+    /// 深度を外した、または付けた。
+    Presence(FieldChange<Option<DepthBuffer>>),
+}
+
 /// レイヤー1枚に対する変更。id で対応付ける。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +100,8 @@ pub enum LayerChange {
         attrs: Option<FieldChange<LayerAttrs>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pixels: Option<PixelDelta>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth: Option<DepthDelta>,
     },
 }
 
@@ -256,15 +269,30 @@ fn diff_layers(before: &[Layer], after: &[Layer]) -> LayersDelta {
             after: attrs_a,
         });
         let pixels = diff_pixels(&b.pixels, &a.pixels);
-        if attrs.is_some() || pixels.is_some() {
+        let depth = diff_depth(&b.depth, &a.depth);
+        if attrs.is_some() || pixels.is_some() || depth.is_some() {
             changes.push(LayerChange::Modified {
                 id: a.id,
                 attrs,
                 pixels,
+                depth,
             });
         }
     }
     LayersDelta::Patch { changes }
+}
+
+fn diff_depth(before: &Option<DepthBuffer>, after: &Option<DepthBuffer>) -> Option<DepthDelta> {
+    match (before, after) {
+        (Some(b), Some(a)) if b != a => {
+            diff_pixels(&b.to_cells(), &a.to_cells()).map(DepthDelta::Cells)
+        }
+        (Some(_), None) | (None, Some(_)) => Some(DepthDelta::Presence(FieldChange {
+            before: before.clone(),
+            after: after.clone(),
+        })),
+        _ => None,
+    }
 }
 
 fn diff_pixels(before: &[Color], after: &[Color]) -> Option<PixelDelta> {

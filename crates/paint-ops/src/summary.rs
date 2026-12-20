@@ -36,7 +36,9 @@ fn summarize_batch(data: Value) -> Value {
     for (index, r) in results.iter().enumerate() {
         let command = &r["command"];
         let d = &r["data"];
-        if d.get("changed_pixels").and_then(Value::as_u64) == Some(0) {
+        let count = |key: &str| d.get(key).and_then(Value::as_u64);
+        // 色が同じでも深度が変わっていれば効いている
+        if count("changed_pixels") == Some(0) && count("depth_changed_pixels").unwrap_or(0) == 0 {
             no_effect.push(json!({ "index": index, "command": command }));
         }
         if let Some(w) = d.get("warnings") {

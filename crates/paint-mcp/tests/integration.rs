@@ -1190,3 +1190,75 @@ async fn definitions_over_mcp() {
     let data = call_ok(&client, "definitions", json!({})).await;
     assert_eq!(data["definitions"], json!([]));
 }
+
+/// 深度付きレイヤー: 数値と3点の文字列の両方で深度を渡せ、batch とツール名・ログ名が揃っている。
+#[tokio::test]
+async fn depth_buffer_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 8, "height": 8 })).await;
+    call_ok(
+        &client,
+        "layer_add",
+        json!({ "name": "scene", "depth_buffer": true }),
+    )
+    .await;
+    let rect = |color: &str, depth: Value| json!({ "x": 0, "y": 0, "width": 8, "height": 8, "color": color, "fill": true, "depth": depth });
+    call_ok(&client, "draw_rect", rect("#ff0000", json!(3.5))).await;
+    // x=4 から右だけが 3.5 より手前になる面
+    let plane = json!("0,0,0 8,0,8 0,8,0");
+    let d = call_ok(&client, "draw_rect", rect("#0000ff", plane)).await;
+    assert_eq!(
+        (&d["changed_pixels"], &d["hidden_pixels"]),
+        (&json!(32), &json!(32))
+    );
+    let at = json!({ "x": 6, "y": 0, "layer": "scene" });
+    assert_eq!(
+        call_ok(&client, "get_pixel", at.clone()).await["depth"],
+        6.0
+    );
+    assert_eq!(
+        call_err(
+            &client,
+            "draw_rect",
+            json!({ "x": 0, "y": 0, "width": 1, "height": 1, "color": "#ffffff" })
+        )
+        .await,
+        "INVALID_ARGUMENT"
+    );
+
+    let result = call(&client, "preview", json!({ "depth": true, "scale": 1 })).await;
+    decode_png_content(&result);
+    let data = result.structured_content.unwrap();
+    assert_eq!(
+        data["depth"],
+        json!({ "layer": "scene", "min": 3.5, "max": 7.0, "pixels": 64 })
+    );
+
+    let d = call_ok(
+        &client,
+        "layer_depth_reset",
+        json!({ "name": "scene", "region": "0,0,8,2" }),
+    )
+    .await;
+    assert_eq!(d["depth_changed_pixels"], 16);
+    call_ok(
+        &client,
+        "batch",
+        json!({ "operations": [
+            { "command": "draw.pixel", "args": { "x": 6, "y": 0, "color": "#00ff00", "depth": -1 } },
+            { "command": "layer.depth_remove", "args": { "name": "scene" } } ] }),
+    )
+    .await;
+    let d = call_ok(&client, "get_pixel", at).await;
+    assert_eq!((&d["color"], d.get("depth")), (&json!("#00ff00ff"), None));
+    call_ok(&client, "undo", json!({})).await;
+    call_ok(&client, "layer_depth_remove", json!({ "name": "scene" })).await;
+    client.cancel().await.unwrap();
+
+    let log = std::fs::read_to_string(dir.path().join("canvas.paint.log.jsonl")).unwrap();
+    for command in ["layer.depth_reset", "layer.depth_remove"] {
+        assert!(log.contains(&format!("\"{command}\"")), "{command}");
+    }
+}

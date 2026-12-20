@@ -240,6 +240,7 @@ fn corrupt_entry_fails_without_side_effects() {
                 layers: Some(LayersDelta::Patch {
                     changes: vec![LayerChange::Modified {
                         id: 99,
+                        depth: None,
                         attrs: None,
                         pixels: None,
                     }],

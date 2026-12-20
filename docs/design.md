@@ -132,6 +132,7 @@ struct Layer {
     semantic_tag: Option<String>,   // VLM向け意味タグ(例: "character_head")
     description: Option<String>,    // VLM向け自由記述
     pixels: Vec<Color>,        // width * height 固定長
+    depth: Option<DepthBuffer>, // 深度付きレイヤーのみ(f32、大きいほど手前、未描画は -∞)。無ければ保存しない
 }
 
 struct PaletteEntry {
@@ -189,6 +190,7 @@ enum LayerChange {
         id: LayerId,
         attrs: Option<FieldChange<LayerAttrs>>,  // name/visible/opacity/タグ類
         pixels: Option<PixelDelta>,
+        depth: Option<DepthDelta>,           // 値の変更は PixelDelta と同じ形式、着脱は両側を丸ごと持つ
     },
 }
 
@@ -307,7 +309,9 @@ enum PixelDelta {
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
-| `paint layer add` | `--name [--index <n>]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
+| `paint layer depth-reset` | `--name [--region <r>]` | 深度を未描画に戻す(色は残す) |
+| `paint layer depth-remove` | `--name` | 深度を捨てて通常のレイヤーにする |
+| `paint layer add` | `--name [--index <n>] [--depth-buffer]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
 | `paint layer select` | `--name` | アクティブレイヤー切替 |
 | `paint layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description) |
 | `paint layer show / hide` | `--name` | 表示切替 |

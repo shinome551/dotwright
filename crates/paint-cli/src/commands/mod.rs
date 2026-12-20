@@ -56,6 +56,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             LayerCmd::Hide(args) => mutate(file, |p, _| layer::set_visible(p, args, false)),
             LayerCmd::Opacity(args) => mutate(file, |p, _| layer::set_opacity(p, args)),
             LayerCmd::Describe(args) => mutate(file, |p, _| layer::describe(p, args)),
+            LayerCmd::DepthReset(args) => mutate(file, |p, _| layer::depth_reset(p, args)),
+            LayerCmd::DepthRemove(args) => mutate(file, |p, _| layer::depth_remove(p, args)),
             LayerCmd::Remove(args) => mutate(file, |p, _| layer::remove(p, args)),
             LayerCmd::Merge(args) => mutate(file, |p, _| layer::merge(p, args)),
         },

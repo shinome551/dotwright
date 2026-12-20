@@ -233,6 +233,14 @@ fn replay_matches_saved_project() {
             json!({"name": "dot", "x": 6, "y": 0, "params": {"c": "#111111"}}),
         );
     }
+    // 深度付きレイヤーは、隠れた描画・リセット・深度の取り外しまで再現する
+    let dot = |depth: i32, color: &str| json!({"x": 2, "y": 2, "color": color, "depth": depth});
+    sim.mutate("layer.add", json!({"name": "scene", "depth_buffer": true}));
+    sim.mutate("draw.pixel", dot(5, "#112233"));
+    sim.mutate("draw.pixel", dot(1, "#ffffff"));
+    sim.mutate("layer.depth_reset", json!({"name": "scene"}));
+    sim.mutate("draw.pixel", dot(1, "#445566"));
+    sim.mutate("layer.depth_remove", json!({"name": "scene"}));
     // ガイドはログに残らないが、ガイド側のランドマークを含む batch も再生を止めない
     let reference = dir.path().join("ref.png");
     paint_core::render::export_png(&sim.project, &reference, None).unwrap();
@@ -245,7 +253,7 @@ fn replay_matches_saved_project() {
         ),
         ("draw.pixel", json!({"x": 3, "y": 3, "color": "#778899"})),
     ]);
-    let last = last + 11;
+    let last = last + 17;
     let mut cache = ReplayCache::empty();
     cache.refresh(&oplog::log_path(&sim.file)).unwrap();
     let replayed = cache.state_at(last).unwrap();

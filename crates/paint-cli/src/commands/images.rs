@@ -38,6 +38,7 @@ pub fn preview(p: &Project, args: PreviewArgs) -> Result<Value> {
             opacity: args.onion_opacity,
             no_loop: args.no_loop,
         },
+        depth: args.depth,
     };
     let (pixels, w, h, mut data) = observe::preview_image(p, spec)?;
     render::write_png(&args.output, &pixels, w, h)?;

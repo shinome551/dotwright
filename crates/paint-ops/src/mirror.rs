@@ -4,14 +4,20 @@
 //! 実レイヤーへ本体と鏡写しをまとめて1回ずつ書き込む。図形ごとに座標変換を
 //! 持たずに済み、軸をまたぐ図形でも `--blend` が二重に掛からない。
 //! 本体と鏡写しが同じピクセルに重なる場合は本体の色を優先する。
+//!
+//! 深度つきの描画(`--depth`)も、同じ方法で取り出した画素を深度と比べながら書き込む。
 
 use std::borrow::Cow;
 use std::str::FromStr;
 
+use paint_core::depth::{DepthSpec, DepthTally};
 use paint_core::{Color, PaintError, Project, Result};
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
+
+use crate::depth::{self, DepthArg};
+use crate::util::paint_mode;
 
 /// 対称軸の指定。`center`(CLIで値省略時 / JSONの `true`)はキャンバス中央、
 /// 数値は軸の座標(ピクセル中心が整数、0.5刻み。例: 幅64の中央は 31.5)。
@@ -143,11 +149,13 @@ impl Mirror {
     }
 }
 
-/// 描画本体 `op` を対称描画付きで実行する。`mirror` が None なら `op` をそのまま呼ぶ。
+/// 描画本体 `op` を対称描画・深度付きで実行する。どちらも無ければ `op` をそのまま呼ぶ。
+/// 深度は描く画素の位置で決まり、鏡写しの画素は元の画素の深度を持つ。
 /// `op` は一時バッファ上で2回(置換)または1回(blend)呼ばれる。警告は1回目の分だけ残す。
 pub fn draw_mirrored<F>(
     p: &mut Project,
     mirror: Option<Mirror>,
+    depth: &Option<DepthArg>,
     blend: bool,
     warnings: &mut Vec<String>,
     mut op: F,
@@ -155,9 +163,10 @@ pub fn draw_mirrored<F>(
 where
     F: FnMut(&mut Project, &mut Vec<String>) -> Result<Value>,
 {
-    let Some(mirror) = mirror else {
+    let depth = depth::resolve(p, depth)?;
+    if mirror.is_none() && depth.is_none() {
         return op(p, warnings);
-    };
+    }
     let original = std::mem::take(&mut p.active_layer_mut().pixels);
     let n = original.len();
     // 描いたピクセルとその色を一時バッファから取り出す(失敗時もレイヤーは必ず戻す)
@@ -166,34 +175,64 @@ where
     let (mut data, painted) = probed?;
 
     let (w, h) = (p.width as i64, p.height as i64);
-    let mut targets: Vec<Option<Color>> = vec![None; n];
+    // 書き込む色と、その元になった画素の番号
+    let mut targets: Vec<Option<(Color, usize)>> = vec![None; n];
     // 鏡写しを先に置き、本体で上書きする(重なりは本体優先)
     for (i, c) in painted.iter().enumerate() {
         let Some(c) = *c else { continue };
         let (x, y) = ((i as i64) % w, (i as i64) / w);
-        for (mx, my) in mirror.images(x, y) {
+        for (mx, my) in mirror.map_or(Vec::new(), |m| m.images(x, y)) {
             if mx >= 0 && my >= 0 && mx < w && my < h {
-                targets[(my * w + mx) as usize] = Some(c);
+                targets[(my * w + mx) as usize] = Some((c, i));
             }
         }
     }
     for (i, c) in painted.iter().enumerate() {
-        if c.is_some() {
-            targets[i] = *c;
+        if let Some(c) = *c {
+            targets[i] = Some((c, i));
         }
+    }
+    if let Some(mirror) = mirror {
+        data["mirror"] = mirror.to_json();
+    }
+    if let Some(spec) = depth {
+        depth::note_tally(&mut data, &write_depth(p, &targets, spec, blend)?);
+        return Ok(data);
     }
     let layer = p.active_layer_mut();
     let mut changed = 0u64;
     for (i, c) in targets.into_iter().enumerate() {
-        let Some(c) = c else { continue };
+        let Some((c, _)) = c else { continue };
         let old = layer.pixels[i];
         let new = if blend { c.over(old, 255) } else { c };
         layer.pixels[i] = new;
         changed += (old != new) as u64;
     }
     data["changed_pixels"] = json!(changed);
-    data["mirror"] = mirror.to_json();
     Ok(data)
+}
+
+/// 取り出した画素を、深度と比べながら実レイヤーへ書く。
+fn write_depth(
+    p: &mut Project,
+    targets: &[Option<(Color, usize)>],
+    spec: DepthSpec,
+    blend: bool,
+) -> Result<DepthTally> {
+    for (color, _) in targets.iter().flatten() {
+        depth::check_visible(*color)?;
+    }
+    let w = p.width as i64;
+    let layer = p.active_layer_mut();
+    let mut tally = DepthTally::default();
+    for (i, target) in targets.iter().enumerate() {
+        let Some((color, from)) = *target else {
+            continue;
+        };
+        let d = spec.at(from as i64 % w, from as i64 / w);
+        layer.put_depth(i, color, d, paint_mode(blend), &mut tally);
+    }
+    Ok(tally)
 }
 
 /// 一時バッファ上で描画し、(1回目の応答, ピクセルごとの描画色)を返す。

@@ -4,6 +4,7 @@
 
 use clap::{Args, ValueEnum};
 
+pub use crate::depth::DepthArg;
 pub use crate::mirror::MirrorAxis;
 pub use crate::pixelmap::Legend;
 use schemars::JsonSchema;
@@ -59,6 +60,21 @@ pub struct LayerAddArgs {
     #[arg(long)]
     #[serde(default)]
     pub index: Option<usize>,
+    /// 深度付きレイヤーにする。描画に depth が必須になり、描く順番によらず手前の画素が残る
+    #[arg(long)]
+    #[serde(default)]
+    pub depth_buffer: bool,
+}
+
+#[derive(Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerDepthResetArgs {
+    #[arg(long)]
+    pub name: String,
+    /// 戻す範囲(名前付きregion または座標 x,y,width,height。省略時はレイヤー全体)
+    #[arg(long)]
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]
@@ -111,6 +127,10 @@ pub struct DrawPixelArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -172,6 +192,10 @@ pub struct DrawLineArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -212,6 +236,10 @@ pub struct DrawEllipseArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -262,6 +290,10 @@ pub struct DrawPolygonArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -309,6 +341,10 @@ pub struct DrawCurveArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -365,6 +401,10 @@ pub struct DrawRectArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -401,6 +441,10 @@ pub struct FillArgs {
     #[arg(long)]
     #[serde(default)]
     pub region: Option<String>,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -826,6 +870,10 @@ pub struct StampArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
 }
 
 #[derive(Clone, Copy, Default, ValueEnum, Serialize, Deserialize, JsonSchema)]
@@ -932,6 +980,10 @@ pub struct DrawTextArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -1004,6 +1056,10 @@ pub struct DrawGradientArgs {
     #[arg(long, value_enum, default_value_t = DitherArg::None)]
     #[serde(default = "dither_default")]
     pub dither: DitherArg,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み。例: 幅64の中央は31.5)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -1044,6 +1100,10 @@ pub struct DrawGridArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
     /// 左右対称に描く: 縦の軸で鏡写しを描き足す(値省略で中央、数値は軸のX座標で0.5刻み)
     #[arg(long, num_args = 0..=1, default_missing_value = "center", allow_negative_numbers = true)]
     #[serde(default)]
@@ -1116,6 +1176,10 @@ pub struct DrawScatterArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
 }
 
 /// 領域を文字グリッド+凡例で返す。
@@ -1442,4 +1506,8 @@ pub struct PlaceArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。定義の中で深度を使っているときは、定義全体をずらす一定値(省略時は0)
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    pub depth: Option<DepthArg>,
 }

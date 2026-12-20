@@ -2,10 +2,11 @@
 
 use super::{Project, MAX_CANVAS_SIZE};
 use crate::canvas::Layer;
+use crate::depth::DepthBuffer;
 use crate::error::{PaintError, Result};
 use crate::frame::{Frame, FrameId};
 use crate::history::{
-    FrameChange, FramesDelta, HistoryEntry, LayerChange, LayersDelta, PixelDelta,
+    DepthDelta, FrameChange, FramesDelta, HistoryEntry, LayerChange, LayersDelta, PixelDelta,
 };
 
 impl Project {
@@ -89,8 +90,23 @@ fn check_layers(layers: &[Layer], expected: usize, ctx: &str) -> Result<()> {
                 layer.pixels.len()
             )));
         }
+        check_depth(
+            &layer.depth,
+            expected,
+            &format!("{ctx}: layer '{}'", layer.name),
+        )?;
     }
     Ok(())
+}
+
+fn check_depth(depth: &Option<DepthBuffer>, expected: usize, ctx: &str) -> Result<()> {
+    match depth {
+        Some(d) if d.0.len() != expected => Err(PaintError::invalid_format(format!(
+            "{ctx} has {} depth values, expected {expected}",
+            d.0.len()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// フレーム列の整合(レイヤー数・active_layer・名前/id の一意性)。
@@ -189,26 +205,42 @@ fn check_layers_delta(delta: &LayersDelta, expected: usize, ctx: &str) -> Result
             LayerChange::Added { layer, .. } | LayerChange::Removed { layer, .. } => {
                 check_layers(std::slice::from_ref(layer), expected, ctx)?;
             }
-            LayerChange::Modified { pixels, .. } => match pixels {
-                Some(PixelDelta::Sparse { edits }) => {
-                    for edit in edits {
-                        if edit.index as usize >= expected {
-                            return Err(PaintError::invalid_format(format!(
-                                "{ctx}: pixel index {} exceeds {expected}",
-                                edit.index
-                            )));
-                        }
+            LayerChange::Modified { pixels, depth, .. } => {
+                if let Some(delta) = pixels {
+                    check_pixel_delta(delta, expected, ctx)?;
+                }
+                match depth {
+                    None => {}
+                    Some(DepthDelta::Cells(delta)) => check_pixel_delta(delta, expected, ctx)?,
+                    Some(DepthDelta::Presence(change)) => {
+                        check_depth(&change.before, expected, ctx)?;
+                        check_depth(&change.after, expected, ctx)?;
                     }
                 }
-                Some(PixelDelta::Dense { before, after })
-                    if before.len() != expected || after.len() != expected =>
-                {
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_pixel_delta(delta: &PixelDelta, expected: usize, ctx: &str) -> Result<()> {
+    match delta {
+        PixelDelta::Sparse { edits } => {
+            for edit in edits {
+                if edit.index as usize >= expected {
                     return Err(PaintError::invalid_format(format!(
-                        "{ctx}: dense buffer length mismatch (expected {expected})"
+                        "{ctx}: pixel index {} exceeds {expected}",
+                        edit.index
                     )));
                 }
-                _ => {}
-            },
+            }
+        }
+        PixelDelta::Dense { before, after } => {
+            if before.len() != expected || after.len() != expected {
+                return Err(PaintError::invalid_format(format!(
+                    "{ctx}: dense buffer length mismatch (expected {expected})"
+                )));
+            }
         }
     }
     Ok(())
