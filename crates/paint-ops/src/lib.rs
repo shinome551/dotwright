@@ -7,6 +7,7 @@
 pub mod args;
 pub mod batch;
 pub mod definition;
+pub mod depth;
 pub mod draw;
 pub mod frame;
 pub mod guide;

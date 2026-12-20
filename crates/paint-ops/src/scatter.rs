@@ -11,6 +11,7 @@ use paint_core::{Color, PaintError, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::DrawScatterArgs;
+use crate::mirror::draw_mirrored;
 use crate::pixelmap::{split_rows, SKIP_CHAR};
 use crate::util::{changed_data, paint_mode, resolve_draw_color};
 
@@ -83,51 +84,55 @@ pub fn scatter(p: &mut Project, a: DrawScatterArgs, warnings: &mut Vec<String>) 
         height: h,
         allowed: &allowed,
     };
-    let (placed, requested, changed);
-    if let Some(grid) = grid {
-        let tiles = grid.tiles(rect, &stamps)?;
-        let layer = p.active_layer_mut();
-        let before = layer.pixels.clone();
-        let mut n = 0;
-        for (col, row) in tiles {
-            // 升目の番号から乱数を作る。塗る範囲を変えても、同じ升目には同じ型と色が出る
-            let mut rng = Rng::new(
-                !a.seed
-                    ^ (col as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93)
-                    ^ (row as u64).wrapping_mul(0xA076_1D64_78BD_642F),
-            );
-            n += brush.paint(layer, &mut rng, Anchor::TopLeft(grid.position(col, row)))? as usize;
+    // 描く範囲は上で決めてあるので、深度つきの描画が一時バッファに描いても変わらない
+    draw_mirrored(p, None, &a.depth, a.blend, warnings, |p, warnings| {
+        let (placed, requested, changed);
+        if let Some(grid) = &grid {
+            let tiles = grid.tiles(rect, &stamps)?;
+            let layer = p.active_layer_mut();
+            let before = layer.pixels.clone();
+            let mut n = 0;
+            for (col, row) in tiles {
+                // 升目の番号から乱数を作る。塗る範囲を変えても、同じ升目には同じ型と色が出る
+                let mut rng = Rng::new(
+                    !a.seed
+                        ^ (col as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93)
+                        ^ (row as u64).wrapping_mul(0xA076_1D64_78BD_642F),
+                );
+                n += brush.paint(layer, &mut rng, Anchor::TopLeft(grid.position(col, row)))?
+                    as usize;
+            }
+            (placed, requested) = (n, None);
+            changed = count_changes(&before, &layer.pixels);
+        } else {
+            let count = requested_count(&a, &stamps, area.len())?;
+            // 配置と見た目で乱数を分け、スタンプや色を変えても配置が変わらないようにする
+            let points = pick_points(&area, count, a.spacing, &mut Rng::new(a.seed));
+            if !area.is_empty() && points.len() < count {
+                warnings.push(format!(
+                    "placed {} of {count} stamps: no room left with spacing {}",
+                    points.len(),
+                    a.spacing
+                ));
+            }
+            let layer = p.active_layer_mut();
+            let before = layer.pixels.clone();
+            let mut rng = Rng::new(!a.seed);
+            for &(x, y) in &points {
+                brush.paint(layer, &mut rng, Anchor::Center((x as i64, y as i64)))?;
+            }
+            (placed, requested) = (points.len(), Some(count));
+            changed = count_changes(&before, &layer.pixels);
         }
-        (placed, requested) = (n, None);
-        changed = count_changes(&before, &layer.pixels);
-    } else {
-        let count = requested_count(&a, &stamps, area.len())?;
-        // 配置と見た目で乱数を分け、スタンプや色を変えても配置が変わらないようにする
-        let points = pick_points(&area, count, a.spacing, &mut Rng::new(a.seed));
-        if !area.is_empty() && points.len() < count {
-            warnings.push(format!(
-                "placed {} of {count} stamps: no room left with spacing {}",
-                points.len(),
-                a.spacing
-            ));
+        let mut data = changed_data(p, changed);
+        data["placed"] = json!(placed);
+        if let Some(n) = requested {
+            data["requested"] = json!(n);
         }
-        let layer = p.active_layer_mut();
-        let before = layer.pixels.clone();
-        let mut rng = Rng::new(!a.seed);
-        for &(x, y) in &points {
-            brush.paint(layer, &mut rng, Anchor::Center((x as i64, y as i64)))?;
-        }
-        (placed, requested) = (points.len(), Some(count));
-        changed = count_changes(&before, &layer.pixels);
-    }
-    let mut data = changed_data(p, changed);
-    data["placed"] = json!(placed);
-    if let Some(n) = requested {
-        data["requested"] = json!(n);
-    }
-    data["area_pixels"] = json!(area.len());
-    data["seed"] = json!(a.seed);
-    Ok(data)
+        data["area_pixels"] = json!(area.len());
+        data["seed"] = json!(a.seed);
+        Ok(data)
+    })
 }
 
 /// 凡例の文字ごとの色の候補(null は候補なし)。

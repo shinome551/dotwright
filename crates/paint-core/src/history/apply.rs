@@ -1,13 +1,15 @@
 //! 差分(HistoryEntry)の適用と、Projectのundo / redo / checkpoint操作。
 
 use crate::canvas::Layer;
+use crate::color::Color;
+use crate::depth::DepthBuffer;
 use crate::error::{PaintError, Result};
 use crate::frame::Frame;
 use crate::project::Project;
 
 use super::{
-    FieldChange, FrameChange, FramesDelta, HistoryEntry, LayerChange, LayersDelta, PixelDelta,
-    Snapshot,
+    DepthDelta, FieldChange, FrameChange, FramesDelta, HistoryEntry, LayerChange, LayersDelta,
+    PixelDelta, Snapshot,
 };
 
 /// 差分の適用方向。
@@ -282,7 +284,13 @@ fn apply_layer_patch(layers: &mut Vec<Layer>, changes: &[LayerChange], dir: Dir)
         layers.insert(index, layer.clone());
     }
     for change in changes {
-        let LayerChange::Modified { id, attrs, pixels } = change else {
+        let LayerChange::Modified {
+            id,
+            attrs,
+            pixels,
+            depth,
+        } = change
+        else {
             continue;
         };
         let layer = layers
@@ -292,37 +300,56 @@ fn apply_layer_patch(layers: &mut Vec<Layer>, changes: &[LayerChange], dir: Dir)
         if let Some(change) = attrs {
             pick(dir, change).apply(layer);
         }
-        match pixels {
+        if let Some(delta) = pixels {
+            apply_pixels(&mut layer.pixels, delta, dir)?;
+        }
+        match depth {
             None => {}
-            Some(PixelDelta::Sparse { edits }) => {
-                for edit in edits {
-                    let i = edit.index as usize;
-                    if i >= layer.pixels.len() {
-                        return Err(corrupt(format!(
-                            "pixel index {i} exceeds buffer length {}",
-                            layer.pixels.len()
-                        )));
-                    }
-                    layer.pixels[i] = match dir {
-                        Dir::Undo => edit.before,
-                        Dir::Redo => edit.after,
-                    };
-                }
+            Some(DepthDelta::Presence(change)) => layer.depth = pick(dir, change).clone(),
+            Some(DepthDelta::Cells(delta)) => {
+                let current = layer
+                    .depth
+                    .as_ref()
+                    .ok_or_else(|| corrupt(format!("layer id {id} has no depth buffer")))?;
+                let mut cells = current.to_cells();
+                apply_pixels(&mut cells, delta, dir)?;
+                layer.depth = Some(DepthBuffer::from_cells(&cells));
             }
-            Some(PixelDelta::Dense { before, after }) => {
-                let src = match dir {
-                    Dir::Undo => before,
-                    Dir::Redo => after,
-                };
-                if src.len() != layer.pixels.len() {
+        }
+    }
+    Ok(())
+}
+
+fn apply_pixels(pixels: &mut Vec<Color>, delta: &PixelDelta, dir: Dir) -> Result<()> {
+    match delta {
+        PixelDelta::Sparse { edits } => {
+            for edit in edits {
+                let i = edit.index as usize;
+                if i >= pixels.len() {
                     return Err(corrupt(format!(
-                        "dense buffer length {} does not match layer length {}",
-                        src.len(),
-                        layer.pixels.len()
+                        "pixel index {i} exceeds buffer length {}",
+                        pixels.len()
                     )));
                 }
-                layer.pixels = src.clone();
+                pixels[i] = match dir {
+                    Dir::Undo => edit.before,
+                    Dir::Redo => edit.after,
+                };
             }
+        }
+        PixelDelta::Dense { before, after } => {
+            let src = match dir {
+                Dir::Undo => before,
+                Dir::Redo => after,
+            };
+            if src.len() != pixels.len() {
+                return Err(corrupt(format!(
+                    "dense buffer length {} does not match layer length {}",
+                    src.len(),
+                    pixels.len()
+                )));
+            }
+            *pixels = src.clone();
         }
     }
     Ok(())

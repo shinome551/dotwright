@@ -90,6 +90,9 @@ pub struct PreviewArgs {
     /// onion で先頭と末尾のフレームをつながない(省略時はfalse)
     #[serde(default)]
     pub no_loop: bool,
+    /// 深度付きレイヤー(layer、省略時はアクティブ)の深度を明るさで表示する(手前ほど明るい)
+    #[serde(default)]
+    pub depth: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]

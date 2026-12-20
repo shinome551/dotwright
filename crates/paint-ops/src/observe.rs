@@ -22,14 +22,20 @@ pub fn get_pixel(p: &Project, a: GetPixelArgs) -> Result<Value> {
             (color, "composite".to_string())
         }
     };
-    Ok(json!({
+    let mut data = json!({
         "x": a.x,
         "y": a.y,
         "target": target,
         "color": color.to_hex(),
         "palette_name": paint_core::palette::name_of(&p.palette, color),
         "palette_index": paint_core::palette::index_of(&p.palette, color),
-    }))
+    });
+    if let Some(name) = &a.layer {
+        if let Some(d) = &p.layer_by_name(name)?.depth {
+            data["depth"] = crate::depth::to_json(d.0[(a.y * p.width as i64 + a.x) as usize]);
+        }
+    }
+    Ok(data)
 }
 
 pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
@@ -55,7 +61,14 @@ pub fn analyze(p: &Project, a: AnalyzeArgs) -> Result<Value> {
             line_color,
         },
     )?;
-    select_fields(serde_json::to_value(data).expect("serializable"), &a.fields)
+    let mut data = serde_json::to_value(data).expect("serializable");
+    if let Some(name) = &a.layer {
+        let rect = p.resolve_region(a.region.as_deref())?;
+        if let Some(depth) = crate::depth::stats(p.layer_by_name(name)?, p.width, rect) {
+            data["depth"] = depth;
+        }
+    }
+    select_fields(data, &a.fields)
 }
 
 /// 応答オブジェクトを指定フィールドだけに絞る(空なら全部)。未知の名前は有効な名前を添えてエラー。
@@ -134,6 +147,8 @@ pub struct PreviewSpec<'a> {
     /// ランドマークを結ぶ補助線(`a:b`)。指定すると印も重ねる
     pub landmark_lines: &'a [String],
     pub onion: OnionSpec,
+    /// 色の代わりに深度を明るさで表示する
+    pub depth: bool,
 }
 
 /// 前後フレームの重ね表示の指定。
@@ -156,6 +171,11 @@ fn check_preview_options(spec: &PreviewSpec) -> Result<()> {
     if spec.downscale.is_some() && (spec.max_side.is_some() || spec.grid) {
         return Err(PaintError::invalid_argument(
             "downscale cannot be combined with max-side or grid",
+        ));
+    }
+    if spec.depth && (spec.guide || spec.onion.range.is_some() || !spec.exclude_layers.is_empty()) {
+        return Err(PaintError::invalid_argument(
+            "depth cannot be combined with guide, onion or exclude-layer",
         ));
     }
     if spec.downscale == Some(0) {
@@ -193,6 +213,14 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
     let background = spec.background.map(Color::parse).transpose()?;
     check_preview_options(&spec)?;
     let (target, mut canvas) = render::select_pixels(p, spec.layer, spec.exclude_layers)?;
+    let depth_layer = match (spec.depth, spec.layer) {
+        (false, _) => None,
+        (true, Some(name)) => Some(p.layer_by_name(name)?),
+        (true, None) => Some(p.active_layer_ref()),
+    };
+    if let Some(layer) = depth_layer {
+        canvas = crate::depth::image(layer)?;
+    }
     let onion = resolve_onion(p, &spec.onion)?;
     let current = onion.is_some().then(|| canvas.clone());
     if spec.guide {
@@ -263,6 +291,11 @@ pub fn preview_image(p: &Project, spec: PreviewSpec) -> Result<(Vec<Color>, u32,
         };
         data["landmarks"] =
             crate::landmark::overlay(p, spec.landmark_lines, &projection, (&mut pixels, w, h))?;
+    }
+    if let Some(layer) = depth_layer {
+        let mut depth = crate::depth::stats(layer, p.width, None).unwrap_or_default();
+        depth["layer"] = json!(layer.name);
+        data["depth"] = depth;
     }
     if downscale > 1 {
         data["downscale"] = json!(downscale);

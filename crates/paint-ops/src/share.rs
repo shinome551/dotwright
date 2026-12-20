@@ -5,12 +5,14 @@ use std::path::Path;
 
 use paint_core::analyze::{self, BackgroundInfo, BackgroundMatch};
 use paint_core::canvas::Layer;
+use paint_core::depth::DepthTally;
 use paint_core::draw::{check_coord_range, PaintMode};
 use paint_core::resample::{self, Resample};
 use paint_core::{interchange, render, Color, PaintError, PaletteMode, Project, Result};
 use serde_json::{json, Value};
 
 use crate::args::{ImportPngArgs, PaletteExportArgs, PaletteImportArgs, ResampleArg, StampArgs};
+use crate::depth;
 use crate::util::{
     background_spec, changed_data, check_tolerance, paint_mode, push_palette_warnings,
 };
@@ -91,9 +93,34 @@ pub(crate) fn paste(
     (changed, clipped)
 }
 
+/// `paste` の深度つき版。`depth` は、貼る側の画素の番号と貼り先の座標から深度を返す。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paste_depth(
+    dst: &mut Layer,
+    cw: u32,
+    ch: u32,
+    src: &[Color],
+    sw: u32,
+    x: i64,
+    y: i64,
+    mode: PaintMode,
+    depth: impl Fn(usize, i64, i64) -> f32,
+) -> DepthTally {
+    let mut tally = DepthTally::default();
+    for (s, c) in src.iter().enumerate().filter(|(_, c)| c.a > 0) {
+        let (dx, dy) = (x + s as i64 % sw as i64, y + s as i64 / sw as i64);
+        if dx >= 0 && dy >= 0 && dx < cw as i64 && dy < ch as i64 {
+            let i = (dy * cw as i64 + dx) as usize;
+            dst.put_depth(i, *c, depth(s, dx, dy), mode, &mut tally);
+        }
+    }
+    tally
+}
+
 /// 他の .paint の合成結果(または指定レイヤー)をアクティブレイヤーへコピーして貼る。
 pub fn stamp(p: &mut Project, a: StampArgs, warnings: &mut Vec<String>) -> Result<Value> {
     check_coord_range(&[a.x, a.y])?;
+    let depth = depth::resolve(p, &a.depth)?;
     let src = Project::load(Path::new(&a.from))?;
     let frame = match a.frame {
         Some(i) => src.frames.get(i).ok_or_else(|| {
@@ -118,18 +145,17 @@ pub fn stamp(p: &mut Project, a: StampArgs, warnings: &mut Vec<String>) -> Resul
     check_colors(p, &pixels, warnings)?;
     let (w, h) = (p.width, p.height);
     let mode = paint_mode(a.blend);
-    let (changed, _) = paste(
-        p.active_layer_mut(),
-        w,
-        h,
-        &pixels,
-        src.width,
-        src.height,
-        a.x,
-        a.y,
-        mode,
-    );
-    let mut data = changed_data(p, changed);
+    let layer = p.active_layer_mut();
+    let mut data = if let Some(spec) = depth {
+        let at = |_: usize, x: i64, y: i64| spec.at(x, y);
+        let tally = paste_depth(layer, w, h, &pixels, src.width, a.x, a.y, mode, at);
+        let mut data = changed_data(p, tally.changed);
+        depth::note_tally(&mut data, &tally);
+        data
+    } else {
+        let (changed, _) = paste(layer, w, h, &pixels, src.width, src.height, a.x, a.y, mode);
+        changed_data(p, changed)
+    };
     data["from"] = json!(a.from);
     data["source_width"] = json!(src.width);
     data["source_height"] = json!(src.height);

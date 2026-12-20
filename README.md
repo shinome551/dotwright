@@ -80,7 +80,7 @@ paint export --output final.png --scale 8
 | グループ | コマンド |
 |---|---|
 | canvas | `new`, `info` |
-| layer | `layer add / select / list / show / hide / opacity / describe / remove / merge` |
+| layer | `layer add / select / list / show / hide / opacity / describe / remove / merge / depth-reset / depth-remove`(`--depth-buffer` で、描く順番によらず手前の画素が残るレイヤー) |
 | draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
 | region | `region copy / move / mirror / recolor / rotate / scale / warp / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `preview`, `montage`(複数素材の一覧画像) |

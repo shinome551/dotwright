@@ -2,6 +2,7 @@
 //!
 //! outline 以外は `--mirror-x` / `--mirror-y` で対称描画できる(mirror.rs)。
 
+use paint_core::depth::{DepthSpec, DepthTally};
 use paint_core::draw;
 use paint_core::font::{self, Font, TextStyle};
 use paint_core::gradient::{Dither, Gradient, GradientAxis};
@@ -15,6 +16,7 @@ use crate::args::{
     DrawPixelArgs, DrawPolygonArgs, DrawRectArgs, DrawTextArgs, FillArgs, FillRuleArg, FontArg,
     GradientAxisArg, OutlineArgs,
 };
+use crate::depth;
 use crate::mirror::{draw_mirrored, Mirror};
 use crate::perspective::space_points;
 use crate::util::{
@@ -78,7 +80,7 @@ impl StrokeSpec<'_> {
 
 pub fn pixel(p: &mut Project, a: DrawPixelArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let (w, h) = (p.width, p.height);
         let changed = draw::set_pixel(
@@ -96,7 +98,7 @@ pub fn pixel(p: &mut Project, a: DrawPixelArgs, warnings: &mut Vec<String>) -> R
 
 pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let (w, h) = (p.width, p.height);
         let spec = StrokeSpec {
@@ -151,7 +153,7 @@ pub fn line(p: &mut Project, a: DrawLineArgs, warnings: &mut Vec<String>) -> Res
 /// 矩形。`stroke` 指定時は枠線をその色で描き、fill なら内側(枠線を除く)を color で塗る。
 pub fn rect(p: &mut Project, a: DrawRectArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let (w, h) = (p.width, p.height);
         let mode = paint_mode(a.blend);
@@ -206,7 +208,7 @@ pub fn rect(p: &mut Project, a: DrawRectArgs, warnings: &mut Vec<String>) -> Res
 
 pub fn ellipse(p: &mut Project, a: DrawEllipseArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let stroke_color = match &a.stroke {
             Some(spec) => resolve_draw_color(p, spec, warnings)?,
@@ -227,7 +229,7 @@ pub fn ellipse(p: &mut Project, a: DrawEllipseArgs, warnings: &mut Vec<String>) 
 /// 多角形。`stroke` 指定時は輪郭をその色で描き、fill なら内側(輪郭を除く)を color で塗る。
 pub fn polygon(p: &mut Project, a: DrawPolygonArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let pts = match (&a.points, &a.space) {
             (Some(points), None) => shape::parse_points(points)?,
@@ -268,7 +270,7 @@ pub fn polygon(p: &mut Project, a: DrawPolygonArgs, warnings: &mut Vec<String>) 
 
 pub fn curve(p: &mut Project, a: DrawCurveArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let ctrl = shape::parse_points(&a.points)?;
         let path = shape::bezier_points(&ctrl)?;
@@ -387,7 +389,16 @@ impl FillBounds<'_> {
 /// 範囲はすべて描く前の状態で決め、まとめて1回で塗る。
 pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
+    let depth = depth::resolve(p, &a.depth)?;
+    if mirror.is_some() && matches!(depth, Some(DepthSpec::Plane { .. })) {
+        return Err(PaintError::invalid_argument(
+            "fill with mirror-x / mirror-y accepts only a constant depth (fill each side separately)",
+        ));
+    }
     let color = resolve_draw_color(p, &a.color, warnings)?;
+    if depth.is_some() {
+        depth::check_visible(color)?;
+    }
     let tolerance = check_tolerance(a.tolerance)?;
     if a.grow > MAX_GROW {
         return Err(PaintError::invalid_argument(format!(
@@ -457,13 +468,17 @@ pub fn fill(p: &mut Project, a: FillArgs, warnings: &mut Vec<String>) -> Result<
     draw::grow_region(&mut region, w, h, a.grow, |i| {
         bounds.in_limit(bounds.position(i)) && (bounds.walls.is_empty() || bounds.is_wall(i))
     });
-    let mut changed = 0;
+    let mut tally = DepthTally::default();
     let layer = p.active_layer_mut();
-    for (pixel, _) in layer.pixels.iter_mut().zip(&region).filter(|(_, r)| **r) {
-        changed += (*pixel != color) as u64;
-        *pixel = color;
+    for i in (0..region.len()).filter(|&i| region[i]) {
+        // 通常のレイヤーでは深度の値は使われない
+        let d = depth.map_or(0.0, |s| s.at(i as i64 % w as i64, i as i64 / w as i64));
+        layer.put_depth(i, color, d, paint_mode(false), &mut tally);
     }
-    let mut data = changed_data(p, changed);
+    let mut data = changed_data(p, tally.changed);
+    if depth.is_some() {
+        depth::note_tally(&mut data, &tally);
+    }
     data["filled"] = filled;
     if let Some(m) = mirror {
         data["mirror"] = m.to_json();
@@ -486,6 +501,7 @@ pub fn outline(p: &mut Project, a: OutlineArgs, warnings: &mut Vec<String>) -> R
     };
     let i = p.layer_index_by_name(&name)?;
     let layer = &mut p.layers[i];
+    layer.require_no_depth("outline")?;
     let outlined = shape::rim_color_ratio(layer, w, h, color) >= REOUTLINE_RATIO;
     let mask = shape::outline_mask(layer, w, h, a.corners);
     let changed = mask.paint(layer, color, paint_mode(a.blend));
@@ -503,7 +519,7 @@ pub fn outline(p: &mut Project, a: OutlineArgs, warnings: &mut Vec<String>) -> R
 /// 対称描画では字形ごと鏡写しになる(鏡文字)。
 pub fn text(p: &mut Project, a: DrawTextArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, a.blend, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
         let color = resolve_draw_color(p, &a.color, warnings)?;
         let style = TextStyle {
             font: match a.font {
@@ -527,7 +543,7 @@ pub fn text(p: &mut Project, a: DrawTextArgs, warnings: &mut Vec<String>) -> Res
 /// 対称描画では色の並びも鏡写しになる。
 pub fn gradient(p: &mut Project, a: DrawGradientArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, false, warnings, |p, warnings| {
+    draw_mirrored(p, mirror, &a.depth, false, warnings, |p, warnings| {
         gradient_body(p, &a, warnings)
     })
 }

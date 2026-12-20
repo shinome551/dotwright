@@ -370,6 +370,7 @@ mod tests {
                     layers: Some(LayersDelta::Patch {
                         changes: vec![LayerChange::Modified {
                             id: 0,
+                            depth: None,
                             attrs: None,
                             pixels: Some(PixelDelta::Sparse {
                                 edits: vec![crate::history::PixelEdit {

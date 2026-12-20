@@ -65,6 +65,7 @@ paint layer opacity --name shadow --opacity 128   # 不透明度 0-255(合成・
 paint layer describe --name body --tag character_body --description "主人公の胴体"
 paint layer remove --name body                # 最後の1枚は削除不可
 paint layer merge --name body --into background   # 上を下へ合成して上を削除
+paint layer add --name scene --depth-buffer   # 深度付きレイヤー(下の「深度」)
 ```
 
 - `describe` は VLM 向けメタデータ。空文字 `--tag ""` でクリア。`info` / `analyze` / `layer list` に出る。
@@ -366,6 +367,43 @@ paint montage --files "art/icons/pitch/*.paint" "art/icons/trait/*.png" --output
   非表示レイヤーや隠れた部分の変更も数える。表示状態・不透明度が変わると `visible` / `opacity` に [変更前, 変更後] が付く。
 - `added` = 透明→不透明、`removed` = 不透明→透明、`recolored` = 不透明同士の色変化。
 - `--output` 指定で差分可視化PNGも生成: 不変=減光グレー、added=緑、removed=赤、recolored=黄。
+
+### 深度(--depth-buffer / --depth)
+
+クォータービューの街のように物が重なる場面では、深度付きレイヤーに描くと、描く順番によらず手前の画素が残る。
+画素ごとに比べるので、奥行きのある建物と車の前後も、面を切り分けずに正しく出る。
+
+```sh
+paint layer add --name scene --depth-buffer
+paint draw polygon --points "48,36 112,68 112,44 48,12" --fill --color wall --depth "48,36,4 112,68,12 48,12,4"
+paint draw polygon --points "60,30 66,33 66,24 60,21" --fill --color window --depth "48,36,4 112,68,12 48,12,4"   # 壁と同じ値
+paint draw ellipse --x 48 --y 30 --width 17 --height 17 --fill --color leaf --depth 9     # 木・人などは一定値でよい
+paint preview --depth --output depth.png      # 深度の表示。手前ほど明るく、描かれていない画素は透明
+paint layer depth-reset --name scene [--region 0,0,32,32]   # 深度だけを戻す(色は残る)
+paint layer depth-remove --name scene         # 描き終えたら通常のレイヤーにして仕上げる
+```
+
+- 深度は**大きいほど手前**。保存済みの深度以上の画素だけが書かれ、同じ深度なら後から描いた方が勝つ。
+- `--depth` は一定値か、平面を決める3点 `"x,y,深度 x,y,深度 x,y,深度"`(画面座標)。図形の頂点と一致させる必要はなく、
+  平面は3点の外側にも延びる。傾いた壁・床・屋根は3点、正面を向いた物は一定値で指定する。
+- **壁に付く物(窓・扉・看板)には、壁と同じ `--depth` をそのまま渡し、壁の後に描く**。別の3点から計算した深度は
+  丸めで少しずれ、窓が点々と欠ける。
+- 地面の座標が X・Y の 2:1 の平行投影なら、深度は `X + Y`(画面の手前へ進むほど大きい値)でよい。地面は接する物と
+  深度が並ぶので、少し(`0.5` など)奥にする。
+- 2つの面が接する稜線では、半画素のずれでどちらの面の色も出て、点々に見えることがある。片方の深度を少し足すと揃う
+  (上の投影で X・Y の1単位が縦4画素なら、屋根に `+0.2`)。
+- 深度付きレイヤーでは `draw.*` / `fill` / `stamp` / `place` に `--depth` が必須で、ほかのレイヤーでは使えない。色と深度が食い違う
+  `region copy|move|mirror|rotate|scale|warp`・`outline`・透明色での描画・そのレイヤーへの `merge` はエラーになる
+  (`region recolor` と `quantize` は使える)。必要なら `depth-remove` の後に行う。
+- 半透明の色は、手前の物に隠れるが、深度は変えない。後から奥の物を描くと上書きされるので、ガラスや影は最後に `--blend` で描く。
+- 応答の `hidden_pixels` は隠れて描かれなかった画素数、`depth_changed_pixels` は深度が変わった画素数。
+  `analyze --layer scene` の `depth` に深度の範囲、`get pixel --layer scene` に画素の深度が入る。
+- `--mirror-x` / `--mirror-y` では深度も鏡写しになる(`fill` の対称描画は一定値だけ)。
+- 定義(下の節)の中でも `depth` を使える。座標は定義の左上が `0,0`。`place --depth <値>` で全体をずらすと、同じ建物を奥行きを変えて
+  並べられる。1つでも `depth` を使う定義では、中の描画すべてに必要になる。`depth` を使わない定義は1枚の絵として、一定値か平面で置く。
+- レイヤーどうしは従来どおり重ね順で合成され、深度は比べない。前後を比べたい物は同じレイヤーに描く。
+- 深度は `.paint` に保存され、undo・checkpoint で色と一緒に戻る。`export` は色だけを出す。この機能より前の版で保存し直すと深度は失われる。
+- batch / MCP では `"depth": 5` のように数値でも渡せる。操作名は `layer.depth_reset` / `layer.depth_remove`。
 
 ### 定義と配置(define / place)
 

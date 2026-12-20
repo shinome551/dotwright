@@ -70,6 +70,8 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "layer.hide",
     "layer.opacity",
     "layer.describe",
+    "layer.depth_reset",
+    "layer.depth_remove",
     "layer.remove",
     "layer.merge",
     "palette.add",
