@@ -574,6 +574,13 @@ impl PaintServer {
     }
 
     #[tool(
+        description = "履歴・checkpoint・ガイドを落とした配布用の .paint を別ファイルへ書き出す(編集中のファイルは変えない)。ほかの編集情報は残り、drop に挙げた物(palette / regions / definitions / landmarks / perspective / hidden-layers / depth)だけ落とす。flatten=true でフレームごとに1枚のレイヤーへ統合する。元と書き出し後のサイズ、落とした件数を返す"
+    )]
+    fn compact(&self, Parameters(a): Parameters<CompactArgs>) -> Result<CallToolResult, ErrorData> {
+        self.read(|p| paint_ops::compact::compact(p, &self.file, a).map(ok))
+    }
+
+    #[tool(
         description = "合成結果の拡大PNGプレビューをbase64画像で返す。grid=trueでピクセル境界線と座標ラベルを焼き込む。region(名前 または x,y,width,height)でその矩形に切り抜き(gridラベルは絶対座標)。layer / exclude_layerで表示レイヤーを選び、guide=trueで参照ガイドを半透明で重ねる。landmarks=true / landmark_lineでランドマークの印と補助線を重ねる。onion=1 で前後フレームの動いた画素を赤・青に染めて重ねる。見慣れを防ぐ評価用に flip(h/v)・grayscale・blur・downscale で変換して見られる(ファイルは変わらない)。max_sideで長辺を収め(大判は平均縮小)、backgroundで透明部を埋める"
     )]
     fn preview(&self, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ErrorData> {

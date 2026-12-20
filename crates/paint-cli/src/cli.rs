@@ -77,6 +77,8 @@ pub enum Command {
     Diff(DiffArgs),
     /// 合成結果をPNG出力する
     Export(ExportArgs),
+    /// 履歴・checkpoint・ガイドを落とした配布用の .paint を書き出す(元のファイルは変えない)
+    Compact(CompactArgs),
     /// 拡大PNGプレビューを出力する
     Preview(PreviewArgs),
     /// 複数の .paint / .png を並べた一覧画像を出力する(観察系。--file は読まずログも残さない)
@@ -207,6 +209,7 @@ impl Command {
             Command::Analyze(_) => "analyze".into(),
             Command::Diff(_) => "diff".into(),
             Command::Export(_) => "export".into(),
+            Command::Compact(_) => "compact".into(),
             Command::Preview(_) => "preview".into(),
             Command::Montage(_) => "montage".into(),
             Command::Palette { cmd } => format!(
@@ -355,6 +358,7 @@ impl Command {
             Command::Analyze(a) => v(a),
             Command::Diff(a) => v(a),
             Command::Export(a) => v(a),
+            Command::Compact(a) => v(a),
             Command::Preview(a) => v(a),
             Command::Montage(a) => v(a),
             Command::Palette { cmd } => match cmd {

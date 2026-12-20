@@ -358,6 +358,7 @@ enum PixelDelta {
 | `paint frame diff` | `[--region <r>] [--layer \| --exclude-layer] [--no-loop]` | 隣り合うフレームとループ継ぎ目の差(変化画素数・割合・平均色差・bbox)と最大の箇所 |
 | `paint guide diff` | `[--mode silhouette\|heatmap] [--region <r>] [--layer \| --exclude-layer] [--output <path>] [--scale <n>]` | ガイドと絵の形の重なり・色の差を測る |
 | `paint export` | `--output <path> [--scale <n>]` | 全可視レイヤーを合成しPNG出力(既定scale=1) |
+| `paint compact` | `--output <path> [--drop <項目,…>] [--flatten] [--force]` | 履歴・checkpoint・ガイドを落とした `.paint` を別ファイルへ書き出す(形式は同じ。元ファイルは変更しない)。`--drop` は `palette` / `regions` / `definitions` / `landmarks` / `perspective` / `hidden-layers` / `depth`、`--flatten` はフレームごとに1枚へ統合 |
 | `paint preview` | `--output <path> [--scale <n>] [--region <r>] [--layer \| --exclude-layer] [--guide] [--onion [<n>]] [--flip [h\|v]] [--grayscale] [--blur <sigma>] [--downscale <n>]` | nearest neighbor拡大PNG。既定scaleは「長辺が256px以上になる最小の整数倍率」 |
 
 #### palette

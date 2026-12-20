@@ -1262,3 +1262,38 @@ async fn depth_buffer_layer() {
         assert!(log.contains(&format!("\"{command}\"")), "{command}");
     }
 }
+
+/// 配布用の書き出し: 元のファイルとメモリ上の履歴を保ったまま、統合した .paint を作る。
+#[tokio::test]
+async fn compact_writes_a_separate_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("canvas.paint");
+    let out = dir.path().join("out.paint");
+    let client = spawn_server(&file).await;
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    call_ok(&client, "layer_add", json!({ "name": "top" })).await;
+    call_ok(
+        &client,
+        "draw_pixel",
+        json!({ "x": 1, "y": 1, "color": "#ff000080" }),
+    )
+    .await;
+    let args = json!({ "output": out, "drop": ["palette", "hidden-layers"], "flatten": true });
+    let d = call_ok(&client, "compact", args.clone()).await;
+    assert_eq!(d["dropped"], json!({ "undo": 2, "merged_layers": 1 }));
+    assert_eq!(call_err(&client, "compact", args).await, "INVALID_ARGUMENT");
+    call_ok(&client, "undo", json!({})).await;
+    client.cancel().await.unwrap();
+
+    let client = spawn_server(&out).await;
+    let at = json!({ "x": 1, "y": 1 });
+    assert_eq!(
+        call_ok(&client, "get_pixel", at).await["color"],
+        "#ff000080"
+    );
+    assert_eq!(
+        call_ok(&client, "info", json!({})).await["history"]["undo_depth"],
+        0
+    );
+    client.cancel().await.unwrap();
+}

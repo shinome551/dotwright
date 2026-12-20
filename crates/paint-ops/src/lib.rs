@@ -6,6 +6,7 @@
 
 pub mod args;
 pub mod batch;
+pub mod compact;
 pub mod definition;
 pub mod depth;
 pub mod draw;
