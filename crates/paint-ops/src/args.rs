@@ -212,14 +212,14 @@ pub struct DrawLineArgs {
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_u32")]
     pub width: u32,
-    /// 始点の太さ(0〜256。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
+    /// 始点の太さ(0〜256、小数可。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
     #[arg(long)]
     #[serde(default)]
-    pub width_start: Option<u32>,
-    /// 終点の太さ(0〜256。省略時は width)。0 で先端が尖る
+    pub width_start: Option<f64>,
+    /// 終点の太さ(0〜256、小数可。省略時は width)。0 で先端が尖る
     #[arg(long)]
     #[serde(default)]
-    pub width_end: Option<u32>,
+    pub width_end: Option<f64>,
     /// 始点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
     #[arg(long, value_enum)]
     #[serde(default)]
@@ -377,14 +377,14 @@ pub struct DrawCurveArgs {
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_u32")]
     pub width: u32,
-    /// 始点の太さ(0〜256。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
+    /// 始点の太さ(0〜256、小数可。省略時は width)。指定すると終点の太さまで経路に沿って直線的に変わる。dash とは併用できない
     #[arg(long)]
     #[serde(default)]
-    pub width_start: Option<u32>,
-    /// 終点の太さ(0〜256。省略時は width)。0 で先端が尖る
+    pub width_start: Option<f64>,
+    /// 終点の太さ(0〜256、小数可。省略時は width)。0 で先端が尖る
     #[arg(long)]
     #[serde(default)]
-    pub width_end: Option<u32>,
+    pub width_end: Option<f64>,
     /// 始点の端の形(省略時は flat)。太さが一定の線にも使える。dash とは併用できない
     #[arg(long, value_enum)]
     #[serde(default)]

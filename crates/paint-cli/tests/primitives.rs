@@ -692,12 +692,43 @@ fn taper_works_with_mirror_blend_and_batch() {
 }
 
 #[test]
+fn taper_accepts_fractional_widths() {
+    let dir = TempDir::new().unwrap();
+    // 斜めの線では、整数の間の太さが両隣の間の画素数になる
+    let draw = |w: &str| {
+        let mut args = vec!["--x1", "8", "--y1", "8", "--x2", "30", "--y2", "15"];
+        args.extend(["--width-start", w, "--width-end", w]);
+        stroke_grid(&dir, 40, "line", &args)
+    };
+    let counts: Vec<usize> = ["4", "4.5", "5"]
+        .iter()
+        .map(|w| draw(w).count_opaque())
+        .collect();
+    assert!(counts.windows(2).all(|c| c[0] < c[1]), "{counts:?}");
+    assert_eq!(draw("4").px, draw("4.0").px);
+
+    // batch でも小数を渡せ、CLI と同じ絵になる
+    let f = canvas(&dir, 40, 40);
+    let ops = json!([{"command": "draw.line", "args": {
+        "x1": 8, "y1": 8, "x2": 30, "y2": 15, "color": W, "width_start": 4.5, "width_end": 4.5
+    }}]);
+    let path = dir.path().join("ops.json");
+    std::fs::write(&path, ops.to_string()).unwrap();
+    ok(&f, &["batch", path.to_str().unwrap()]);
+    assert_eq!(grid(&f).px, draw("4.5").px);
+}
+
+#[test]
 fn taper_rejects_bad_arguments() {
     let dir = TempDir::new().unwrap();
     let f = canvas(&dir, 16, 16);
     for extra in [
         vec!["--width-start", "0", "--width-end", "0"],
         vec!["--width-end", "257"],
+        vec!["--width-end", "256.5"],
+        vec!["--width-start=-0.5"],
+        vec!["--width-start", "nan"],
+        vec!["--width-end", "inf"],
         vec!["--width-end", "0", "--dash", "2,1"],
         vec!["--cap-end", "round", "--dash", "2,1"],
     ] {

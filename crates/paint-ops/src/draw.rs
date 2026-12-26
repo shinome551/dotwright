@@ -33,8 +33,8 @@ fn stroke(width: u32, dash: Option<&str>) -> Result<Stroke> {
 /// 太さ・端の形・破線の指定。`line` と `curve` で共通。
 struct StrokeSpec<'a> {
     width: u32,
-    width_start: Option<u32>,
-    width_end: Option<u32>,
+    width_start: Option<f64>,
+    width_end: Option<f64>,
     cap_start: Option<CapArg>,
     cap_end: Option<CapArg>,
     dash: Option<&'a str>,
@@ -61,8 +61,8 @@ impl StrokeSpec<'_> {
             Some(CapArg::Pointed) => Cap::Pointed,
         };
         Ok(Some(Taper {
-            start: self.width_start.unwrap_or(self.width),
-            end: self.width_end.unwrap_or(self.width),
+            start: self.width_start.unwrap_or(self.width as f64),
+            end: self.width_end.unwrap_or(self.width as f64),
             cap_start: cap(self.cap_start),
             cap_end: cap(self.cap_end),
         }))

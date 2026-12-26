@@ -730,10 +730,10 @@ async fn shape_primitives_over_mcp() {
         &client,
         "draw_line",
         json!({ "x1": 12, "y1": 10, "x2": 12, "y2": 12, "color": "#0000ff",
-                "width_start": 3, "width_end": 1, "cap_end": "pointed" }),
+                "width_start": 3.5, "width_end": 1, "cap_end": "pointed" }),
     )
     .await;
-    assert_eq!(data["changed_pixels"], 6);
+    assert_eq!(data["changed_pixels"], 7);
     let data = call_ok(&client, "outline", json!({ "color": "#202020" })).await;
     assert!(data["changed_pixels"].as_u64().unwrap() > 0);
     assert_eq!(data["undo_depth"], 6);
