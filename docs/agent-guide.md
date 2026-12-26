@@ -80,6 +80,8 @@ dotwright draw line --x1 0 --y1 0 --x2 7 --y2 7 --color black [--width 3] [--das
 dotwright draw rect --x 2 --y 2 --width 5 --height 4 --color "#00ff0080" [--fill] [--stroke outline] [--blend]
 dotwright draw ellipse --x 0 --y 0 --width 11 --height 11 --color white [--fill] [--stroke outline]
 dotwright draw polygon --points "4,14 10,6 19,3 26,5" --color orange [--fill] [--stroke outline] [--rule evenodd|nonzero]
+dotwright draw polygon --smooth --points "16,8 25,9 28,17 22,27 16,26 10,27 4,17 7,9" --color red --fill --stroke outline   # 点を通る滑らかな閉曲線
+dotwright draw ellipse --x 4 --y 4 --width 14 --height 14 --color light --fill --mask-layer body   # body の絵の内側だけに描く(陰影・模様)
     # 線と多角形は、--space "横,高さ,奥行き ..." でパース付きでも描ける(下の「パース補助」)
 dotwright draw curve --points "12,4 12,17 22,22" --color white [--width 2] [--dash 2,1]   # 3点=2次 / 4点=3次ベジェ
 dotwright draw curve --points "20,4 8,20 14,44" --color hair --width-start 12 --width-end 0   # 先細りの帯(毛束・羽根・草・尻尾)。line も同じ
@@ -107,6 +109,11 @@ dotwright draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend
   軸をまたいで本体と鏡写しが重なるピクセルは本体の色が優先され、`--blend` も1回だけ掛かる。`fill` は鏡像の開始点からもう一度
   塗る(開始点がキャンバス外なら `warnings`)。undo は1回で両側とも戻り、応答の `mirror` に解決した軸が入る。
   batch / MCP では `"mirror_x": true`(中央)/ `31.5` / `"center"` を受け付ける。
+- **描く範囲の制限**: `outline` 以外の描画コマンドと `fill` は `--mask-layer <レイヤー>` で、そのレイヤーの不透明な画素(半透明を含む)の
+  上だけに描く。影・光・模様を、輪郭からはみ出す大まかな図形のまま置ける。アクティブレイヤー自身も指定でき、非表示のレイヤーも使える。
+  判定は描く前の状態で行い、鏡写しにも効く。応答の `masked_pixels` はマスクの外で描かなかった画素数。図形全体が外なら `warnings` に出る。
+  陰影を別レイヤーに描くときは `layer add --name shade` の後に `--mask-layer body` とする。`fill` では塗る範囲そのものを制限し、
+  開始点がマスクの外ならエラー(空のレイヤーで `fill --mask-layer body` とすると、body と同じ形を塗れる)。`draw scatter` でも使える。
 - `fill` の拡張:
   - `--boundary-layer`(複数可)は、そのレイヤーで色がある画素を壁にする。半透明の画素も壁で、レイヤーが非表示でも使える。
     壁の上から塗り始めるとエラー。
@@ -128,6 +135,10 @@ dotwright draw scatter --stamp '#######.\n#######.\n#######.\n........' --legend
   偶数幅でも左右対称。既定は1px輪郭、`--fill` で内部も塗り、`--stroke` で輪郭だけ別色にする(輪郭+fill の2段は不要)。
 - `polygon --fill` は辺上のピクセルも塗る(`"0,0 4,0 4,4 0,4"` は `rect` と同じ 5x5)。自己交差時の塗りは
   `--rule evenodd`(既定。重なりは穴)/ `nonzero`(重なりも塗る)。
+- `polygon --smooth` は、頂点を順に通る滑らかな閉曲線を描く(`curve` の `--points` は通らない制御点を含むが、こちらはすべて通過点)。
+  果物・顔・雲・葉など、4〜12点ほどで丸みのある形を作り、点を動かして直す。`--fill` / `--stroke` / `--rule` は多角形と同じ。
+  同じ点を2回続けて書くと、そこは角のまま残る(葉の先など。例: `"2,8 2,8 10,3 18,8 18,8 10,13"`)。隣り合う角どうしは直線で結ぶ。
+  末尾に先頭と同じ点を書いても1つの点として扱う。曲線は点の外側へ少し膨らむことがある。
 - `curve` の太さ1は L 字の角を除いた(pixel perfect)8連結の線になる。
 - `text` は内蔵ビットマップフォント(既定 5x7、極小の 3x5)。使える文字は ASCII の数字・英大文字・
   `!?.,:;+-=/%()#*<>'"_` と空白で、英小文字は大文字の字形、改行で次の行。それ以外(日本語など)は `INVALID_ARGUMENT`。

@@ -282,6 +282,118 @@ pub fn polygon_mask(
     Ok(mask)
 }
 
+/// 頂点を通る滑らかな閉曲線を折れ線に展開する(向心 Catmull-Rom。頂点の間隔が不揃いでも輪や尖りが出にくい)。
+/// 同じ頂点が2回以上続く所は角にする。末尾が先頭と同じなら、閉じるために書いたものとみなして1つにまとめる。
+pub fn smooth_closed_points(pts: &[Point]) -> Result<Vec<Point>> {
+    // (頂点, 角か)
+    let mut knots: Vec<(Point, bool)> = Vec::new();
+    for &p in pts {
+        match knots.last_mut() {
+            Some(last) if last.0 == p => last.1 = true,
+            _ => knots.push((p, false)),
+        }
+    }
+    if knots.len() > 1 && knots[0].0 == knots[knots.len() - 1].0 {
+        let corner = knots.pop().is_some_and(|k| k.1);
+        knots[0].1 |= corner;
+    }
+    let n = knots.len();
+    if n < 3 {
+        return Err(PaintError::invalid_argument(format!(
+            "smooth polygon needs at least 3 distinct points, got {n}"
+        )));
+    }
+    let sub = |a: Point, b: Point| (a.0 - b.0, a.1 - b.1);
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (p0, _) = knots[(i + n - 1) % n];
+        let (p1, corner1) = knots[i];
+        let (p2, corner2) = knots[(i + 1) % n];
+        let (p3, _) = knots[(i + 2) % n];
+        let span = |a: Point, b: Point| (a.0 - b.0).hypot(a.1 - b.1).sqrt();
+        let (d01, d12, d23) = (span(p0, p1), span(p1, p2), span(p2, p3));
+        let chord = sub(p2, p1);
+        // 区間 p1-p2 を 0..1 としたときの、a-b-c と並ぶ頂点 b での接線
+        let tangent = |a: Point, b: Point, c: Point, ab: f64, bc: f64| {
+            let (u, v, w) = (sub(b, a), sub(c, a), sub(c, b));
+            let f = |u: f64, v: f64, w: f64| d12 * (u / ab - v / (ab + bc) + w / bc);
+            (f(u.0, v.0, w.0), f(u.1, v.1, w.1))
+        };
+        // 角の側は、反対側の接線から曲がり方が自然に消える向きにする(両側とも角なら直線)
+        let ease = |m: Point| (1.5 * chord.0 - 0.5 * m.0, 1.5 * chord.1 - 0.5 * m.1);
+        let (m1, m2) = match (corner1, corner2) {
+            (true, true) => (chord, chord),
+            (true, false) => {
+                let m2 = tangent(p1, p2, p3, d12, d23);
+                (ease(m2), m2)
+            }
+            (false, true) => {
+                let m1 = tangent(p0, p1, p2, d01, d12);
+                (m1, ease(m1))
+            }
+            (false, false) => (tangent(p0, p1, p2, d01, d12), tangent(p1, p2, p3, d12, d23)),
+        };
+        let steps = ((chord.0.hypot(chord.1) * 2.0).ceil() as usize).clamp(8, 1 << 14);
+        for k in 0..steps {
+            let t = k as f64 / steps as f64;
+            let (t2, t3) = (t * t, t * t * t);
+            let (a, b) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t);
+            let (c, d) = (3.0 * t2 - 2.0 * t3, t3 - t2);
+            out.push((
+                a * p1.0 + b * m1.0 + c * p2.0 + d * m2.0,
+                a * p1.1 + b * m1.1 + c * p2.1 + d * m2.1,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// 滑らかな閉曲線の (輪郭, 内側)。輪郭は塗った形の縁の画素(楕円と同じ決め方)なので、
+/// 階段の角が二重にならず、内側の色が輪郭の外へ漏れない。
+pub fn smooth_polygon_masks(
+    canvas_w: u32,
+    canvas_h: u32,
+    pts: &[Point],
+    rule: FillRule,
+) -> Result<(Mask, Mask)> {
+    // キャンバスの端で切れた所を縁とみなさないよう、1px 広い面で求めてから切り出す
+    let mut path: Vec<Point> = smooth_closed_points(pts)?
+        .into_iter()
+        .map(|p| (p.0 + 1.0, p.1 + 1.0))
+        .collect();
+    let mut shape = Mask::new(canvas_w + 2, canvas_h + 2);
+    scan_polygon(&mut shape, &path, rule);
+    // 1px より細い部分が抜けないよう、曲線が通る画素も形に含める
+    path.push(path[0]);
+    for (x, y) in remove_l_corners(pixel_path(&path)) {
+        shape.set(x, y);
+    }
+    // 角に指定した頂点は、L 字の角として除かれていても残す
+    for w in pts.windows(2).filter(|w| w[0] == w[1]) {
+        let (x, y) = round_pt((w[0].0 + 1.0, w[0].1 + 1.0));
+        shape.set(x, y);
+    }
+    let mut edge = Mask::new(canvas_w, canvas_h);
+    let mut interior = Mask::new(canvas_w, canvas_h);
+    for y in 1..=canvas_h as i64 {
+        for x in 1..=canvas_w as i64 {
+            if !shape.get(x, y) {
+                continue;
+            }
+            let enclosed = shape.get(x - 1, y)
+                && shape.get(x + 1, y)
+                && shape.get(x, y - 1)
+                && shape.get(x, y + 1);
+            if enclosed {
+                interior.set(x - 1, y - 1);
+            } else {
+                edge.set(x - 1, y - 1);
+            }
+        }
+    }
+    Ok((edge, interior))
+}
+
 // ------------------------------------------------------------------ 線・曲線
 
 /// 線の描き方(太さと破線)。

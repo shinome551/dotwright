@@ -50,7 +50,7 @@ git clone <this-repo>
 cd dotwright
 cargo install --path crates/paint-cli
 # または開発中はビルドのみ
-cargo build --release   # → target/release/paint
+cargo build --release   # → target/release/dotwright
 ```
 
 ## クイックスタート
@@ -85,7 +85,7 @@ dotwright export --output final.png --scale 8
 |---|---|
 | canvas | `new`, `info` |
 | layer | `layer add / select / list / show / hide / opacity / describe / remove / merge / depth-reset / depth-remove`(`--depth-buffer` で、描く順番によらず手前の画素が残るレイヤー) |
-| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画) |
+| draw | `draw pixel / line / rect / ellipse / polygon / curve / text / gradient / grid / scatter`, `fill`, `outline`(`--mirror-x / --mirror-y` で対称描画、`--mask-layer` で既存の絵の内側だけに描画、`draw polygon --smooth` で滑らかな閉曲線) |
 | region | `region copy / move / mirror / recolor / rotate / scale / warp / define / list / undefine` |
 | 観察 | `get pixel`, `get grid`(文字グリッドで書き出し), `analyze`, `diff`, `export`, `compact`(履歴などを落とした配布用の `.paint`), `preview`, `montage`(複数素材の一覧画像) |
 | define | `define / undefine / definitions / place`(操作列に名前とパラメータを付けて登録し、値を変えて配置する。計算式・条件・再帰) |

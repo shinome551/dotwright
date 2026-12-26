@@ -142,9 +142,15 @@ pub(crate) fn split_rows(map: &str) -> Vec<Vec<char>> {
 /// `--mirror-x` / `--mirror-y` 指定時は、他の描画コマンドと同じく鏡写しを描き足す(重なりは本体優先)。
 pub fn draw_grid(p: &mut Project, a: DrawGridArgs, warnings: &mut Vec<String>) -> Result<Value> {
     let mirror = Mirror::resolve(p, a.mirror_x, a.mirror_y)?;
-    draw_mirrored(p, mirror, &a.depth, a.blend, warnings, |p, warnings| {
-        draw_grid_body(p, &a, warnings)
-    })
+    draw_mirrored(
+        p,
+        mirror,
+        &a.mask_layer,
+        &a.depth,
+        a.blend,
+        warnings,
+        |p, warnings| draw_grid_body(p, &a, warnings),
+    )
 }
 
 fn draw_grid_body(p: &mut Project, a: &DrawGridArgs, warnings: &mut Vec<String>) -> Result<Value> {

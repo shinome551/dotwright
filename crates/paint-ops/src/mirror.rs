@@ -1,10 +1,11 @@
-//! 描画コマンド共通の対称描画(`--mirror-x` / `--mirror-y`)。
+//! 描画コマンド共通の対称描画(`--mirror-x` / `--mirror-y`)と描く範囲の制限(`--mask-layer`)。
 //!
 //! 描画本体を一時バッファで実行して「描いたピクセルとその色」を取り出し、
 //! 実レイヤーへ本体と鏡写しをまとめて1回ずつ書き込む。図形ごとに座標変換を
 //! 持たずに済み、軸をまたぐ図形でも `--blend` が二重に掛からない。
 //! 本体と鏡写しが同じピクセルに重なる場合は本体の色を優先する。
 //!
+//! `--mask-layer` は、本体と鏡写しを合わせた後の画素を、そのレイヤーの不透明な部分だけに絞る。
 //! 深度つきの描画(`--depth`)も、同じ方法で取り出した画素を深度と比べながら書き込む。
 
 use std::borrow::Cow;
@@ -149,12 +150,13 @@ impl Mirror {
     }
 }
 
-/// 描画本体 `op` を対称描画・深度付きで実行する。どちらも無ければ `op` をそのまま呼ぶ。
+/// 描画本体 `op` を対称描画・マスク・深度付きで実行する。どれも無ければ `op` をそのまま呼ぶ。
 /// 深度は描く画素の位置で決まり、鏡写しの画素は元の画素の深度を持つ。
 /// `op` は一時バッファ上で2回(置換)または1回(blend)呼ばれる。警告は1回目の分だけ残す。
 pub fn draw_mirrored<F>(
     p: &mut Project,
     mirror: Option<Mirror>,
+    mask_layer: &Option<String>,
     depth: &Option<DepthArg>,
     blend: bool,
     warnings: &mut Vec<String>,
@@ -164,7 +166,15 @@ where
     F: FnMut(&mut Project, &mut Vec<String>) -> Result<Value>,
 {
     let depth = depth::resolve(p, depth)?;
-    if mirror.is_none() && depth.is_none() {
+    // マスクはアクティブレイヤーでもよいので、一時バッファに差し替える前に写し取る
+    let allowed: Option<Vec<bool>> = match mask_layer {
+        Some(name) => {
+            let layer = p.layer_by_name(name)?;
+            Some(layer.pixels.iter().map(|c| !c.is_transparent()).collect())
+        }
+        None => None,
+    };
+    if mirror.is_none() && depth.is_none() && allowed.is_none() {
         return op(p, warnings);
     }
     let original = std::mem::take(&mut p.active_layer_mut().pixels);
@@ -190,6 +200,26 @@ where
     for (i, c) in painted.iter().enumerate() {
         if let Some(c) = *c {
             targets[i] = Some((c, i));
+        }
+    }
+    if let Some(allowed) = &allowed {
+        let (mut kept, mut masked) = (0u64, 0u64);
+        for (target, &ok) in targets.iter_mut().zip(allowed) {
+            if target.is_some() {
+                if ok {
+                    kept += 1;
+                } else {
+                    *target = None;
+                    masked += 1;
+                }
+            }
+        }
+        data["masked_pixels"] = json!(masked);
+        if kept == 0 && masked > 0 {
+            warnings.push(
+                "nothing was drawn: the shape is entirely outside the mask layer's opaque pixels"
+                    .into(),
+            );
         }
     }
     if let Some(mirror) = mirror {

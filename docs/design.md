@@ -326,6 +326,8 @@ enum PixelDelta {
 | `dotwright draw pixel` | `--x --y --color` |
 | `dotwright draw line` | `--x1 --y1 --x2 --y2 --color`(Bresenham)。`--space` で登録したパースの空間の点も可 |
 | `dotwright draw scatter` | `--stamp --legend --count/--density/--grid [--region --mask-layer --spacing --origin --row-shift --flip-x --flip-y --rotate --seed]`(シード固定の散布。`--grid` は格子配置で、型の選択は升目の番号とシードだけで決まる。乱数は SplitMix64 で固定し、生成法や引く順番を変えるとログのリプレイ結果が変わるため変更しない) |
+| `dotwright draw polygon` | `--points --color [--fill --stroke --rule --smooth]`(`--smooth` は頂点を通る閉曲線。向心 Catmull-Rom で、連続する同じ頂点は角) |
+| 共通 | `outline` 以外の描画と `fill` は `--mask-layer <name>` で、そのレイヤーの不透明部分だけに描く(判定は描画前の状態) |
 | `dotwright draw rect` | `--x --y --width --height --color [--fill]`(既定は枠線のみ) |
 | `dotwright fill` | `--x --y --color`(4方向flood fill。開始点と同色の連結領域を置換) |
 
