@@ -570,8 +570,8 @@ pub enum Cap {
 /// 始点から終点へ太さが直線的に変わる帯の描き方。
 #[derive(Debug, Clone, Copy)]
 pub struct Taper {
-    pub start: u32,
-    pub end: u32,
+    pub start: f64,
+    pub end: f64,
     pub cap_start: Cap,
     pub cap_end: Cap,
 }
@@ -580,13 +580,19 @@ pub struct Taper {
 /// 各ピクセルを経路上の最寄り点からの距離で判定するので、曲がり目にも穴が空かない。
 /// 1px より細くなる部分は途切れないよう、中心線(太さ1)を必ず描く。
 pub fn taper_polyline(canvas_w: u32, canvas_h: u32, pts: &[Point], taper: Taper) -> Result<Mask> {
-    if taper.start == 0 && taper.end == 0 {
+    // NaN も範囲外として弾く
+    if ![taper.start, taper.end]
+        .iter()
+        .all(|w| (0.0..=256.0).contains(w))
+    {
+        return Err(PaintError::invalid_argument(
+            "width-start and width-end must be between 0 and 256",
+        ));
+    }
+    if taper.start == 0.0 && taper.end == 0.0 {
         return Err(PaintError::invalid_argument(
             "width-start and width-end must not both be 0",
         ));
-    }
-    if taper.start.max(taper.end) > 256 {
-        return Err(PaintError::invalid_argument("line width must be <= 256"));
     }
     let mut mask = Mask::new(canvas_w, canvas_h);
     for (x, y) in remove_l_corners(pixel_path(pts)) {
@@ -614,7 +620,7 @@ pub fn taper_polyline(canvas_w: u32, canvas_h: u32, pts: &[Point], taper: Taper)
         cum.push(cum[cum.len() - 1] + dist(w[0], w[1]));
     }
     let total = cum[cum.len() - 1];
-    let (r0, r1) = (taper.start as f64 / 2.0, taper.end as f64 / 2.0);
+    let (r0, r1) = (taper.start / 2.0, taper.end / 2.0);
     let radius = |s: f64| {
         if total > 0.0 {
             r0 + (r1 - r0) * s / total
