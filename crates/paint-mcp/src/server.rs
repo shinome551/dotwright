@@ -290,7 +290,7 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "アクティブレイヤーに多角形を描画する(既定は閉じた輪郭。fillで辺を含めて塗る)。points の代わりに space で、perspective_set で登録したパースの空間の頂点(横,高さ,奥行き)を渡すと、奥へ収束する形(壁・窓・道路)を直接描ける"
+        description = "アクティブレイヤーに多角形を描画する(既定は閉じた輪郭。fillで辺を含めて塗る)。smooth で頂点を通る滑らかな閉曲線になる(果物・顔・雲・葉。同じ頂点を2回続けるとそこは角)。mask_layer(ほかの draw_* と fill も同じ)で別レイヤーの絵の内側だけに描ける。points の代わりに space で、perspective_set で登録したパースの空間の頂点(横,高さ,奥行き)を渡すと、奥へ収束する形(壁・窓・道路)を直接描ける"
     )]
     fn draw_polygon(
         &self,

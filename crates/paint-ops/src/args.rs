@@ -167,6 +167,10 @@ pub struct DrawPixelArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -232,6 +236,10 @@ pub struct DrawLineArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -276,6 +284,10 @@ pub struct DrawEllipseArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -311,6 +323,10 @@ pub struct DrawPolygonArgs {
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
     pub space: Option<String>,
+    /// 頂点を通る滑らかな閉曲線にする(果物・顔・雲など丸みのある形)。同じ頂点を2回続けて書くと、そこは角のまま残る
+    #[arg(long)]
+    #[serde(default)]
+    pub smooth: bool,
     /// 色(#RRGGBB / #RRGGBBAA / パレット名 / transparent)
     #[arg(long)]
     pub color: String,
@@ -330,6 +346,10 @@ pub struct DrawPolygonArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -381,6 +401,10 @@ pub struct DrawCurveArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -441,6 +465,10 @@ pub struct DrawRectArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -481,6 +509,10 @@ pub struct FillArgs {
     #[arg(long)]
     #[serde(default)]
     pub region: Option<String>,
+    /// このレイヤーの不透明な部分だけを塗る範囲にする(アクティブレイヤーも可)。開始点もその中に置く
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -1020,6 +1052,10 @@ pub struct DrawTextArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -1096,6 +1132,10 @@ pub struct DrawGradientArgs {
     #[arg(long, value_enum, default_value_t = DitherArg::None)]
     #[serde(default = "dither_default")]
     pub dither: DitherArg,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
@@ -1140,6 +1180,10 @@ pub struct DrawGridArgs {
     #[arg(long)]
     #[serde(default)]
     pub blend: bool,
+    /// このレイヤーの不透明な部分だけに描く(アクティブレイヤーも可。描く前の状態で判定する。鏡写しにも効く)
+    #[arg(long)]
+    #[serde(default)]
+    pub mask_layer: Option<String>,
     /// 深度(大きいほど手前)。一定値、または平面を決める3点 "x,y,深度 x,y,深度 x,y,深度"(画面座標)。深度付きレイヤーでは必須、ほかのレイヤーでは使えない
     #[arg(long, allow_hyphen_values = true)]
     #[serde(default)]
