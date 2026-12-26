@@ -633,6 +633,19 @@ async fn frame_tools_and_sheet_over_mcp() {
     assert_eq!(data["columns"], 2);
     decode_png_content(&result);
 
+    // region と frames で一部の範囲・フレームだけを並べる
+    let result = call(
+        &client,
+        "sheet_export",
+        json!({ "region": "0,0,1,1", "frames": "1", "scale": 4 }),
+    )
+    .await;
+    assert_eq!(result.is_error, Some(false), "{result:?}");
+    let data = result.structured_content.clone().expect("structured");
+    assert_eq!(data["frames"], json!([1]));
+    assert_eq!(data["width"], 4);
+    decode_png_content(&result);
+
     // animate_export はAPNGファイルを出力する
     let apng = dir.path().join("anim.png");
     let data = call_ok(

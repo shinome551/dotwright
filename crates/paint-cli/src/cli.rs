@@ -742,12 +742,18 @@ pub struct MontageArgs {
 pub struct SheetExportArgs {
     #[arg(long)]
     pub output: PathBuf,
-    /// 1行あたりのフレーム数(省略時は全フレーム横一列)
+    /// 1行あたりのフレーム数(省略時は横一列)
     #[arg(long)]
     pub columns: Option<u32>,
     /// 拡大倍率(省略時は1)
     #[arg(long)]
     pub scale: Option<u32>,
+    /// 各フレームから切り抜く範囲(名前付きregion または座標 x,y,width,height。省略時は全画面)
+    #[arg(long)]
+    pub region: Option<String>,
+    /// 並べるフレーム。書いた順に並ぶ(例: 0-11 / 0-47:4 で4枚おき / 46,47,0,1。省略時は全フレーム)
+    #[arg(long)]
+    pub frames: Option<String>,
 }
 
 #[derive(Args, serde::Serialize)]

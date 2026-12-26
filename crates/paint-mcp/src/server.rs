@@ -856,22 +856,27 @@ impl PaintServer {
     }
 
     #[tool(
-        description = "全フレームを1枚のスプライトシートPNGにする。output省略時はbase64画像で返す。columnsで折り返し(省略時は横一列)"
+        description = "全フレームを1枚のスプライトシートPNGにする。output省略時はbase64画像で返す。columnsで折り返し(省略時は横一列)。regionで各フレームの一部だけを切り抜き、framesで並べるフレームを選ぶ(小さな動きをコマ順に拡大して見比べる用途)"
     )]
     fn sheet_export(
         &self,
         Parameters(a): Parameters<SheetExportArgs>,
     ) -> Result<CallToolResult, ErrorData> {
+        let spec = render::SheetSpec {
+            columns: a.columns,
+            scale: a.scale,
+            region: a.region.as_deref(),
+            frames: a.frames.as_deref(),
+        };
         self.read(|p| match &a.output {
             Some(output) => {
-                let layout =
-                    render::sheet_export_png(p, &PathBuf::from(output), a.columns, a.scale)?;
+                let layout = render::sheet_export_png(p, &PathBuf::from(output), spec)?;
                 let mut data = serde_json::to_value(layout).expect("serializable");
                 data["output"] = json!(output);
                 Ok(ok(data))
             }
             None => {
-                let (png, layout) = render::sheet_encode_png(p, a.columns, a.scale)?;
+                let (png, layout) = render::sheet_encode_png(p, spec)?;
                 let data = serde_json::to_value(layout).expect("serializable");
                 Ok(ok_with_png(data, png))
             }

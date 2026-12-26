@@ -5,14 +5,28 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{composite_layers, encode_png, scale_pixels, validate_scale, write_file};
+use super::{composite_layers, crop_pixels, encode_png, scale_pixels, validate_scale, write_file};
 use crate::color::{rgba_bytes, Color};
 use crate::error::{PaintError, Result};
 use crate::project::Project;
+use crate::region::Rect;
+
+/// スプライトシートの指定。すべて省略すると、全フレームの全画面を横一列に並べる。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SheetSpec<'a> {
+    /// 1行あたりのコマ数。並べるコマ数を超える値は切り詰める。
+    pub columns: Option<u32>,
+    pub scale: Option<u32>,
+    /// 各コマから切り抜く範囲(登録名または `x,y,width,height`)。
+    pub region: Option<&'a str>,
+    /// 並べるコマ(`0-11` / `0-47:4` / `46,47,0,1`)。書いた順に並ぶ。
+    pub frames: Option<&'a str>,
+}
 
 /// スプライトシートの配置情報。
-#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SheetLayout {
+    /// 並べたコマ数。
     pub frame_count: usize,
     pub columns: u32,
     pub rows: u32,
@@ -20,70 +34,126 @@ pub struct SheetLayout {
     pub width: u32,
     pub height: u32,
     pub scale: u32,
+    /// 並べたコマの番号。左上から行優先(`frames` 指定時のみ)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Vec<usize>>,
+    /// 切り抜いた範囲(`region` 指定時のみ)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<Rect>,
 }
 
-/// 全フレームの合成結果を左上から行優先で並べたスプライトシートを作る。
-/// `columns` 省略時は全フレーム横一列。フレーム数を超える `columns` は切り詰める。
-/// 端数セルは透明のまま。
-pub fn sheet_pixels(project: &Project, columns: Option<u32>) -> Result<(Vec<Color>, u32, u32)> {
-    let frame_count = project.frames.len() as u32;
-    let columns = match columns {
-        Some(0) => return Err(PaintError::invalid_argument("columns must be >= 1")),
-        Some(c) => c.min(frame_count),
-        None => frame_count,
-    };
-    let rows = frame_count.div_ceil(columns);
-    let (fw, fh) = (project.width, project.height);
-    let (sheet_w, sheet_h) = (fw * columns, fh * rows);
-    let mut out = vec![Color::TRANSPARENT; (sheet_w as u64 * sheet_h as u64) as usize];
-    for (i, frame) in project.frames.iter().enumerate() {
-        let composed = composite_layers(&frame.layers, fw, fh);
-        let (cell_x, cell_y) = (i as u32 % columns, i as u32 / columns);
-        for y in 0..fh as usize {
-            let src = y * fw as usize;
-            let dst = (cell_y as usize * fh as usize + y) * sheet_w as usize
-                + cell_x as usize * fw as usize;
-            out[dst..dst + fw as usize].copy_from_slice(&composed[src..src + fw as usize]);
+/// コマの指定を番号の列にする。`3`(1枚)/ `0-11`(両端を含む)/ `0-47:4`(4枚おき)をカンマで並べる。
+/// 同じコマは2度指定できない。
+fn parse_frames(spec: &str, frame_count: usize) -> Result<Vec<usize>> {
+    let mut used = vec![false; frame_count];
+    let mut out = Vec::new();
+    for part in spec.split(',').map(str::trim) {
+        let malformed = || {
+            PaintError::invalid_argument(format!(
+                "invalid frames '{part}': use N, A-B or A-B:STEP separated by commas (e.g. 0-11, 0-47:4, 46,47,0,1)"
+            ))
+        };
+        let number = |s: &str| s.trim().parse::<usize>().map_err(|_| malformed());
+        let (first, last, step) = match part.split_once('-') {
+            None => {
+                let n = number(part)?;
+                (n, n, 1)
+            }
+            Some((a, rest)) => {
+                let (b, step) = rest.split_once(':').unwrap_or((rest, "1"));
+                (number(a)?, number(b)?, number(step)?)
+            }
+        };
+        if step == 0 {
+            return Err(PaintError::invalid_argument(format!(
+                "invalid frames '{part}': step must be >= 1"
+            )));
+        }
+        if first > last {
+            return Err(PaintError::invalid_argument(format!(
+                "invalid frames '{part}': start is after end (to cross the loop seam, list both sides, e.g. 46-47,0-1)"
+            )));
+        }
+        if last >= frame_count {
+            return Err(PaintError::invalid_argument(format!(
+                "frame index {last} does not exist (frame count {frame_count})"
+            )));
+        }
+        for i in (first..=last).step_by(step) {
+            if std::mem::replace(&mut used[i], true) {
+                return Err(PaintError::invalid_argument(format!(
+                    "frame index {i} is listed twice in frames '{spec}'"
+                )));
+            }
+            out.push(i);
         }
     }
-    Ok((out, columns, rows))
+    Ok(out)
+}
+
+/// 各コマの合成結果を左上から行優先で並べたスプライトシートを作る(拡大前の画素列)。
+/// 端数セルは透明のまま。
+pub fn sheet_pixels(project: &Project, spec: SheetSpec) -> Result<(Vec<Color>, SheetLayout)> {
+    let region = project.resolve_region(spec.region)?;
+    let frames = spec
+        .frames
+        .map(|f| parse_frames(f, project.frames.len()))
+        .transpose()?;
+    let indices = match &frames {
+        Some(f) => f.clone(),
+        None => (0..project.frames.len()).collect(),
+    };
+    let count = indices.len() as u32;
+    let columns = match spec.columns {
+        Some(0) => return Err(PaintError::invalid_argument("columns must be >= 1")),
+        Some(c) => c.min(count),
+        None => count,
+    };
+    let rows = count.div_ceil(columns);
+    let (cell_w, cell_h) = region.map_or((project.width, project.height), |r| (r.width, r.height));
+    let (sheet_w, sheet_h) = (cell_w * columns, cell_h * rows);
+    let scale = validate_scale(sheet_w, sheet_h, spec.scale.unwrap_or(1))?;
+
+    let mut out = vec![Color::TRANSPARENT; (sheet_w as u64 * sheet_h as u64) as usize];
+    let (cw, ch, columns_usize) = (cell_w as usize, cell_h as usize, columns as usize);
+    for (cell, &i) in indices.iter().enumerate() {
+        let mut composed =
+            composite_layers(&project.frames[i].layers, project.width, project.height);
+        if let Some(r) = region {
+            composed = crop_pixels(&composed, project.width, r);
+        }
+        let (cell_x, cell_y) = (cell % columns_usize, cell / columns_usize);
+        for (y, row) in composed.chunks_exact(cw).enumerate() {
+            let dst = (cell_y * ch + y) * sheet_w as usize + cell_x * cw;
+            out[dst..dst + cw].copy_from_slice(row);
+        }
+    }
+    let layout = SheetLayout {
+        frame_count: indices.len(),
+        columns,
+        rows,
+        width: sheet_w * scale,
+        height: sheet_h * scale,
+        scale,
+        frames,
+        region,
+    };
+    Ok((out, layout))
 }
 
 /// スプライトシートを PNG 出力する。
-pub fn sheet_export_png(
-    project: &Project,
-    path: &Path,
-    columns: Option<u32>,
-    scale: Option<u32>,
-) -> Result<SheetLayout> {
-    let (bytes, layout) = sheet_encode_png(project, columns, scale)?;
+pub fn sheet_export_png(project: &Project, path: &Path, spec: SheetSpec) -> Result<SheetLayout> {
+    let (bytes, layout) = sheet_encode_png(project, spec)?;
     write_file(path, &bytes)?;
     Ok(layout)
 }
 
 /// スプライトシートを PNG バイト列にエンコードする(MCPのbase64返却用)。
-pub fn sheet_encode_png(
-    project: &Project,
-    columns: Option<u32>,
-    scale: Option<u32>,
-) -> Result<(Vec<u8>, SheetLayout)> {
-    let (pixels, columns, rows) = sheet_pixels(project, columns)?;
-    let (sheet_w, sheet_h) = (project.width * columns, project.height * rows);
-    let scale = validate_scale(sheet_w, sheet_h, scale.unwrap_or(1))?;
-    let scaled = scale_pixels(&pixels, sheet_w, sheet_h, scale);
-    let (w, h) = (sheet_w * scale, sheet_h * scale);
-    let bytes = encode_png(&scaled, w, h)?;
-    Ok((
-        bytes,
-        SheetLayout {
-            frame_count: project.frames.len(),
-            columns,
-            rows,
-            width: w,
-            height: h,
-            scale,
-        },
-    ))
+pub fn sheet_encode_png(project: &Project, spec: SheetSpec) -> Result<(Vec<u8>, SheetLayout)> {
+    let (pixels, layout) = sheet_pixels(project, spec)?;
+    let (w, h, scale) = (layout.width, layout.height, layout.scale);
+    let scaled = scale_pixels(&pixels, w / scale, h / scale, scale);
+    Ok((encode_png(&scaled, w, h)?, layout))
 }
 
 /// 全フレームを APNG として書き出す。フレームごとの duration_ms を反映する。
