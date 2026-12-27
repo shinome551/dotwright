@@ -1,11 +1,12 @@
 //! 差分(HistoryEntry)の適用と、Projectのundo / redo / checkpoint操作。
 
-use crate::canvas::Layer;
+use crate::canvas::{Layer, LayerId};
 use crate::color::Color;
 use crate::depth::DepthBuffer;
 use crate::error::{PaintError, Result};
-use crate::frame::Frame;
+use crate::frame::{Frame, FrameId};
 use crate::project::Project;
+use crate::shared;
 
 use super::{
     DepthDelta, FieldChange, FrameChange, FramesDelta, HistoryEntry, LayerChange, LayersDelta,
@@ -44,6 +45,7 @@ impl Project {
     /// 変更系操作の完了後に呼ぶフック:
     /// 操作前スナップショットとの差分を undo へ積み、redo をクリアする。
     pub fn record_history(&mut self, before: Snapshot) {
+        self.sync_shared();
         let entry = HistoryEntry::diff(&before, self);
         self.history.push(entry);
     }
@@ -57,6 +59,7 @@ impl Project {
     /// 差分を適用する。破損した履歴でも中途半端な状態を残さないよう、
     /// 失敗時は適用前の状態へ戻してからエラーを返す。
     fn apply_entry(&mut self, entry: &HistoryEntry, dir: Dir) -> Result<()> {
+        self.sync_shared();
         let backup = self.take_snapshot();
         if let Err(e) = self.try_apply_entry(entry, dir) {
             self.apply_snapshot(backup);
@@ -76,6 +79,7 @@ impl Project {
             }
             FramesDelta::Patch { changes } => self.apply_frame_patch(changes, dir)?,
         }
+        shared::hydrate(&mut self.frames)?;
         if let Some(change) = &entry.active_frame {
             self.active_frame = *pick(dir, change);
         }
@@ -135,6 +139,12 @@ impl Project {
                 )));
             }
             self.frames.insert(index, frame.clone());
+        }
+        // 共有レイヤーの変更は1フレーム分だけ記録されているので、ほかのフレームの古い写しを先に外す
+        for change in changes {
+            for (frame, layer) in shared_changes(change, dir) {
+                shared::strip_others(&mut self.frames, frame, layer);
+            }
         }
         for change in changes {
             let FrameChange::Modified {
@@ -228,6 +238,7 @@ impl Project {
                 "checkpoint name must not be empty",
             ));
         }
+        self.sync_shared();
         let snap = self.take_snapshot();
         self.history.checkpoints.insert(name.to_string(), snap);
         Ok(())
@@ -248,6 +259,38 @@ impl Project {
         self.record_history(before);
         Ok(())
     }
+}
+
+/// `change` を適用したフレームだけが新しい内容になりうるレイヤー。共有でない id も含む。
+fn shared_changes(change: &FrameChange, dir: Dir) -> Vec<(FrameId, LayerId)> {
+    let full = |layers: &[Layer]| -> Vec<LayerId> {
+        (layers.iter().filter(|l| l.shared && !l.is_placeholder()))
+            .map(|l| l.id)
+            .collect()
+    };
+    let (frame, layers) = match change {
+        FrameChange::Modified {
+            id,
+            layers: Some(LayersDelta::Patch { changes }),
+            ..
+        } => {
+            let modified = changes.iter().filter_map(|c| match c {
+                LayerChange::Modified { id, .. } => Some(*id),
+                _ => None,
+            });
+            (*id, modified.collect())
+        }
+        FrameChange::Modified {
+            id,
+            layers: Some(LayersDelta::Replace { before, after }),
+            ..
+        } => match dir {
+            Dir::Undo => (*id, full(before)),
+            Dir::Redo => (*id, full(after)),
+        },
+        _ => return Vec::new(),
+    };
+    layers.into_iter().map(|l| (frame, l)).collect()
 }
 
 /// レイヤー単位の変更列を1フレーム分のレイヤー列へ適用する。

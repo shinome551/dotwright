@@ -43,6 +43,9 @@ pub struct LayerInfo {
     /// 深度付きレイヤーのときだけ true を載せる
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub depth_buffer: bool,
+    /// 全フレームで共有するレイヤーのときだけ true を載せる
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -144,6 +147,7 @@ pub fn layer_infos(project: &Project) -> Vec<LayerInfo> {
             semantic_tag: l.semantic_tag.clone(),
             description: l.description.clone(),
             depth_buffer: l.depth.is_some(),
+            shared: l.shared,
         })
         .collect()
 }

@@ -169,6 +169,24 @@ impl PaintServer {
         self.mutate(|p, _| layer::add(p, a))
     }
 
+    #[tool(
+        description = "アクティブフレームのレイヤーを、今の絵のまま全フレームの共有にする。以後はどのフレームで描いても全フレームに現れる。同名のレイヤーは置き換わる"
+    )]
+    fn layer_share(
+        &self,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, w| layer::share(p, a, w))
+    }
+
+    #[tool(description = "レイヤーの共有をやめ、今の絵を持つ通常のレイヤーを各フレームに残す")]
+    fn layer_unshare(
+        &self,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.mutate(|p, _| layer::unshare(p, a))
+    }
+
     #[tool(description = "アクティブレイヤーを切り替える")]
     fn layer_select(
         &self,

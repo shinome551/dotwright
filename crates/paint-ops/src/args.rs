@@ -104,6 +104,10 @@ pub struct LayerAddArgs {
     #[arg(long)]
     #[serde(default)]
     pub depth_buffer: bool,
+    /// 全フレームで共有するレイヤーにする。どのフレームで描いても全フレームに現れる(背景・マスクなど)
+    #[arg(long)]
+    #[serde(default)]
+    pub shared: bool,
 }
 
 #[derive(Args, Serialize, Deserialize, JsonSchema)]

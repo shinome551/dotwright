@@ -65,6 +65,8 @@ const EXEC_OP_COMMANDS: &[&str] = &[
     "region.warp",
     "quantize",
     "layer.add",
+    "layer.share",
+    "layer.unshare",
     "layer.select",
     "layer.show",
     "layer.hide",

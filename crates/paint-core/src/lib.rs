@@ -26,6 +26,7 @@ pub mod render;
 pub mod resample;
 pub mod scatter;
 pub mod shape;
+mod shared;
 pub mod texture;
 
 pub use canvas::{Layer, LayerId};

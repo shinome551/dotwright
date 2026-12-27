@@ -30,6 +30,7 @@ pub const DEFAULT_HISTORY_LIMIT: usize = 50;
 /// あるため、undo/redo と違い差分化しない。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
+    #[serde(with = "crate::shared::frames_codec")]
     pub frames: Vec<Frame>,
     pub active_frame: FrameId,
     pub palette: Vec<PaletteEntry>,

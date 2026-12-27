@@ -66,7 +66,20 @@ dotwright layer describe --name body --tag character_body --description "主人�
 dotwright layer remove --name body                # 最後の1枚は削除不可
 dotwright layer merge --name body --into background   # 上を下へ合成して上を削除
 dotwright layer add --name scene --depth-buffer   # 深度付きレイヤー(下の「深度」)
+dotwright layer add --name bg --index 0 --shared  # 全フレームで共有するレイヤー(背景・マスク・手前の枠など)
+dotwright layer share --name bg                   # 既にあるレイヤーを、アクティブフレームの絵で全フレームの共有にする
+dotwright layer unshare --name bg                 # 共有をやめ、今の絵を持つ通常のレイヤーを各フレームに残す
 ```
+
+- **共有レイヤー**は、どのフレームで描いても全フレームに現れる。動かない物は共有レイヤーに1度だけ描けば、
+  フレームごとの `stamp` や `frame add --copy-from` は要らず、後からの修正も1回で済む。
+  - 共有されるのは絵・表示/非表示・不透明度・説明・深度。重なりの位置だけはフレームごとで、`--index` は全フレームに同じ番号で使う。
+    `frame add` で足した空のフレームにも現れる。`layer remove` は全フレームから消す。
+  - 非表示の共有レイヤーを `--mask-layer` に使うと、マスクも1度描くだけで全フレームで使える。
+  - 1フレームだけ変えたいときは、その部分を通常のレイヤーに重ねて描くか、`unshare` する。
+  - `share` は、ほかのフレームの同名レイヤーを置き換える。違う絵があったフレームは `warnings` に出る(`undo` で戻る)。
+  - `quantize` はアクティブレイヤーが対象なので、共有レイヤーは1度、通常のレイヤーはフレームごとに掛ける。
+  - `merge` は共有どうし・通常どうしだけ。フレームを1枚に焼き込むには、先に `unshare` する。
 
 - `describe` は VLM 向けメタデータ。空文字 `--tag ""` でクリア。`info` / `analyze` / `layer list` に出る。
 - `merge` は `--name` が `--into` より上層である必要がある。上層の opacity は合成時に焼き込まれる。
@@ -665,12 +678,12 @@ dotwright checkpoint list
 
 ### frame / sheet / animate(アニメーション)
 
-各フレームは独立したレイヤースタックを持つ。パレット・named region・undo履歴は
+各フレームは独立したレイヤースタックを持つ(背景など全フレームで同じ絵は `layer add --shared`)。パレット・named region・undo履歴は
 プロジェクト全体で共有。描画・観察(draw / region / analyze / preview / diff /
 export など)は常に**アクティブフレーム**が対象。
 
 ```sh
-dotwright frame add                          # 末尾に追加してアクティブ化(レイヤー構造を引き継ぎ全面透明)
+dotwright frame add                          # 末尾に追加してアクティブ化(レイヤー構造を引き継ぎ全面透明。共有レイヤーの絵は残る)
 dotwright frame add --copy-from 0            # ピクセル込みの複製(duration も引き継ぐ)
 dotwright frame add --index 1 --duration-ms 150  # 挿入位置・表示時間の指定
 dotwright frame select --index 0             # アクティブフレーム切替

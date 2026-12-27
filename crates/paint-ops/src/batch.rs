@@ -63,6 +63,8 @@ pub fn exec_op(
         "place" => crate::definition::place(p, parse_args(args)?, warnings),
         "quantize" => crate::palette::quantize(p, parse_args(args)?),
         "layer.add" => crate::layer::add(p, parse_args(args)?),
+        "layer.share" => crate::layer::share(p, parse_args(args)?, warnings),
+        "layer.unshare" => crate::layer::unshare(p, parse_args(args)?),
         "layer.select" => crate::layer::select(p, parse_args(args)?),
         "layer.show" => crate::layer::set_visible(p, parse_args(args)?, true),
         "layer.hide" => crate::layer::set_visible(p, parse_args(args)?, false),

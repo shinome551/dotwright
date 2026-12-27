@@ -52,6 +52,8 @@ fn dispatch(cli: Cli, batch_id: Option<&str>) -> Result<Value> {
             // 選択の切替は内容を変えないので undo 履歴に乗せない(redo も消さない)
             LayerCmd::Select(args) => mutate_no_history(file, |p| layer::select(p, args)),
             LayerCmd::Add(args) => mutate(file, |p, _| layer::add(p, args)),
+            LayerCmd::Share(args) => mutate(file, |p, w| layer::share(p, args, w)),
+            LayerCmd::Unshare(args) => mutate(file, |p, _| layer::unshare(p, args)),
             LayerCmd::Show(args) => mutate(file, |p, _| layer::set_visible(p, args, true)),
             LayerCmd::Hide(args) => mutate(file, |p, _| layer::set_visible(p, args, false)),
             LayerCmd::Opacity(args) => mutate(file, |p, _| layer::set_opacity(p, args)),

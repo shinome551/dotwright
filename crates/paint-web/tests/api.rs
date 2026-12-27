@@ -241,6 +241,12 @@ fn replay_matches_saved_project() {
     sim.mutate("layer.depth_reset", json!({"name": "scene"}));
     sim.mutate("draw.pixel", dot(1, "#445566"));
     sim.mutate("layer.depth_remove", json!({"name": "scene"}));
+    // 共有レイヤーは、フレームをまたぐ変更・共有の解除・undo まで再現する
+    sim.mutate("layer.add", json!({"name": "sky", "shared": true}));
+    sim.mutate("frame.add", json!({}));
+    sim.mutate("draw.pixel", json!({"x": 1, "y": 2, "color": "#13579b"}));
+    sim.mutate("layer.unshare", json!({"name": "sky"}));
+    sim.mutate("layer.share", json!({"name": "sky"}));
     // ガイドはログに残らないが、ガイド側のランドマークを含む batch も再生を止めない
     let reference = dir.path().join("ref.png");
     paint_core::render::export_png(&sim.project, &reference, None).unwrap();
@@ -253,7 +259,7 @@ fn replay_matches_saved_project() {
         ),
         ("draw.pixel", json!({"x": 3, "y": 3, "color": "#778899"})),
     ]);
-    let last = last + 17;
+    let last = last + 22;
     let mut cache = ReplayCache::empty();
     cache.refresh(&oplog::log_path(&sim.file)).unwrap();
     let replayed = cache.state_at(last).unwrap();
