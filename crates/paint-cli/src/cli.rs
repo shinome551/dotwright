@@ -150,6 +150,8 @@ impl Command {
                 "layer.{}",
                 match cmd {
                     LayerCmd::Add(_) => "add",
+                    LayerCmd::Share(_) => "share",
+                    LayerCmd::Unshare(_) => "unshare",
                     LayerCmd::Select(_) => "select",
                     LayerCmd::List => "list",
                     LayerCmd::Show(_) => "show",
@@ -305,6 +307,8 @@ impl Command {
             Command::Layer { cmd } => match cmd {
                 LayerCmd::Add(a) => v(a),
                 LayerCmd::Select(a)
+                | LayerCmd::Share(a)
+                | LayerCmd::Unshare(a)
                 | LayerCmd::Show(a)
                 | LayerCmd::Hide(a)
                 | LayerCmd::DepthRemove(a)
@@ -420,6 +424,10 @@ impl Command {
 pub enum LayerCmd {
     /// 透明レイヤーを追加してアクティブにする(既定は最上層)
     Add(LayerAddArgs),
+    /// アクティブフレームのレイヤーを、今の絵のまま全フレームの共有にする
+    Share(NameArgs),
+    /// 共有をやめ、今の絵を持つ通常のレイヤーを各フレームに残す
+    Unshare(NameArgs),
     /// アクティブレイヤーを切り替える
     Select(NameArgs),
     /// レイヤー一覧を表示する

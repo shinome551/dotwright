@@ -165,8 +165,9 @@ pub struct HistoryEntry {
 impl HistoryEntry {
     /// 操作前スナップショットと操作後の現在状態から差分を計算する。
     pub fn diff(before: &Snapshot, after: &Project) -> HistoryEntry {
+        let (frames_b, frames_a) = crate::shared::strip_pair(&before.frames, &after.frames);
         HistoryEntry {
-            frames: diff_frames(&before.frames, &after.frames),
+            frames: diff_frames(&frames_b, &frames_a),
             active_frame: (before.active_frame != after.active_frame).then_some(FieldChange {
                 before: before.active_frame,
                 after: after.active_frame,
@@ -240,7 +241,10 @@ fn diff_layers(before: &[Layer], after: &[Layer]) -> LayersDelta {
             .filter(|id| ys.iter().any(|y| y.id == *id))
             .collect()
     };
-    if common(before, after) != common(after, before) {
+    // checkpoint の復元では、同じ id が通常のレイヤーと共有レイヤーに使われていることがある
+    let kind_changed =
+        (before.iter()).any(|b| (after.iter()).any(|a| a.id == b.id && a.shared != b.shared));
+    if kind_changed || common(before, after) != common(after, before) {
         return LayersDelta::Replace {
             before: before.to_vec(),
             after: after.to_vec(),

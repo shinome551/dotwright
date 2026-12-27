@@ -1,4 +1,4 @@
-//! レイヤー操作(add / select / show / hide / opacity / describe / remove / merge / list)。
+//! レイヤー操作(add / share / unshare / select / show / hide / opacity / describe / remove / merge / list)。
 
 use paint_core::analyze::layer_infos;
 use paint_core::depth::DepthBuffer;
@@ -11,10 +11,17 @@ use crate::args::{
 };
 
 pub fn add(p: &mut Project, a: LayerAddArgs) -> Result<Value> {
-    let layer = p.add_layer(&a.name, a.index)?;
-    let (id, name) = (layer.id, layer.name.clone());
-    let index = p.layer_index_by_name(&name)?;
-    let mut data = json!({ "layer": name, "id": id, "index": index, "active": true });
+    let index = if a.shared {
+        p.add_shared_layer(&a.name, a.index)?
+    } else {
+        p.add_layer(&a.name, a.index)?;
+        p.layer_index_by_name(&a.name)?
+    };
+    let id = p.layers[index].id;
+    let mut data = json!({ "layer": a.name, "id": id, "index": index, "active": true });
+    if a.shared {
+        data["shared"] = json!(true);
+    }
     if a.depth_buffer {
         let len = p.layers[index].pixels.len();
         p.layers[index].depth = Some(DepthBuffer::new(len));
@@ -32,6 +39,25 @@ pub fn depth_reset(p: &mut Project, a: LayerDepthResetArgs) -> Result<Value> {
 pub fn depth_remove(p: &mut Project, a: NameArgs) -> Result<Value> {
     p.remove_layer_depth(&a.name)?;
     Ok(json!({ "layer": a.name, "depth_buffer": false }))
+}
+
+pub fn share(p: &mut Project, a: NameArgs, warnings: &mut Vec<String>) -> Result<Value> {
+    let replaced = p.share_layer(&a.name)?;
+    if !replaced.is_empty() {
+        warnings.push(format!(
+            "layer '{}' had a different picture in frames {}; it was replaced by the active frame's",
+            a.name,
+            (replaced.iter().map(ToString::to_string))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok(json!({ "layer": a.name, "shared": true, "frame_count": p.frames.len() }))
+}
+
+pub fn unshare(p: &mut Project, a: NameArgs) -> Result<Value> {
+    p.unshare_layer(&a.name)?;
+    Ok(json!({ "layer": a.name, "shared": false, "frame_count": p.frames.len() }))
 }
 
 pub fn select(p: &mut Project, a: NameArgs) -> Result<Value> {

@@ -82,7 +82,8 @@ impl Project {
 
 /// 各レイヤーの画素数がキャンバスの画素数 `expected` と一致するか。
 fn check_layers(layers: &[Layer], expected: usize, ctx: &str) -> Result<()> {
-    for layer in layers {
+    // 履歴の中の共有レイヤーは、実体を持つフレーム以外では画素を持たない
+    for layer in layers.iter().filter(|l| !l.is_placeholder()) {
         if layer.pixels.len() != expected {
             return Err(PaintError::invalid_format(format!(
                 "{ctx}: layer '{}' has {} pixels, expected {expected}",
@@ -131,7 +132,7 @@ fn check_frames(frames: &[Frame], active: FrameId, expected: usize, ctx: &str) -
         check_layers(&f.layers, expected, &fctx)?;
         check_layer_stack(f, &fctx)?;
     }
-    Ok(())
+    crate::shared::validate(frames, ctx)
 }
 
 /// フレーム内のレイヤー構成(1枚以上・active_layer の実在・名前と id の一意性)。

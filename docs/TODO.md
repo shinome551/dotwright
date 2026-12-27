@@ -83,3 +83,4 @@
 - [x] 操作ログ(JSONL)出力と高レベルAPI抽出(`<project>.log.jsonl` へ全コマンド常時記録、batchは操作単位+batch_id、MCPも記録、`paint log analyze` で頻度・頻出シーケンス集計)
 - [x] スプライトシート・アニメーションフレーム管理(フレーム=独立レイヤースタック、format_version 3、`frame add/select/list/remove/move/duration`、`sheet export`(--columns折返し)、`animate export`(APNG・duration_ms反映)、MCPツール+batch対応)
 - [x] `sheet export` の範囲指定 `--region` とフレーム指定 `--frames`(小さな動きをコマ順に拡大して確認する)
+- [x] 全フレームで共有するレイヤー(`layer add --shared` / `share` / `unshare`。保存と履歴は1フレーム分だけ持つ)

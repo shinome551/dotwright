@@ -37,6 +37,7 @@ pub struct Project {
     pub height: u32,
     /// アクティブフレームの id(index ではない。並べ替えに追従する)。
     pub active_frame: FrameId,
+    #[serde(with = "crate::shared::frames_codec")]
     pub frames: Vec<Frame>,
     pub palette: Vec<PaletteEntry>,
     #[serde(default)]
@@ -132,6 +133,7 @@ impl Project {
 
     /// アトミック書き込み: 同一ディレクトリの一時ファイルに書いてから rename する。
     pub fn save(&mut self, path: &Path) -> Result<()> {
+        self.sync_shared();
         self.metadata.updated_at = iso8601_now();
         let json =
             serde_json::to_string(self).map_err(|e| PaintError::invalid_format(e.to_string()))?;

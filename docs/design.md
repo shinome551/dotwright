@@ -131,6 +131,7 @@ struct Layer {
     opacity: u8,               // 0-255。MVPでは合成時に乗算のみ
     semantic_tag: Option<String>,   // VLM向け意味タグ(例: "character_head")
     description: Option<String>,    // VLM向け自由記述
+    shared: bool,              // 全フレームで共有するか。共有のときだけ保存する
     pixels: Vec<Color>,        // width * height 固定長
     depth: Option<DepthBuffer>, // 深度付きレイヤーのみ(f32、大きいほど手前、未描画は -∞)。無ければ保存しない
 }
@@ -202,12 +203,15 @@ enum PixelDelta {
 
 `semantic_tag` / `description` はエージェント(または人間)が明示的に登録するもので、自動認識は行わない。`layer list` / `info` / `analyze` の出力に含め、VLMが「頭部レイヤーだけ修正する」といった判断に使えるようにする。
 
+**共有レイヤー**(`shared: true`)は、全フレームに同じ id・同じ内容で存在する。重なりの位置だけはフレームごとに決まる。合成・マスク・シート出力などの読み出す側が通常のレイヤーと区別せずに済むよう、メモリ上では各フレームが実体を持ち、アクティブフレームでの変更を、フレームの切替前と履歴への記録・保存の前にほかのフレームへ写す。
+
 ### 2.3 履歴のセマンティクス
 
 * 変更系コマンドの完了時に、操作前スナップショットとの差分(`HistoryEntry`)を `undo` へpush、`redo` をクリア。変更が空でも1ステップとして数える。
 * `undo` 実行: `undo` からpopした差分のbefore側を適用し、同じ差分を `redo` へpush。`redo` は逆方向(after側を適用)。
 * 差分の適用は退避付きで行い、破損した履歴でも中途半端な状態を残さずエラーを返す(適用後に「レイヤー非空・active_layer存在」の不変条件を検証)。
 * `checkpoint save --name` は名前付き完全スナップショットを別枠で保持(履歴上限の対象外)。履歴の切り詰めと独立に復元できる必要があるため差分化しない。`checkpoint restore` も変更系操作として通常のundo履歴に乗る(restore自体をundoできる)。
+* 共有レイヤーの変更は1フレーム分の差分だけを記録し、適用後にほかのフレームへ写す。
 * 上限超過時は最古のundo差分を破棄。
 * キャンバスサイズは上限 4096x4096 とする。undo 履歴は差分なので小さな編集では大判でも膨らまないが、checkpoint は完全スナップショットなので 1 個あたり「幅×高さ×4B×レイヤー数×フレーム数」(圧縮前)を消費する。
 
@@ -270,6 +274,7 @@ enum PixelDelta {
 * `format_version` が未知の場合は読み込みを拒否し、明確なエラーを返す。
 * version 1 / 2(単一レイヤースタック)は読み込み時に undo/redo を破棄し、レイヤースタックを1フレーム(id 0, duration 100ms)へ包んで移行する。checkpoint(v1/v2とも `{layers, active_layer, palette}` 形式)は同じ変換で引き継ぎ、保存時に version 3 として書き出す。
 * 後方互換の範囲(省略可能フィールド追加。例: `palette_mode`)はversionを上げずserdeのdefaultで吸収し、非互換変更時のみversionを上げる。
+* 共有レイヤーは、`frames`(checkpoint 内も同じ)の最初のフレームにだけ画素と属性を書き、ほかのフレームには `id` と `shared: true` だけが意味を持つ、画素の無い項目を位置の目印として置く。読み込み時に実体で埋め、全フレームで一致しなければ拒否する。共有レイヤーを知らない旧版は、画素数の不一致として読み込みを拒否する(共有レイヤーを使わないファイルの形式は変わらない)。
 * ピクセル列は行優先(y=0の行から順にx昇順)。疎差分のレコードは1件12バイト(LE index 4B + before RGBA 4B + after RGBA 4B)。
 
 ---
@@ -311,9 +316,10 @@ enum PixelDelta {
 |---|---|---|
 | `dotwright layer depth-reset` | `--name [--region <r>]` | 深度を未描画に戻す(色は残す) |
 | `dotwright layer depth-remove` | `--name` | 深度を捨てて通常のレイヤーにする |
-| `dotwright layer add` | `--name [--index <n>] [--depth-buffer]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化 |
+| `dotwright layer add` | `--name [--index <n>] [--depth-buffer] [--shared]` | 透明レイヤー追加(既定は最上層)。追加後アクティブ化。`--shared` は全フレームで共有するレイヤーを全フレームに追加する |
+| `dotwright layer share / unshare` | `--name` | アクティブフレームのレイヤーを全フレームの共有にする / 共有をやめ、今の絵を各フレームに残す |
 | `dotwright layer select` | `--name` | アクティブレイヤー切替 |
-| `dotwright layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description) |
+| `dotwright layer list` | – | 一覧(id/name/visible/opacity/active/semantic_tag/description、該当するときだけ depth_buffer/shared) |
 | `dotwright layer show / hide` | `--name` | 表示切替 |
 | `dotwright layer describe` | `--name [--tag <tag>] [--description <text>]` | 意味タグ・説明の登録/更新(空文字指定でクリア) |
 | `dotwright layer remove` | `--name` | 削除。最後の1枚は削除不可 |

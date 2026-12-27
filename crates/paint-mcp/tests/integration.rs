@@ -1276,6 +1276,39 @@ async fn depth_buffer_layer() {
     }
 }
 
+/// 共有レイヤー: どのフレームで描いても全フレームに現れ、共有をやめると各フレームに残る。
+#[tokio::test]
+async fn shared_layer_appears_in_all_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = spawn_server(&dir.path().join("canvas.paint")).await;
+    call_ok(&client, "new", json!({ "width": 4, "height": 4 })).await;
+    call_ok(&client, "frame_add", json!({})).await;
+    let d = call_ok(
+        &client,
+        "layer_add",
+        json!({ "name": "bg", "shared": true }),
+    )
+    .await;
+    assert_eq!(d["shared"], true);
+    let red = json!({ "x": 1, "y": 1, "color": "#ff0000" });
+    call_ok(&client, "draw_pixel", red).await;
+    call_ok(&client, "frame_select", json!({ "index": 0 })).await;
+    let at = json!({ "x": 1, "y": 1 });
+    let d = call_ok(&client, "get_pixel", at.clone()).await;
+    assert_eq!(d["color"], "#ff0000ff");
+    call_ok(&client, "layer_unshare", json!({ "name": "bg" })).await;
+    call_ok(&client, "layer_remove", json!({ "name": "bg" })).await;
+    call_ok(&client, "frame_select", json!({ "index": 1 })).await;
+    let d = call_ok(&client, "get_pixel", at).await;
+    assert_eq!(d["color"], "#ff0000ff");
+    call_ok(&client, "layer_share", json!({ "name": "bg" })).await;
+    assert_eq!(
+        call_err(&client, "layer_share", json!({ "name": "bg" })).await,
+        "INVALID_ARGUMENT"
+    );
+    client.cancel().await.unwrap();
+}
+
 /// 配布用の書き出し: 元のファイルとメモリ上の履歴を保ったまま、統合した .paint を作る。
 #[tokio::test]
 async fn compact_writes_a_separate_file() {

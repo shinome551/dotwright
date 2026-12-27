@@ -14,7 +14,7 @@ pub(crate) fn default_duration_ms() -> u32 {
     DEFAULT_FRAME_DURATION_MS
 }
 
-/// アニメーションの1フレーム。フレームごとに独立したレイヤースタックを持つ。
+/// アニメーションの1フレーム。フレームごとに独立したレイヤースタックを持つ(共有レイヤーだけは全フレームで同じ)。
 /// パレット・named region・履歴はプロジェクト全体で共有する。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Frame {
@@ -41,6 +41,17 @@ impl Frame {
                 height,
                 background.unwrap_or(Color::TRANSPARENT),
             )],
+        }
+    }
+}
+
+impl Frame {
+    /// レイヤーを取り除く。アクティブだった場合は直下(なければ最下層)へ切替える。
+    /// 最後の1枚でないことは呼び出し側で確かめる。
+    pub(crate) fn take_layer(&mut self, index: usize) {
+        let removed = self.layers.remove(index);
+        if self.active_layer == removed.id {
+            self.active_layer = self.layers[index.saturating_sub(1)].id;
         }
     }
 }
@@ -86,7 +97,7 @@ impl Project {
     /// * `index` 省略時は末尾に追加。
     /// * `copy_from` 指定時はそのフレームの完全な複製(ピクセル込み)。
     ///   省略時はアクティブフレームと同じレイヤー構造(名前・表示状態・メタデータ)で
-    ///   全レイヤー透明のフレームを作る。
+    ///   全レイヤー透明のフレームを作る。共有レイヤーは絵もそのまま現れる。
     /// * `duration_ms` 省略時は複製元(または アクティブフレーム)の値を引き継ぐ。
     pub fn frame_add(
         &mut self,
@@ -101,13 +112,14 @@ impl Project {
                 self.frames.len()
             )));
         }
+        self.sync_shared();
         let source = match copy_from {
             Some(i) => &self.frames[self.check_frame_index(i)?],
             None => self.active_frame_ref(),
         };
         let mut frame = source.clone();
         if copy_from.is_none() {
-            for layer in &mut frame.layers {
+            for layer in frame.layers.iter_mut().filter(|l| !l.shared) {
                 layer.pixels.fill(Color::TRANSPARENT);
             }
         }
@@ -122,6 +134,7 @@ impl Project {
 
     pub fn frame_select(&mut self, index: usize) -> Result<()> {
         let index = self.check_frame_index(index)?;
+        self.sync_shared();
         self.active_frame = self.frames[index].id;
         Ok(())
     }
@@ -135,6 +148,7 @@ impl Project {
                 "cannot remove the last remaining frame",
             ));
         }
+        self.sync_shared();
         let removed = self.frames.remove(index);
         if self.active_frame == removed.id {
             self.active_frame = self.frames[index.saturating_sub(1)].id;

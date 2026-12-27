@@ -18,6 +18,9 @@ pub struct Layer {
     pub semantic_tag: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// 全フレームで共有するか(shared.rs)。共有のときだけ保存する。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     /// width * height 固定長、行優先(y=0 の行から x 昇順)。
     #[serde(with = "pixel_codec")]
     pub pixels: Vec<Color>,
@@ -49,6 +52,7 @@ impl Layer {
             opacity: 255,
             semantic_tag: None,
             description: None,
+            shared: false,
             pixels: vec![color; (width * height) as usize],
             depth: None,
             soft_depth: None,
@@ -93,23 +97,29 @@ impl Layer {
 impl Project {
     /// 透明レイヤーを追加してアクティブにする。`index` 省略時は最上層。
     pub fn add_layer(&mut self, name: &str, index: Option<usize>) -> Result<&Layer> {
+        self.check_new_layer(name, index)?;
+        let index = index.unwrap_or(self.layers.len());
+        let layer = Layer::new(self.next_layer_id(), name, self.width, self.height);
+        self.active_layer = layer.id;
+        self.layers.insert(index, layer);
+        Ok(&self.layers[index])
+    }
+
+    /// アクティブフレームに `name` のレイヤーを追加できるか。
+    pub(crate) fn check_new_layer(&self, name: &str, index: Option<usize>) -> Result<()> {
         if name.is_empty() {
             return Err(PaintError::invalid_argument("layer name must not be empty"));
         }
         if self.layers.iter().any(|l| l.name == name) {
             return Err(PaintError::DuplicateName { name: name.into() });
         }
-        let index = index.unwrap_or(self.layers.len());
-        if index > self.layers.len() {
-            return Err(PaintError::invalid_argument(format!(
+        match index {
+            Some(index) if index > self.layers.len() => Err(PaintError::invalid_argument(format!(
                 "layer index {index} exceeds layer count {}",
                 self.layers.len()
-            )));
+            ))),
+            _ => Ok(()),
         }
-        let layer = Layer::new(self.next_layer_id(), name, self.width, self.height);
-        self.active_layer = layer.id;
-        self.layers.insert(index, layer);
-        Ok(&self.layers[index])
     }
 
     pub fn select_layer(&mut self, name: &str) -> Result<()> {
@@ -182,6 +192,7 @@ impl Project {
 
     /// レイヤー削除。最後の1枚は削除不可。
     /// アクティブレイヤーを消した場合は直下(なければ最下層)へ切替える。
+    /// 共有レイヤーは全フレームから消す。
     pub fn remove_layer(&mut self, name: &str) -> Result<()> {
         let i = self.layer_index_by_name(name)?;
         if self.layers.len() == 1 {
@@ -189,11 +200,25 @@ impl Project {
                 "cannot remove the last remaining layer",
             ));
         }
-        let removed = self.layers.remove(i);
-        if self.active_layer == removed.id {
-            self.active_layer = self.layers[i.saturating_sub(1)].id;
+        if !self.layers[i].shared {
+            self.active_frame_mut().take_layer(i);
+            return Ok(());
         }
+        if let Some(i) = self.frames.iter().position(|f| f.layers.len() == 1) {
+            return Err(PaintError::invalid_argument(format!(
+                "cannot remove shared layer '{name}': it is the last remaining layer of frame {i}"
+            )));
+        }
+        self.remove_from_all_frames(self.layers[i].id);
         Ok(())
+    }
+
+    fn remove_from_all_frames(&mut self, id: LayerId) {
+        for f in &mut self.frames {
+            if let Some(i) = f.layers.iter().position(|l| l.id == id) {
+                f.take_layer(i);
+            }
+        }
     }
 
     /// `name` のレイヤーを `into`(より下層)へ alpha over 合成して削除する。
@@ -212,15 +237,27 @@ impl Project {
             )));
         }
         self.layers[dst].require_no_depth("layer merge into it")?;
+        let shared = self.layers[src].shared;
+        if shared != self.layers[dst].shared {
+            return Err(PaintError::invalid_argument(format!(
+                "cannot merge '{name}' into '{into}': only one of them is shared by all frames \
+                 (make them the same with layer share / layer unshare first)"
+            )));
+        }
         let opacity = self.layers[src].opacity;
         let src_pixels = std::mem::take(&mut self.layers[src].pixels);
         for (i, s) in src_pixels.into_iter().enumerate() {
             let d = self.layers[dst].pixels[i];
             self.layers[dst].pixels[i] = s.over(d, opacity);
         }
-        let removed = self.layers.remove(src);
-        if self.active_layer == removed.id {
-            self.active_layer = self.layers[dst].id;
+        let (src_id, dst_id) = (self.layers[src].id, self.layers[dst].id);
+        if self.active_layer == src_id {
+            self.active_layer = dst_id;
+        }
+        if shared {
+            self.remove_from_all_frames(src_id);
+        } else {
+            self.layers.remove(src);
         }
         Ok(())
     }
