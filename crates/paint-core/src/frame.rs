@@ -109,6 +109,9 @@ impl Project {
         if copy_from.is_none() {
             for layer in &mut frame.layers {
                 layer.pixels.fill(Color::TRANSPARENT);
+                if let Some(depth) = &mut layer.depth {
+                    depth.0.fill(crate::depth::EMPTY);
+                }
             }
         }
         if let Some(ms) = duration_ms {
@@ -194,6 +197,21 @@ mod tests {
 
     fn project() -> Project {
         Project::new(2, 2, None).unwrap()
+    }
+
+    #[test]
+    fn blank_frame_has_no_depth_left() {
+        use crate::depth::DepthBuffer;
+        let mut p = project();
+        let mut drawn = DepthBuffer::new(4);
+        drawn.0[0] = 5.0;
+        p.layers[0].depth = Some(drawn.clone());
+        p.frame_add(None, None, None).unwrap();
+        // 深度付きのまま、何も描かれていない状態になる
+        assert_eq!(p.layers[0].depth, Some(DepthBuffer::new(4)));
+        // 複製は深度ごと写す
+        p.frame_add(None, Some(0), None).unwrap();
+        assert_eq!(p.layers[0].depth, Some(drawn));
     }
 
     #[test]

@@ -76,28 +76,24 @@ impl Color {
     /// alpha over 合成: self を dst の上に重ねた結果を返す。
     /// `opacity`(0-255)は self のアルファに乗算される。
     pub fn over(&self, dst: Color, opacity: u8) -> Color {
-        let sa = self.a as u32 * opacity as u32 / 255;
+        // 切り捨てると、薄い色を重ねるたびに暗い側へずれていくので、四捨五入する
+        let div_round = |n: u32, d: u32| (n + d / 2) / d;
+        let sa = div_round(self.a as u32 * opacity as u32, 255);
         if sa == 0 {
             return dst;
         }
         if sa == 255 {
             return Color::rgba(self.r, self.g, self.b, 255);
         }
-        let da = dst.a as u32;
-        let out_a = sa + da * (255 - sa) / 255;
-        if out_a == 0 {
-            return Color::TRANSPARENT;
-        }
-        let blend = |s: u8, d: u8| -> u8 {
-            let s = s as u32;
-            let d = d as u32;
-            ((s * sa + d * da * (255 - sa) / 255) / out_a) as u8
-        };
+        // それぞれの色の重み。途中で丸めないよう、アルファの 255 倍のまま使う
+        let (ws, wd) = (sa * 255, dst.a as u32 * (255 - sa));
+        let blend =
+            |s: u8, d: u8| -> u8 { div_round(s as u32 * ws + d as u32 * wd, ws + wd) as u8 };
         Color::rgba(
             blend(self.r, dst.r),
             blend(self.g, dst.g),
             blend(self.b, dst.b),
-            out_a as u8,
+            div_round(ws + wd, 255) as u8,
         )
     }
 }
@@ -181,6 +177,35 @@ mod tests {
         let out = src.over(dst, 255);
         assert_eq!(out.a, 255);
         assert!((out.r as i32 - 128).abs() <= 1);
+    }
+
+    #[test]
+    fn over_repeated_thin_layers_keep_the_color() {
+        // 同じ色を何度重ねても、透明な下地でも不透明な下地でも、その色から離れていかない
+        for a in 1..=40 {
+            let src = Color::rgba(216, 240, 230, a);
+            let mut out = Color::TRANSPARENT;
+            for _ in 0..300 {
+                out = src.over(out, 255);
+                assert_eq!((out.r, out.g, out.b), (216, 240, 230), "alpha {a}: {out:?}");
+            }
+            let same = Color::rgb(216, 240, 230);
+            assert_eq!(src.over(same, 255), same);
+        }
+    }
+
+    #[test]
+    fn over_rounds_to_nearest() {
+        for sa in 1..255u8 {
+            for (s, d, da) in [(255, 0, 255), (0, 255, 255), (200, 37, 90), (13, 250, 3)] {
+                let out = Color::rgba(s, s, s, sa).over(Color::rgba(d, d, d, da), 255);
+                let (fs, fd) = (sa as f64 / 255.0, da as f64 / 255.0);
+                let a = fs + fd * (1.0 - fs);
+                let c = (s as f64 * fs + d as f64 * fd * (1.0 - fs)) / a;
+                assert!((out.a as f64 - a * 255.0).abs() <= 0.5001, "{out:?}");
+                assert!((out.r as f64 - c).abs() <= 0.5001, "{out:?} expected {c}");
+            }
+        }
     }
 
     #[test]
