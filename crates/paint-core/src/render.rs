@@ -13,7 +13,7 @@ mod animation;
 
 pub use animation::{
     animate_export_gif, animate_export_png, sheet_encode_png, sheet_export_png, sheet_pixels,
-    GifExportInfo, SheetLayout, GIF_ALPHA_THRESHOLD,
+    GifExportInfo, SheetLayout, SheetSpec, GIF_ALPHA_THRESHOLD,
 };
 
 /// preview の既定倍率の基準: 長辺がこのピクセル数以上になる最小の整数倍率。
@@ -648,6 +648,13 @@ mod tests {
         assert_eq!((w, h), (256, 256));
     }
 
+    fn columns(n: u32) -> SheetSpec<'static> {
+        SheetSpec {
+            columns: Some(n),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn sheet_lays_frames_row_major() {
         let dir = tempfile::tempdir().unwrap();
@@ -658,7 +665,7 @@ mod tests {
         p.layers[0].pixels[0] = B; // frame 1
         p.frame_add(None, None, None).unwrap(); // frame 2 (透明)
                                                 // 2列 → 2行、最終セルは空き(透明)
-        let layout = sheet_export_png(&p, &path, Some(2), None).unwrap();
+        let layout = sheet_export_png(&p, &path, columns(2)).unwrap();
         assert_eq!(layout.frame_count, 3);
         assert_eq!((layout.columns, layout.rows), (2, 2));
         assert_eq!((layout.width, layout.height), (4, 2));
@@ -674,12 +681,12 @@ mod tests {
     fn sheet_defaults_to_single_row_and_clamps_columns() {
         let mut p = Project::new(2, 1, None).unwrap();
         p.frame_add(None, None, None).unwrap();
-        let (_, columns, rows) = sheet_pixels(&p, None).unwrap();
-        assert_eq!((columns, rows), (2, 1));
-        let (_, columns, rows) = sheet_pixels(&p, Some(10)).unwrap();
-        assert_eq!((columns, rows), (2, 1)); // フレーム数へ切り詰め
+        let (_, layout) = sheet_pixels(&p, SheetSpec::default()).unwrap();
+        assert_eq!((layout.columns, layout.rows), (2, 1));
+        let (_, layout) = sheet_pixels(&p, columns(10)).unwrap();
+        assert_eq!((layout.columns, layout.rows), (2, 1)); // フレーム数へ切り詰め
         assert_eq!(
-            sheet_pixels(&p, Some(0)).unwrap_err().code(),
+            sheet_pixels(&p, columns(0)).unwrap_err().code(),
             "INVALID_ARGUMENT"
         );
     }
@@ -690,7 +697,15 @@ mod tests {
         let path = dir.path().join("sheet-scaled.png");
         let mut p = Project::new(2, 2, None).unwrap();
         p.frame_add(None, None, None).unwrap();
-        let layout = sheet_export_png(&p, &path, None, Some(3)).unwrap();
+        let layout = sheet_export_png(
+            &p,
+            &path,
+            SheetSpec {
+                scale: Some(3),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!((layout.width, layout.height), (12, 6));
         assert_eq!(layout.scale, 3);
     }

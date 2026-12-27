@@ -7,7 +7,7 @@ use crate::error::{PaintError, Result};
 use crate::project::Project;
 
 /// region 系コマンドの対象矩形。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Rect {
     pub x: i64,
     pub y: i64,

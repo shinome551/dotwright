@@ -382,7 +382,7 @@ enum PixelDelta {
 | `dotwright frame remove` | `--index <n>` | 削除。最後の1枚は削除不可。アクティブを消したら直前へ切替 |
 | `dotwright frame move` | `--index <n> --to <n>` | 並べ替え(履歴上は FramesDelta::Replace) |
 | `dotwright frame duration` | `--ms <n> [--index <n>]` | 表示時間変更(1〜65535ms。APNGのfcTL delayがu16分数のため) |
-| `dotwright sheet export` | `--output <path> [--columns <n>] [--scale <n>]` | 全フレームの合成結果を行優先で並べたスプライトシートPNG。既定は横一列。`columns` はフレーム数へ切り詰め、端数セルは透明 |
+| `dotwright sheet export` | `--output <path> [--columns <n>] [--scale <n>] [--region <名前\|x,y,w,h>] [--frames <0-11,20,0-47:4>]` | 各フレームの合成結果を行優先で並べたスプライトシートPNG。既定は全フレームの全画面を横一列。`--region` は各フレームの切り抜き、`--frames` は並べるフレームと順番。`columns` はフレーム数へ切り詰め、端数セルは透明 |
 | `dotwright animate export` | `--output <path> [--scale <n>] [--loops <n>]` | APNG出力。フレームごとの duration_ms を反映。`loops` 省略時は0=無限ループ |
 
 フレーム操作は通常のundo履歴に乗る。checkpoint は全フレームを保存・復元し、diff は「双方のアクティブフレーム」の合成結果を比較する。

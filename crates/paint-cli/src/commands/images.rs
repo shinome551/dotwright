@@ -46,9 +46,15 @@ pub fn preview(p: &Project, args: PreviewArgs) -> Result<Value> {
     Ok(data)
 }
 
-/// 全フレームをスプライトシートで書き出す。
+/// フレームを並べてスプライトシートで書き出す。
 pub fn sheet_export(p: &Project, args: SheetExportArgs) -> Result<Value> {
-    let layout = render::sheet_export_png(p, &args.output, args.columns, args.scale)?;
+    let spec = render::SheetSpec {
+        columns: args.columns,
+        scale: args.scale,
+        region: args.region.as_deref(),
+        frames: args.frames.as_deref(),
+    };
+    let layout = render::sheet_export_png(p, &args.output, spec)?;
     let mut data = serde_json::to_value(layout).expect("serializable");
     data["output"] = json!(args.output.display().to_string());
     Ok(data)

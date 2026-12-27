@@ -683,6 +683,7 @@ dotwright frame duration --ms 80             # アクティブフレームの表
 ```sh
 dotwright sheet export --output sheet.png                # 全フレーム横一列のスプライトシート
 dotwright sheet export --output sheet.png --columns 4    # 4列で折り返し(端数セルは透明)
+dotwright sheet export --output tail.png --region 55,105,50,45 --frames 12-24 --columns 5 --scale 6   # 動く部分だけを拡大してコマ順に並べる
 dotwright animate export --output anim.png               # APNG出力(duration_ms反映、既定は無限ループ)
 dotwright animate export --output anim.png --scale 8 --loops 3
 dotwright animate export --output anim.gif               # 拡張子 .gif ならGIF(--format apng|gif で明示も可)
@@ -701,6 +702,10 @@ dotwright frame diff [--region 8,2,12,10] [--layer bird | --exclude-layer sky] [
 dotwright preview --output onion.png --onion [2] [--onion-opacity 128] [--no-loop]           # アクティブフレームの前後を重ねる
 ```
 
+- 形の変化をコマ順に見るには `sheet export --region --frames` を使う。`--region` は各コマから切り抜く範囲(登録名か `x,y,幅,高さ`)、
+  `--frames` は並べるコマで、`3` / `0-11`(両端を含む)/ `0-47:4`(4枚おき)をカンマで並べて書き、書いた順に並ぶ。
+  ループの継ぎ目は `46-47,0-1` のように両側を並べる。同じコマの重複と、存在しない番号は `INVALID_ARGUMENT`。
+  応答の `frames` が左上から行優先のコマ番号、`region` が切り抜いた範囲(どちらも指定したときだけ付く)。
 - `frame diff` は隣り合うコマの差と、**最終→先頭のループ継ぎ目**(`"loop": true`)を `pairs` に並べる。
   `largest` が最も大きく変わる箇所で、`times_median`(中央値の何倍か)が目立って大きければ、そこで動きが跳んでいる疑いがある。
 
